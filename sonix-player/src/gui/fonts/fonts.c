@@ -44,6 +44,7 @@
 static const char *const FONT_DEFAULT_FILES[] = FACE_FILES("default");
 static const char *const FONT_BOLD_FILES[] = FACE_FILES("bold");
 static const char *const CASSETTE_FONT_FILES[] = FACE_FILES("caveat");
+static const char *const METRO_FONT_FILES[] = FACE_FILES("selawik-light");
 
 // The scripts MiSans has no letters for, one face each, chained behind the
 // main face so they only answer for what it lacks. The bold file is optional:
@@ -208,6 +209,28 @@ const lv_font_t *fonts_cassette_label(bool title) {
 	}
 	return title ? (title_face ? title_face : &font_ui_36_bold) :
 				   (artist_face ? artist_face : &font_ui_24);
+}
+
+const lv_font_t *fonts_metro(bool title) {
+	static lv_font_t *title_face, *subtitle_face;
+	static bool tried;
+	if (!tried) {
+		tried = true;
+		const char *file = first_present(METRO_FONT_FILES);
+		if (file) {
+			title_face = open_face(file, 64);
+			subtitle_face = open_face(file, 18);
+			// Selawik is Latin, Greek and Cyrillic only: the rest of the
+			// label comes from the interface's own chain.
+			if (title_face) {
+				title_face->fallback = &font_ui_48;
+			}
+			if (subtitle_face) {
+				subtitle_face->fallback = &font_ui_18;
+			}
+		}
+	}
+	return title ? (title_face ? title_face : &font_ui_48) : (subtitle_face ? subtitle_face : &font_ui_18);
 }
 
 // LVGL's FreeType lookup, which every face starts with. A raised face goes

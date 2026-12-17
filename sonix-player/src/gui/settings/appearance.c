@@ -218,6 +218,7 @@ void appearance_init(gui_config_t *cfg) {
 	theme_buttons[THEME_MODE_DARK] = make_choice(row, "appearance_dark", THEME_MODE_DARK);
 	theme_buttons[THEME_MODE_LIGHT] = make_choice(row, "appearance_light", THEME_MODE_LIGHT);
 	theme_buttons[THEME_MODE_SIMPLE_DARK] = make_choice(row, "SimpleDark", THEME_MODE_SIMPLE_DARK);
+	theme_buttons[THEME_MODE_METRO] = make_choice(row, "Metro", THEME_MODE_METRO);
 
 	// A second card: where the clock sits in the status bar.
 	lv_obj_t *clock_card = lv_obj_create(container);
