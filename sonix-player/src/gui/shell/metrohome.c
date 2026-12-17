@@ -216,7 +216,7 @@ static void add_row(const grid_entry_t *entry) {
 	lv_obj_remove_style_all(row);
 	lv_obj_set_size(row, lv_pct(100), LV_SIZE_CONTENT);
 	lv_obj_set_flex_flow(row, LV_FLEX_FLOW_COLUMN);
-	lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
+	lv_obj_set_clickable(row, true);
 	lv_obj_set_scrollable(row, false);
 	// Presses go on to the view, which carries the player and back swipes.
 	lv_obj_set_event_bubble(row, true);
@@ -285,7 +285,7 @@ lv_obj_t *metrohome_build(lv_obj_t *screen, gui_config_t *cfg) {
 	lv_obj_set_size(cover, METRO_COVER_SIZE, METRO_COVER_SIZE);
 	lv_obj_set_pos(cover, METRO_COVER_X, METRO_TOP_PAD + 8);
 	lv_image_set_inner_align(cover, LV_IMAGE_ALIGN_CONTAIN);
-	lv_obj_add_flag(cover, LV_OBJ_FLAG_CLICKABLE);
+	lv_obj_set_clickable(cover, true);
 	lv_obj_set_event_bubble(cover, true);
 	lv_obj_add_event_cb(cover, cover_clicked_cb, LV_EVENT_CLICKED, NULL);
 	lv_obj_set_hidden(cover, true);
