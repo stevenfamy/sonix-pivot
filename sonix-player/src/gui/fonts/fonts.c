@@ -220,8 +220,8 @@ const lv_font_t *fonts_metro(bool title) {
 		if (file) {
 			title_face = open_face(file, 64);
 			subtitle_face = open_face(file, 18);
-			// Selawik is Latin, Greek and Cyrillic only: the rest of the
-			// label comes from the interface's own chain.
+			// Selawik is a small Latin face: anything it lacks comes
+			// from the interface's own chain.
 			if (title_face) {
 				title_face->fallback = &font_ui_48;
 			}
