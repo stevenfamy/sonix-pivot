@@ -1,0 +1,20 @@
+#ifndef GUI_METROTEXT_H
+#define GUI_METROTEXT_H
+
+#include <stddef.h>
+
+// Text for the Metro home screen. No LVGL here, so it can be tested on its own
+// (tools/test-metrotext.sh). Every function writes a NUL-terminated string and
+// cuts it at size - 1 bytes.
+
+// The big words are lowercase, the subtitles uppercase.
+void metro_lower(const char *in, char *out, size_t size);
+void metro_upper(const char *in, char *out, size_t size);
+
+// "All tracks", "Albums" -> "ALL TRACKS ALBUMS".
+void metro_join_upper(const char *const *words, int count, char *out, size_t size);
+
+// 45600 s, "Week" -> "12H 40M / WEEK"; under an hour, "40M / WEEK".
+void metro_listening_text(double seconds, const char *week_word, char *out, size_t size);
+
+#endif
