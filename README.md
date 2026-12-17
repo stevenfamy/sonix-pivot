@@ -1,7 +1,135 @@
-## Disclaimer
-Changes in this fork were vibe coded with Codex. I've tested on my HiBy R1 but I'm not responsible if anything here breaks your device in any way.
+# Sonix Pivot
 
-## Screenshots
+A personal fork of **[Sonix Player](https://github.com/Tartarus6/sonix-player)**,
+the replacement player for the **HiBy R1** and **HiBy R3 Pro II**, built on top
+of Joseph Malam's **[Sonix Visualiser](https://github.com/josephmalam/sonix-visualiser)**.
+
+It adds **Metro**, a theme inspired by the Zune HD: big lowercase words on
+black instead of tiles. Everything else Sonix and Sonix Visualiser do is still
+here, see **[FEATURES.md](FEATURES.md)**.
+
+> [!Warning]
+> Work in progress and not released. The Metro theme is checked in the
+> simulator only so far. Flash at your own risk: nobody here is responsible
+> if it breaks your device.
+
+<p align="center"><img src="docs/screenshots/metro-home.png" width="240" alt="Metro home screen"></p>
+
+## Credits
+
+- **Sonix Player** was started by **[Jepl4r / M4ttiA](https://github.com/Jepl4r)**
+  and is maintained at [Tartarus6/sonix-player](https://github.com/Tartarus6/sonix-player)
+  with its community, see [Special thanks](#special-thanks-to) at the end.
+- **Sonix Visualiser** by **[Joseph Malam](https://github.com/josephmalam)**
+  is the base of this fork: the visualisers, iPod mode, listening stats,
+  SimpleDark and the rest listed [below](#from-sonix-visualiser).
+- **[Selawik](https://github.com/microsoft/Selawik)** by Microsoft, the Metro
+  theme's font, under the SIL Open Font License 1.1 (`selawik-OFL.txt`).
+- The Metro look takes its inspiration from **[funeOS](https://github.com/seilent/funeos)**
+  by seilent. No code was taken from it.
+
+Zune and Metro are names of Microsoft products; this project is not affiliated
+with Microsoft or HiBy.
+
+## What Sonix Pivot adds
+
+- **Metro theme** (Settings > Appearance > Metro). The home screen becomes a
+  list of large lowercase words in Selawik Light, each with a short uppercase
+  subtitle:
+  - **music**: its first sections
+  - **stats**: this week's listening time
+  - **more**: its first apps
+- The playing album's art sits in a strip on the left of Home; tap it to open
+  Now Playing. The status bar turns black over Home.
+- Dark, Light and SimpleDark are unchanged.
+- Fixes picked from upstream Sonix Player: the audiobook "PART" tag, up to 64
+  MP4 freeform tags, the firmware partition size check, OTA and storage
+  checks while the card is shared with a computer, the Vancouver time zone,
+  better shuffle (xorshift64*), and a Dutch typo.
+
+Design notes: [spec](docs/superpowers/specs/2026-12-17-metro-home-design.md)
+and [plan](docs/superpowers/plans/2026-12-17-metro-home.md).
+
+## Install
+
+There are no Sonix Pivot releases yet: build the image yourself (see
+[Creating the firmware image](#creating-the-firmware-image)) and install it
+from the microSD card:
+
+1. Charge the player **above 30%**.
+2. Copy `r1.upt` (HiBy R1) or `r3proii.upt` (R3 Pro II) to the **root of the
+   microSD card**. **Never the other one**: the update does not check which
+   player it is given.
+3. Settings > System > Update firmware > **From SD card** (or the stock
+   firmware's own update from the card).
+4. It says "Upgrading...", then "Succeeded", and reboots by itself.
+
+> [!Important]
+> **Via internet** still checks the Sonix Visualiser releases
+> (`josephmalam/sonix-visualiser`, `DEFAULT_REPO` in
+> `sonix-player/src/system/device/ota.c`), so it would replace Sonix Pivot
+> with Joseph's build. Update from the SD card.
+
+> **Going back to the stock firmware:** flash the original firmware from
+> HiBy's website the same way.
+
+## Building on macOS with Docker
+
+The simulator needs Linux (ALSA and other Linux-only headers), so on a Mac
+build it in a container from the repository root:
+
+```bash
+docker build -t sonix-build -f sonix-player/tools/Dockerfile.host .
+```
+
+```bash
+docker run --rm -v "$PWD":/src -w /src/sonix-player sonix-build make host -j8
+```
+
+The rest of the build instructions below apply as written.
+
+---
+
+## From Sonix Visualiser
+
+Joseph's changes, which this fork is built on. His disclaimer: *changes in his
+fork were vibe coded with Codex and tested on his HiBy R1.*
+
+- Added a Stats home tile with listening time, charts and top artists, albums and tracks by week, month, year or all time; Streaming is now under More
+- Play counts can be shown throughout library track lists, with a yellow favourites indicator
+- Larger invisible touch targets for the Now Playing progress and Control Centre brightness sliders
+- Added an audio-reactive visualiser with Ribbons and full-screen monochrome Pulse lines. Lower lines respond to bass and upper lines respond to treble.
+- Improved thumbnail loading times with some caching and pre-generation changes
+- CoverFlow artwork now loads instantly and I added fade-in-out so it looks smoother when scrolling
+- Album grid view: adds a 4 column cover art grid
+- Waveform mode now shows the audio format
+- Tapping the artist name from Now Playing jumps to their album list / discography
+- Most played lists the number of plays for each track
+- Swiping from the cover to the lyrics fades the background (reflection). The way it just popped previously was annoying
+- Added iPod mode in More, with wheel-controlled music menus and CoverFlow; tap the iPod screen to exit
+
+Sonix Visualiser adds an audio-reactive visualiser with adjustable ribbons, tunnel,
+sparks and anti-aliasing, plus an iPod-style Now Playing screen with a touch
+click wheel. It also adds a four-column album-art grid, background artwork
+preparation, faster CoverFlow with edge fades, play counts in Most Played,
+and a swipe-linked fade into lyrics.
+
+The ready-to-install **HiBy R1** image is on the
+[Sonix Visualiser releases page](https://github.com/josephmalam/sonix-visualiser/releases).
+Use **From SD card** for a manual update. **Via internet** checks Sonix Visualiser’s
+releases on Sonix Visualiser builds that support OTA. Sonix Visualiser publishes
+firmware for the HiBy R1.
+
+Stats keeps existing lifetime play counts under All. Dated listening statistics
+and listening time accumulate from the firmware that introduced Stats onward.
+Its artwork uses a small shared thumbnail cache with a quick fade, and its
+ranked lists keep a fixed number of rows in memory. The
+[Stats design and test procedure](sonix-player/tools/listening-stats-test.md)
+describes the behaviour and repeatable checks.
+
+For source builds, follow the upstream build and packing instructions below.
+The [CoverFlow cache procedure](sonix-player/tools/coverflow-cache-test.md)
+covers cache hits, artwork changes, and interrupted preparation.
 
 <table>
   <tr>
@@ -55,79 +183,6 @@ Changes in this fork were vibe coded with Codex. I've tested on my HiBy R1 but I
     <td align="center"><strong>Pulse Lines visualiser</strong></td>
   </tr>
 </table>
-
-## Changes in this Fork
-- Added a Stats home tile with listening time, charts and top artists, albums and tracks by week, month, year or all time; Streaming is now under More
-- Play counts can be shown throughout library track lists, with a yellow favourites indicator
-- Larger invisible touch targets for the Now Playing progress and Control Centre brightness sliders
-- Added an audio-reactive visualiser with Ribbons and full-screen monochrome Pulse lines. Lower lines respond to bass and upper lines respond to treble.
-- Improved thumbnail loading times with some caching and pre-generation changes
-- CoverFlow artwork now loads instantly and I added fade-in-out so it looks smoother when scrolling
-- Album grid view: adds a 4 column cover art grid
-- Waveform mode now shows the audio format
-- Tapping the artist name from Now Playing jumps to their album list / discography
-- Most played lists the number of plays for each track
-- Swiping from the cover to the lyrics fades the background (reflection). The way it just popped previously was annoying
-- Added iPod mode in More, with wheel-controlled music menus and CoverFlow; tap the iPod screen to exit
- 
- ------
- 
- # Sonix Player
-
-A replacement player for the **HiBy R3 Pro II** and the **HiBy R1**, written on
-LVGL.
-
-Everything it can do is in **[FEATURES.md](FEATURES.md)**.
-
-## Sonix Visualiser fork
-
-This fork adds an audio-reactive visualiser with adjustable ribbons, tunnel,
-sparks and anti-aliasing, plus an iPod-style Now Playing screen with a touch
-click wheel. It also adds a four-column album-art grid, background artwork
-preparation, faster CoverFlow with edge fades, play counts in Most Played,
-and a swipe-linked fade into lyrics.
-
-The ready-to-install **HiBy R1** image is on the
-[Sonix Visualiser releases page](https://github.com/josephmalam/sonix-visualiser/releases).
-Use **From SD card** for a manual update. **Via internet** checks this fork’s
-releases on Sonix Visualiser builds that support OTA. This fork publishes
-firmware for the HiBy R1.
-
-Stats keeps existing lifetime play counts under All. Dated listening statistics
-and listening time accumulate from the firmware that introduced Stats onward.
-Its artwork uses a small shared thumbnail cache with a quick fade, and its
-ranked lists keep a fixed number of rows in memory. The
-[Stats design and test procedure](sonix-player/tools/listening-stats-test.md)
-describes the behaviour and repeatable checks.
-
-For source builds, follow the upstream build and packing instructions below.
-The [CoverFlow cache procedure](sonix-player/tools/coverflow-cache-test.md)
-covers cache hits, artwork changes, and interrupted preparation.
-
-## Install
-
-1. Download the firmware for your player. For this fork, get the **HiBy R1**
-   image from the [Sonix Visualiser releases page](https://github.com/josephmalam/sonix-visualiser/releases).
-   The [upstream Sonix Player releases](https://github.com/Jepl4r/sonix-player/releases/latest)
-   also provide firmware for both models:
-   `r3proii.upt` for the R3 Pro II, `r1.upt` for the R1. **Never the other
-   one**: the update does not check which player it is given.
-2. Charge the player **above 30%**.
-3. Copy the `.upt` file to the **root of the microSD card** and put the card
-   in the player.
-4. Start the update:
-   - **from the stock firmware** - use its firmware update from the microSD
-     card.
-   - **from Sonix Player** - Settings > System > Update firmware > From SD
-     card.
-5. Let it flash: it says "Upgrading...", then "Succeeded", and reboots by
-   itself.
-
-For upstream Sonix Player builds, **Settings > System > Update firmware > Via
-internet** downloads the matching file from the upstream release.
-
-> **Going back to the stock firmware:** flash the original firmware from
-> HiBy's website the same way.
 
 ---
 
