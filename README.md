@@ -75,16 +75,41 @@ from the microSD card:
 
 ## Building on macOS with Docker
 
-The simulator needs Linux (ALSA and other Linux-only headers), so on a Mac
-build it in a container from the repository root:
+The player needs Linux (ALSA and other Linux-only headers), so on a Mac
+build it in a container. From the repository root, once:
 
 ```bash
-docker build -t sonix-build -f sonix-player/tools/Dockerfile.host .
+docker build -t sonix-build -f sonix-player/tools/Dockerfile .
 ```
+
+The simulator:
 
 ```bash
 docker run --rm -v "$PWD":/src -w /src/sonix-player sonix-build make host -j8
 ```
+
+The device binary. The first run builds the MIPS toolchain and takes a while.
+glibc and the Linux headers need a case-sensitive file system, which a Mac's
+disk is not, so the toolchain lives in two Docker volumes instead of the
+checkout:
+
+```bash
+docker run --rm -e GNU_MIRROR=https://ftpmirror.gnu.org -v "$PWD":/src \
+    -v sonix-toolchain:/src/sonix-player/rockbox-toolchain \
+    -v sonix-rbdev-build:/src/sonix-player/tmp/rbdev-build \
+    -w /src/sonix-player sonix-build make target -j8
+```
+
+The firmware image. Copy `sonix_player` and `sonix_launch` from `sonix-player/`
+into `sonix-packer/`, put the **stock HiBy** firmware next to them as
+`r1_original.upt` (see [Notes on packing](#notes-on-packing)), then:
+
+```bash
+docker run --rm --privileged -v "$PWD":/src -w /src/sonix-packer sonix-build ./sonix_firmware_packer.sh
+```
+
+The result is `sonix-packer/r1.upt`. `--privileged` is how it was run here; the
+packer uses `mksquashfs -all-root`, so it may well not be needed.
 
 The rest of the build instructions below apply as written.
 
@@ -486,6 +511,12 @@ stock `sa_sound_hbc3000.ko` (see step 5).
 ```bash
 ./sonix_firmware_packer.sh
 ```
+- `--strip-debug-tools` also takes out the stock debugging tools nothing in the
+image uses (strace, the Bluetooth test tools, the D-Bus, GLib and ALSA command
+line tools, the flash and UBI maintenance tools and the libraries only they
+link): about 4.5 MB on each model, at the cost of those tools over adb. The
+list, and what is kept and why, is `STOCK_DEBUG_TOOLS` in the script. Off by
+default.
 
 It runs through without asking anything, once for each model:
 
@@ -505,11 +536,13 @@ It runs through without asking anything, once for each model:
    `ntfs-3g` has linked in. The stock Wi-Fi driver (`cywdhd`) goes too, once
    `brcmfmac` and `bcm_wlbt_power` are there to replace it
 6. deletes the stock interface's own resources - `litegui`, `layout`, `str`,
-   `fonts`.
+   `fonts` - and the stock files nothing uses once the stock player is gone
+   (`STOCK_UNUSED` in the script; see [Notes on packing](#notes-on-packing))
 7. checks the `device-name` in `system-info.json` and writes the build stamp
    into it
-8. repacks the squashfs, splits it into 512 KB chunks and rebuilds the md5
-   chain the recovery kernel checks
+8. repacks the squashfs (lzo), stops if it is bigger than the rootfs partition
+   (47,185,920 bytes, 45 MiB) or the kernel bigger than 5,242,880 bytes, splits
+   it into 512 KB chunks and rebuilds the md5 chain the recovery kernel checks
 9. writes `r3proii.upt` or `r1.upt`
 
 With `kernel/xImage-R3PII` or `kernel/xImage-R1` present, that kernel replaces
@@ -573,6 +606,115 @@ tools/system-libs/build.sh <extracted stock rootfs> out
 They go in **before** the repack, and the easiest way is through
 the overlay - any other file need to be in the respective folder mirroring the rootfs structure.
 
+### Notes on packing
+
+What was learned building the first Sonix Pivot image for the R1 on a Mac
+(2026-12-17).
+
+**The packer needs stock HiBy firmware.** It finds `usr/bin/hiby_player` and
+`hiby_player.sh` and swaps them for Sonix, so it stops with "the rootfs has no
+usr/bin/hiby_player.sh: unexpected firmware" when given a `.upt` that is
+already a Sonix image (one with `usr/bin/sonix_player` and `usr/resource/sonix`
+in it). Download the stock firmware from HiBy's website and save it as
+`r1_original.upt`; a Sonix or Sonix Visualiser `r1.upt` cannot be repacked.
+
+**The packer is upstream's.** `sonix_firmware_packer.sh` is taken unchanged
+from Tartarus6/sonix-player `main`. The older one this branch forked with built
+a rootfs 475,136 bytes over the partition with the current R1 firmware: it
+kept everything of the stock system except the player. Upstream's removes
+what nothing uses once the stock player is gone, about 12 MB on the R1:
+
+- the stock interface's folders: `usr/resource/litegui`, `layout`, `str`, `fonts`
+- the stock player's codecs and libraries: `libwma`, `libaac`, `libmp3`,
+  `libopus`, `libvorbis`, `libdsd2pcm`, `libcurl`, `libstdc++`, `libevent*`,
+  `libjson-glib`, `libqrencode`, `libpcrecpp`
+- `bsa_server` and `bt_enable_bsa.sh`, Broadcom's Bluetooth stack (Sonix uses
+  `bluetoothd` and `bluealsa`)
+- `usr/share/zoneinfo` (Sonix has its own rules, `src/system/device/tzrules.c`)
+- the stock player's settings, lists and spare boot logos in `usr/resource`
+  and `etc`
+
+It was checked against this branch's binary, which is older than upstream's:
+`sonix_player` links only `libc`, `libm`, `libpthread`, `libdl` and
+`libasound`; what it opens with `dlopen` (`libssl`, `libcrypto`, `libz`,
+`libsndfile`, `libfdk-aac`) all stays or comes from the overlay; and nothing in
+`src/` names a removed file. The debugging tools stay unless
+`--strip-debug-tools` is given. When the packer is next updated from upstream,
+check its `STOCK_UNUSED` list against `src/` the same way.
+
+**Repacking a known-good image.** `sonix_repack.sh` rebuilds a Sonix `.upt`
+that already works on the player (for example the Sonix Visualiser release),
+swapping in only `sonix_player`, `sonix_launch` and `usr/resource/sonix` from
+this tree; the kernel, stock base, start scripts and libraries stay byte for
+byte. It refuses an image built on v2.0 stock. This is how to test a change
+on the device without changing the base under it:
+
+```bash
+docker run --rm -v "$PWD":/src -w /src/sonix-packer sonix-build \
+    ./sonix_repack.sh visualiser_r1.upt R1 r1.upt
+```
+
+To check the result, unpack both images and `diff -rq` the two rootfs trees:
+only the swapped files may differ.
+
+**Sizes on the R1.** The stock rootfs is 40,103,936 bytes (squashfs, lzo,
+128 KiB blocks) and holds 88 MB unpacked; the stock kernel 3,731,520 bytes.
+The first Sonix Pivot image: rootfs 43,286,528 bytes (3.9 MB under the
+limit), kernel `kernel/xImage-R1` 2,940,992 bytes, `r1.upt` 46,647,296 bytes.
+The CJK and default fonts are most of the overlay (25 MB of fonts); Selawik,
+the Metro font, is 44 KB.
+
+**Expected warnings.** "no streaming-keys.bin": Tidal, Qobuz, podcasts and
+Last.fm are off in a build without keys (see Streaming keys). "no
+kernel/modules.builtin-R1": every stock module is kept; harmless.
+
+**The `.upt` format.** An ISO 9660 image (written by genisoimage; `7z x`
+opens it):
+
+```
+ota_config.in                       current_version=0
+ota_v0/
+├── ota_update.in                   per image: img_type, img_name, img_size, img_md5
+├── ota_compatibility.in            compatibility=hiby_r1_x1600_auto_rf_auto
+├── ota_v0.ok                       empty
+├── ota_md5_rootfs.squashfs.<md5>   the chain of chunk names
+├── ota_md5_xImage.<md5>
+├── rootfs.squashfs.0000.<md5> ...  512 KiB chunks
+└── xImage.0000.<md5> ...
+```
+
+A chunk's name is **not** its own md5: chunk 0 carries the md5 of the whole
+image and the names form a chain, so checking each chunk against its name
+"fails" on the stock file too. To check an image, join the chunks and compare
+with `img_md5`:
+
+```bash
+7z x r1.upt -o/tmp/r1 -y >/dev/null
+cat /tmp/r1/ota_v0/rootfs.squashfs.* > /tmp/r1/rootfs.squashfs
+md5sum /tmp/r1/rootfs.squashfs          # = img_md5 of the rootfs in ota_update.in
+unsquashfs -s /tmp/r1/rootfs.squashfs   # compression and block size
+```
+
+**Building the toolchain on a Mac** (all of it is in the Docker commands
+above; this is why):
+
+- glibc 2.27 fails in a bind mount of the Mac's case-insensitive disk ("mv:
+  stamp.oST and stamp.oS are the same file"), so `rockbox-toolchain/` and
+  `tmp/rbdev-build/` live in Docker volumes.
+- `rockboxdev.sh` does not resume: after a failed run, delete
+  `tmp/rbdev-build` (and the toolchain) before the next, or the source patches
+  are applied twice. `RBDEV_RESTART=<step>` restarts at a step (`glib`, ...)
+  when the steps before it are done. The downloads in `tmp/rbdev-dl` can stay.
+- mirrors.kernel.org can be very slow; `GNU_MIRROR=https://ftpmirror.gnu.org`
+  picks a nearby mirror.
+- The packages the toolchain needs beyond a compiler (`gawk` for glibc,
+  `gtk-doc-tools` and `libglib2.0-dev-bin` for glib, `libtool-bin`, ...) are in
+  `sonix-player/tools/Dockerfile`.
+- WavPack 5.6.0 is only published as `.tar.xz` now; a download that fails
+  leaves no empty file behind any more (an empty one broke every later run).
+- The first build takes about an hour, most of it the toolchain; after that
+  `make target` takes a couple of minutes.
+
 ### Flashing
 
 1. Copy the image for your player to the **root of the microSD card**:
@@ -587,6 +729,43 @@ the overlay - any other file need to be in the respective folder mirroring the r
 4. Let it flash - it will say "Upgrading..." then "Succeeded" and reboot by itself.
 
 > It is recommended to **charge above 30%** first. 
+
+**What happens during the update.** "From SD card" in Sonix does not flash
+anything itself: it puts the screen out, stops playback, releases the card
+and reboots into HiBy's recovery system, which shows "Upgrading...", writes
+the image and reboots. The image carries only the kernel and the rootfs, so
+the recovery partition is never touched and a failed flash can always be
+redone. The "Upgrading..." screen does not move while it writes.
+
+**If it looks stuck.** A good update takes about a minute: "Upgrading...",
+"Succeeded", reboot. One that runs for many minutes, reboots and comes back to
+"Upgrading..." is a loop: the updater rejects the image or the new system does
+not start, and the player keeps booting into the updater. Do not keep letting
+it run. Recover it with an image known to work (a Sonix release, or the stock
+firmware):
+
+1. Put the good `.upt` on the root of the card as `r1.upt`, the only `.upt`.
+2. Hold the power key for a long time (30 seconds or more).
+3. Then hold **Volume Up + Power** together, for up to a minute, until the HIBY
+   logo shows: that starts the updater, which flashes the card's `r1.upt`.
+
+The player can look completely dead after a loop (no screen, no LED, nothing
+on USB, even on a charger): the long presses above still bring it back. If
+they do not, the X1600's USB boot mode is the last resort: hold **Next track**
+while plugging in USB (it shows up as "Ingenic USB Boot Device", `A108:EAEF`),
+then flash a recovery image with Ingenic's Cloner (Windows or Ubuntu), as in
+[hiby_os_crack's unbrick guide](https://github.com/hiby-modding/hiby_os_crack/blob/main/guides/UNBRICKING.md).
+
+> [!Warning]
+> **Do not build from HiBy's v2.0 stock firmware.** The first Sonix Pivot image
+> (2026-12-17) was packed from the R1 firmware on HiBy's website at the time,
+> which is v2.0 (it carries `ota_v0/ota_compatibility.in`, which older
+> firmware and the Sonix releases do not). v2.0 came with a new bootloader and
+> possibly hardware changes, and Sonix's kernel and start scripts predate it.
+> The image looped in the updater for half an hour and left the player looking
+> dead until the Volume Up + Power recovery above. Pack from the stock
+> firmware the Sonix releases are built from.
+
 **Recovery from a failed flash:** If something goes wrong, you can always restore by flashing the original stock firmware from HiBy's website using the same procedure.
 
 
