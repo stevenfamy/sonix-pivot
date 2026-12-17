@@ -20,6 +20,9 @@ void metrohome_set_entries(lv_obj_t *view, const grid_entry_t *entries, int coun
 // The subtitle of the row whose entry label is `label_tag` ("stats", "music").
 void metrohome_set_subtitle(lv_obj_t *view, const char *label_tag, const char *text);
 
+// The status bar black over Home in Metro, or back to the theme's (false).
+void metrohome_style_status_bar(bool on);
+
 // Drops the borrowed cover before the player frees it; called from gui.c's
 // cover-release hook.
 void metrohome_release_artwork(void);

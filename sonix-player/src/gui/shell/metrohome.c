@@ -11,6 +11,7 @@
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/shell/metrotext.h"
 #include "src/gui/shell/morepage.h"
+#include "src/gui/shell/topbar.h"
 #include "src/gui/shell/switcher.h"
 #include "src/gui/shell/theme.h"
 #include "src/system/core/lang.h"
@@ -23,6 +24,11 @@
 #define METRO_ROW_GAP 6
 #define METRO_COVER_SIZE 80
 #define METRO_COVER_X 8
+// The section subtitles name this many, so they end on a whole word.
+#define METRO_SUBTITLE_NAMES 4
+// The subtitle sits this far up into the word's line, under its descenders,
+// the way the Zune set them.
+#define METRO_SUBTITLE_PULL 16
 
 // Each row holds the word, then the subtitle.
 #define ROW_WORD_CHILD 0
@@ -56,14 +62,20 @@ static lv_obj_t *find_row(const char *label_tag) {
 void metrohome_set_subtitle(lv_obj_t *view, const char *label_tag, const char *text) {
 	(void)view;
 	lv_obj_t *row = find_row(label_tag);
-	if (row) lv_label_set_text(lv_obj_get_child(row, ROW_SUBTITLE_CHILD), text);
+	if (!row) return;
+	lv_obj_t *subtitle = lv_obj_get_child(row, ROW_SUBTITLE_CHILD);
+	lv_label_set_text(subtitle, text);
+	// No subtitle, no blank line under the word.
+	bool shown = text[0] != '\0';
+	lv_obj_set_hidden(subtitle, !shown);
+	lv_obj_set_style_pad_bottom(row, shown ? -METRO_SUBTITLE_PULL : 0, 0);
 }
 
 // "ALL TRACKS ALBUMS ARTISTS ..." from the sections a page shows, in its order.
 static void set_section_subtitle(const char *label_tag, tile_order_t *order) {
 	const char *names[TILE_ORDER_MAX];
 	int count = tile_order_count(order, TILE_VISIBLE);
-	if (count > TILE_ORDER_MAX) count = TILE_ORDER_MAX;
+	if (count > METRO_SUBTITLE_NAMES) count = METRO_SUBTITLE_NAMES;
 	for (int i = 0; i < count; i++) {
 		names[i] = tr(order->choices[tile_order_at(order, TILE_VISIBLE, i)].entry.label);
 	}
@@ -203,9 +215,16 @@ static void cover_clicked_cb(lv_event_t *e) {
 	player_sheet_open(true);
 }
 
+void metrohome_style_status_bar(bool on) {
+	// Black like the list while Home is shown. Re-asserted on every visit:
+	// the bar holds one such page at a time, and an album page takes it over.
+	if (metro_screen) topbar_tint_on_screen(metro_screen, on, lv_color_black(), lv_color_white());
+}
+
 static void screen_loaded_cb(lv_event_t *e) {
 	(void)e;
 	if (theme_get_mode() != THEME_MODE_METRO) return;
+	metrohome_style_status_bar(true);
 	refresh_rows();
 	refresh_cover();
 	request_week_total();
@@ -237,6 +256,8 @@ static void add_row(const grid_entry_t *entry) {
 	lv_obj_set_width(subtitle, lv_pct(100));
 	lv_obj_add_style(subtitle, &theme_style_text_dim, 0);
 	lv_obj_set_style_text_font(subtitle, fonts_metro(false), 0);
+	lv_obj_set_style_translate_y(subtitle, -METRO_SUBTITLE_PULL, 0);
+	lv_obj_set_hidden(subtitle, true);
 
 	// The entries array is the caller's and short-lived: keep only what the
 	// tap needs, as the grid's tiles do.

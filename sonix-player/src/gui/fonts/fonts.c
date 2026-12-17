@@ -218,19 +218,19 @@ const lv_font_t *fonts_metro(bool title) {
 		tried = true;
 		const char *file = first_present(METRO_FONT_FILES);
 		if (file) {
-			title_face = open_face(file, 64);
+			title_face = open_face(file, 80);
 			subtitle_face = open_face(file, 18);
 			// Selawik is a small Latin face: anything it lacks comes
 			// from the interface's own chain.
 			if (title_face) {
-				title_face->fallback = &font_ui_48;
+				title_face->fallback = &font_ui_72;
 			}
 			if (subtitle_face) {
 				subtitle_face->fallback = &font_ui_18;
 			}
 		}
 	}
-	return title ? (title_face ? title_face : &font_ui_48) : (subtitle_face ? subtitle_face : &font_ui_18);
+	return title ? (title_face ? title_face : &font_ui_72) : (subtitle_face ? subtitle_face : &font_ui_18);
 }
 
 // LVGL's FreeType lookup, which every face starts with. A raised face goes

@@ -60,7 +60,7 @@ extern lv_font_t font_ui_72; // the screensaver's clock, nothing else is this bi
 // Caveat is opened only when the cassette visualiser is first built.
 const lv_font_t *fonts_cassette_label(bool title);
 const lv_font_t *fonts_stopwatch_readout(void);
-// Selawik Light for the Metro home screen: the 64px words (title) or the 18px
+// Selawik Light for the Metro home screen: the 80px words (title) or the 18px
 // subtitles. Opened on first use; the UI fonts stand in when the file is missing.
 const lv_font_t *fonts_metro(bool title);
 
