@@ -32,6 +32,11 @@ fi
 cat "$OTA"/rootfs.squashfs.* > "$W/old.squashfs"
 unsquashfs -q -d "$W/root" "$W/old.squashfs" > /dev/null
 [ -x "$W/root/usr/bin/sonix_player" ] || { echo "$SRC is not a Sonix image" >&2; exit 1; }
+# Everything below writes through these paths: a symlink in an image would
+# send the writes outside the work folder.
+for p in usr usr/bin usr/resource usr/resource/sonix usr/bin/sonix_player usr/bin/sonix_launch; do
+	[ ! -L "$W/root/$p" ] || { echo "$SRC has a symlink at $p: refusing" >&2; exit 1; }
+done
 
 install -m 777 sonix_player "$W/root/usr/bin/sonix_player"
 install -m 755 sonix_launch "$W/root/usr/bin/sonix_launch"
