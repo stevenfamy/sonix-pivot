@@ -84,6 +84,21 @@ static void set_section_subtitle(const char *label_tag, tile_order_t *order) {
 	metrohome_set_subtitle(metro_view, label_tag, text);
 }
 
+// The word, in the larger Metro size that fits beside the strip: Selawik at
+// 80px is wider than the list for words like "audiobooks", and those drop to
+// 60px instead of running off the screen.
+// ponytail: two sizes; a word too wide even at 60px is clipped.
+static void set_word(lv_obj_t *word, const char *text) {
+	lv_label_set_text(word, text);
+	const lv_font_t *font = fonts_metro(true);
+	lv_point_t size;
+	lv_text_get_size(&size, text, font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+	if (size.x > lv_obj_get_style_width(metro_list, 0)) {
+		font = fonts_metro_fit();
+	}
+	lv_obj_set_style_text_font(word, font, 0);
+}
+
 // The words again from their tags, and the section subtitles. A language
 // change relabels every label in place, which leaves these capitalised or in
 // the old language; the next visit home puts them right.
@@ -93,7 +108,7 @@ static void refresh_rows(void) {
 		lv_obj_t *row = lv_obj_get_child(metro_list, i);
 		char text[128];
 		metro_lower(tr(lv_obj_get_user_data(row)), text, sizeof text);
-		lv_label_set_text(lv_obj_get_child(row, ROW_WORD_CHILD), text);
+		set_word(lv_obj_get_child(row, ROW_WORD_CHILD), text);
 	}
 	set_section_subtitle("music", &music_tile_order);
 	set_section_subtitle("more", &app_tile_order);
@@ -244,11 +259,10 @@ static void add_row(const grid_entry_t *entry) {
 	char text[128];
 	lv_obj_t *word = lv_label_create(row);
 	metro_lower(tr(entry->label), text, sizeof text);
-	lv_label_set_text(word, text);
 	lv_label_set_long_mode(word, LV_LABEL_LONG_CLIP);
 	lv_obj_set_width(word, lv_pct(100));
 	lv_obj_add_style(word, &theme_style_text, 0);
-	lv_obj_set_style_text_font(word, fonts_metro(true), 0);
+	set_word(word, text);
 
 	lv_obj_t *subtitle = lv_label_create(row);
 	lv_label_set_text(subtitle, "");

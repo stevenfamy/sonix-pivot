@@ -211,26 +211,44 @@ const lv_font_t *fonts_cassette_label(bool title) {
 				   (artist_face ? artist_face : &font_ui_24);
 }
 
-const lv_font_t *fonts_metro(bool title) {
-	static lv_font_t *title_face, *subtitle_face;
+static lv_font_t *metro_title_face, *metro_fit_face, *metro_subtitle_face;
+
+static void open_metro_faces(void) {
 	static bool tried;
-	if (!tried) {
-		tried = true;
-		const char *file = first_present(METRO_FONT_FILES);
-		if (file) {
-			title_face = open_face(file, 80);
-			subtitle_face = open_face(file, 18);
-			// Selawik is a small Latin face: anything it lacks comes
-			// from the interface's own chain.
-			if (title_face) {
-				title_face->fallback = &font_ui_72;
-			}
-			if (subtitle_face) {
-				subtitle_face->fallback = &font_ui_18;
-			}
+	if (tried) {
+		return;
+	}
+	tried = true;
+	const char *file = first_present(METRO_FONT_FILES);
+	if (file) {
+		metro_title_face = open_face(file, 80);
+		metro_fit_face = open_face(file, 60);
+		metro_subtitle_face = open_face(file, 18);
+		// Selawik is a small Latin face: anything it lacks comes from the
+		// interface's own chain.
+		if (metro_title_face) {
+			metro_title_face->fallback = &font_ui_72;
+		}
+		if (metro_fit_face) {
+			metro_fit_face->fallback = &font_ui_48;
+		}
+		if (metro_subtitle_face) {
+			metro_subtitle_face->fallback = &font_ui_18;
 		}
 	}
-	return title ? (title_face ? title_face : &font_ui_72) : (subtitle_face ? subtitle_face : &font_ui_18);
+}
+
+const lv_font_t *fonts_metro(bool title) {
+	open_metro_faces();
+	if (title) {
+		return metro_title_face ? metro_title_face : &font_ui_72;
+	}
+	return metro_subtitle_face ? metro_subtitle_face : &font_ui_18;
+}
+
+const lv_font_t *fonts_metro_fit(void) {
+	open_metro_faces();
+	return metro_fit_face ? metro_fit_face : &font_ui_48;
 }
 
 // LVGL's FreeType lookup, which every face starts with. A raised face goes
