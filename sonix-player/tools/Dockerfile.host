@@ -1,8 +1,0 @@
-# Build environment for the host simulator (make host), e.g. on macOS:
-#   docker build -t sonix-build -f sonix-player/tools/Dockerfile.host .
-#   docker run --rm -v "$PWD":/src -w /src/sonix-player sonix-build make host -j8
-FROM debian:bookworm
-RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
-        build-essential git pkg-config python3 libsdl2-dev libfreetype-dev \
-        libopusfile-dev libwavpack-dev libasound2-dev libwebp-dev >/dev/null \
-    && rm -rf /var/lib/apt/lists/*
