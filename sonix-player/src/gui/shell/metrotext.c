@@ -41,3 +41,12 @@ void metro_listening_text(double seconds, const char *week_word, char *out, size
 		snprintf(out, size, "%ldM / %s", minutes, week);
 	}
 }
+
+void metro_stats_subtitle(bool available, bool current_session, double seconds, const char *week_word, char *out,
+						  size_t size) {
+	if (available && current_session) {
+		metro_listening_text(seconds, week_word, out, size);
+	} else if (size) {
+		out[0] = '\0';
+	}
+}

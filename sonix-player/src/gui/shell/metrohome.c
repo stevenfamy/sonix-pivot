@@ -25,6 +25,7 @@
 #define METRO_COVER_X 8
 
 // Each row holds the word, then the subtitle.
+#define ROW_WORD_CHILD 0
 #define ROW_SUBTITLE_CHILD 1
 
 static lv_obj_t *metro_view;
@@ -71,7 +72,17 @@ static void set_section_subtitle(const char *label_tag, tile_order_t *order) {
 	metrohome_set_subtitle(metro_view, label_tag, text);
 }
 
-static void refresh_subtitles(void) {
+// The words again from their tags, and the section subtitles. A language
+// change relabels every label in place, which leaves these capitalised or in
+// the old language; the next visit home puts them right.
+static void refresh_rows(void) {
+	uint32_t count = metro_list ? lv_obj_get_child_count(metro_list) : 0;
+	for (uint32_t i = 0; i < count; i++) {
+		lv_obj_t *row = lv_obj_get_child(metro_list, i);
+		char text[128];
+		metro_lower(tr(lv_obj_get_user_data(row)), text, sizeof text);
+		lv_label_set_text(lv_obj_get_child(row, ROW_WORD_CHILD), text);
+	}
 	set_section_subtitle("music", &music_tile_order);
 	set_section_subtitle("more", &app_tile_order);
 }
@@ -84,18 +95,37 @@ typedef struct {
 	bool available;
 	unsigned session;
 	double seconds;
+	unsigned revision; // what the library held when the read was asked for
+	int day;
 } week_total_t;
 
 static atomic_bool stats_busy;
 
+// What the subtitle shows now, so a visit home with nothing new to count does
+// not run the read (and hold the library lock) again.
+static bool shown_valid;
+static unsigned shown_session, shown_revision;
+static int shown_day;
+
+static int local_day(void) {
+	time_t now = time(NULL);
+	struct tm local;
+	localtime_r(&now, &local);
+	return local.tm_year * 366 + local.tm_yday;
+}
+
 static void stats_done(void *user) {
 	week_total_t *total = user;
-	// A result from a card that has since been swapped out says nothing.
-	if (total->available && total->session == library_stats_session()) {
-		char text[64];
-		metro_listening_text(total->seconds, tr("stats_week"), text, sizeof text);
-		metrohome_set_subtitle(metro_view, "stats", text);
-	}
+	// A result from a card that has since been swapped out says nothing, and
+	// neither does no library at all: blank, never the last card's number.
+	bool current = total->session == library_stats_session();
+	char text[64];
+	metro_stats_subtitle(total->available, current, total->seconds, tr("stats_week"), text, sizeof text);
+	metrohome_set_subtitle(metro_view, "stats", text);
+	shown_valid = total->available && current;
+	shown_session = total->session;
+	shown_revision = total->revision;
+	shown_day = total->day;
 	free(total);
 }
 
@@ -119,8 +149,18 @@ static void *stats_worker(void *arg) {
 }
 
 static void request_week_total(void) {
+	if (!find_row("stats")) return; // not on the home screen: nothing to show it on
+	unsigned revision = library_stats_revision();
+	int day = local_day();
+	if (shown_valid && shown_session == library_stats_session() && shown_revision == revision && shown_day == day) {
+		return; // nothing listened to since the number on screen
+	}
 	if (atomic_exchange(&stats_busy, true)) return; // one read at a time
 	week_total_t *total = calloc(1, sizeof(*total));
+	if (total) {
+		total->revision = revision;
+		total->day = day;
+	}
 	pthread_t thread;
 	if (total && pthread_create(&thread, NULL, stats_worker, total) == 0) {
 		pthread_detach(thread);
@@ -166,7 +206,7 @@ static void cover_clicked_cb(lv_event_t *e) {
 static void screen_loaded_cb(lv_event_t *e) {
 	(void)e;
 	if (theme_get_mode() != THEME_MODE_METRO) return;
-	refresh_subtitles();
+	refresh_rows();
 	refresh_cover();
 	request_week_total();
 }
@@ -216,7 +256,7 @@ void metrohome_set_entries(lv_obj_t *view, const grid_entry_t *entries, int coun
 	for (int i = 0; i < count; i++) {
 		add_row(&entries[i]);
 	}
-	refresh_subtitles();
+	refresh_rows();
 }
 
 lv_obj_t *metrohome_build(lv_obj_t *screen, gui_config_t *cfg) {

@@ -36,6 +36,16 @@ int main(void) {
 	metro_listening_text(45600, "Week", b, sizeof b);
 	assert(!strcmp(b, "12H 40M / WEEK"));
 
+	// Nothing current to show: a blank, never the last card's number.
+	strcpy(b, "stale");
+	metro_stats_subtitle(false, true, 45600, "Week", b, sizeof b);
+	assert(!strcmp(b, ""));
+	strcpy(b, "stale");
+	metro_stats_subtitle(true, false, 45600, "Week", b, sizeof b);
+	assert(!strcmp(b, ""));
+	metro_stats_subtitle(true, true, 45600, "Week", b, sizeof b);
+	assert(!strcmp(b, "12H 40M / WEEK"));
+
 	puts("metrotext ok");
 	return 0;
 }

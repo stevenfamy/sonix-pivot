@@ -1,6 +1,7 @@
 #ifndef GUI_METROTEXT_H
 #define GUI_METROTEXT_H
 
+#include <stdbool.h>
 #include <stddef.h>
 
 // Text for the Metro home screen. No LVGL here, so it can be tested on its own
@@ -16,5 +17,10 @@ void metro_join_upper(const char *const *words, int count, char *out, size_t siz
 
 // 45600 s, "Week" -> "12H 40M / WEEK"; under an hour, "40M / WEEK".
 void metro_listening_text(double seconds, const char *week_word, char *out, size_t size);
+
+// The stats subtitle: the week's time, or blank when the read found no
+// library or came from a card that has since been swapped out.
+void metro_stats_subtitle(bool available, bool current_session, double seconds, const char *week_word, char *out,
+						  size_t size);
 
 #endif
