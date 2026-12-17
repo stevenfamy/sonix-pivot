@@ -43,6 +43,7 @@
 #include "src/gui/gearboy/gearboyplay.h"
 #include "src/gui/shell/lowbattery.h"
 #include "src/gui/shell/main_menu.h"
+#include "src/gui/shell/metrohome.h"
 #include "src/gui/library/medialist.h"
 #include "src/gui/library/filespage.h"
 #include "src/gui/library/imageview.h"
@@ -583,6 +584,7 @@ void gui_notify_power_menu(void) { gui_post(power_menu_async_cb, NULL); }
 static void release_player_artwork(void) {
 	screensaver_release_artwork();
 	ipod_mode_release_artwork();
+	metrohome_release_artwork();
 }
 
 void gui_init(gui_config_t *cfg) {

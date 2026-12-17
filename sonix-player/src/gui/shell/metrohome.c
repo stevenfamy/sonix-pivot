@@ -1,6 +1,10 @@
 #include "metrohome.h"
 
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/library/music.h"
@@ -10,18 +14,24 @@
 #include "src/gui/shell/switcher.h"
 #include "src/gui/shell/theme.h"
 #include "src/system/core/lang.h"
+#include "src/system/core/utils.h"
+#include "src/system/library/listeningstats.h"
 
 // Room on the left for the album art strip; the words start after it.
 #define METRO_STRIP_W 96
 #define METRO_TOP_PAD 12
 #define METRO_ROW_GAP 6
+#define METRO_COVER_SIZE 80
+#define METRO_COVER_X 8
 
-// Each row holds these two children, in this order.
-#define ROW_WORD_CHILD 0
+// Each row holds the word, then the subtitle.
 #define ROW_SUBTITLE_CHILD 1
 
 static lv_obj_t *metro_view;
 static lv_obj_t *metro_list;
+static lv_obj_t *metro_screen;
+static lv_obj_t *metro_cover;
+static unsigned cover_shown_revision = ~0u;
 
 static void action_cb(lv_event_t *e) {
 	if (player_sheet_drag_active() || switcher_back_drag_active()) {
@@ -66,10 +76,99 @@ static void refresh_subtitles(void) {
 	set_section_subtitle("more", &app_tile_order);
 }
 
+// This week's listening time under "stats". The read is a heavy query, so it
+// runs on its own thread and hands the one number back through gui_post.
+// ponytail: reads the whole stats struct for one number; add a seconds-only
+// query if it shows up in profiling.
+typedef struct {
+	bool available;
+	unsigned session;
+	double seconds;
+} week_total_t;
+
+static atomic_bool stats_busy;
+
+static void stats_done(void *user) {
+	week_total_t *total = user;
+	// A result from a card that has since been swapped out says nothing.
+	if (total->available && total->session == library_stats_session()) {
+		char text[64];
+		metro_listening_text(total->seconds, tr("stats_week"), text, sizeof text);
+		metrohome_set_subtitle(metro_view, "stats", text);
+	}
+	free(total);
+}
+
+static void *stats_worker(void *arg) {
+	week_total_t *total = arg;
+	thread_be_low_priority("metro stats");
+	listening_stats_t *stats = malloc(sizeof(*stats));
+	if (stats) {
+		library_stats_read(STATS_WEEK, time(NULL), stats);
+		total->available = stats->available;
+		total->session = stats->session;
+		total->seconds = stats->seconds;
+		free(stats);
+	}
+	// Cleared here, not in stats_done, so a dropped post cannot leave it set.
+	atomic_store(&stats_busy, false);
+	if (!gui_post(stats_done, total)) {
+		free(total);
+	}
+	return NULL;
+}
+
+static void request_week_total(void) {
+	if (atomic_exchange(&stats_busy, true)) return; // one read at a time
+	week_total_t *total = calloc(1, sizeof(*total));
+	pthread_t thread;
+	if (total && pthread_create(&thread, NULL, stats_worker, total) == 0) {
+		pthread_detach(thread);
+		return;
+	}
+	free(total);
+	atomic_store(&stats_busy, false);
+}
+
+// The playing album's art in the strip; hidden when nothing is loaded or the
+// track has none. The image is the player's, borrowed until the next track.
+static void refresh_cover(void) {
+	unsigned revision = player_cover_revision();
+	if (revision == cover_shown_revision) return;
+	cover_shown_revision = revision;
+	const lv_image_dsc_t *art = player_cover_image();
+	lv_image_set_src(metro_cover, art);
+	lv_obj_set_hidden(metro_cover, art == NULL);
+}
+
+void metrohome_release_artwork(void) {
+	if (!metro_cover) return;
+	lv_image_set_src(metro_cover, NULL);
+	lv_obj_set_hidden(metro_cover, true);
+	cover_shown_revision = ~0u; // look again once the next cover lands
+}
+
+static void cover_timer_cb(lv_timer_t *timer) {
+	(void)timer;
+	if (theme_get_mode() == THEME_MODE_METRO && lv_screen_active() == metro_screen) {
+		refresh_cover();
+	}
+}
+
+static void cover_clicked_cb(lv_event_t *e) {
+	(void)e;
+	if (player_sheet_drag_active() || switcher_back_drag_active()) {
+		return;
+	}
+	player_sheet_open(true);
+}
+
 static void screen_loaded_cb(lv_event_t *e) {
 	(void)e;
 	if (theme_get_mode() != THEME_MODE_METRO) return;
 	refresh_subtitles();
+	refresh_cover();
+	request_week_total();
 }
 
 static void add_row(const grid_entry_t *entry) {
@@ -142,8 +241,20 @@ lv_obj_t *metrohome_build(lv_obj_t *screen, gui_config_t *cfg) {
 	lv_obj_set_scrollable(list, false);
 	lv_obj_set_event_bubble(list, true);
 
+	lv_obj_t *cover = lv_image_create(view);
+	lv_obj_set_size(cover, METRO_COVER_SIZE, METRO_COVER_SIZE);
+	lv_obj_set_pos(cover, METRO_COVER_X, METRO_TOP_PAD + 8);
+	lv_image_set_inner_align(cover, LV_IMAGE_ALIGN_CONTAIN);
+	lv_obj_add_flag(cover, LV_OBJ_FLAG_CLICKABLE);
+	lv_obj_set_event_bubble(cover, true);
+	lv_obj_add_event_cb(cover, cover_clicked_cb, LV_EVENT_CLICKED, NULL);
+	lv_obj_set_hidden(cover, true);
+
 	metro_view = view;
 	metro_list = list;
+	metro_screen = screen;
+	metro_cover = cover;
+	lv_timer_create(cover_timer_cb, 500, NULL);
 
 	player_sheet_attach_drag(view, true);
 	switcher_attach_back_gesture(view);
@@ -153,4 +264,3 @@ lv_obj_t *metrohome_build(lv_obj_t *screen, gui_config_t *cfg) {
 	return view;
 }
 
-void metrohome_release_artwork(void) {}
