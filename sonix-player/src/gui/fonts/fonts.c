@@ -211,7 +211,7 @@ const lv_font_t *fonts_cassette_label(bool title) {
 				   (artist_face ? artist_face : &font_ui_24);
 }
 
-static lv_font_t *metro_title_face, *metro_fit_face, *metro_subtitle_face;
+static lv_font_t *metro_title_face, *metro_fit_face, *metro_row_face, *metro_subtitle_face;
 
 static void open_metro_faces(void) {
 	static bool tried;
@@ -223,6 +223,7 @@ static void open_metro_faces(void) {
 	if (file) {
 		metro_title_face = open_face(file, 80);
 		metro_fit_face = open_face(file, 60);
+		metro_row_face = open_face(file, 32);
 		metro_subtitle_face = open_face(file, 18);
 		// Selawik is a small Latin face: anything it lacks comes from the
 		// interface's own chain.
@@ -231,6 +232,9 @@ static void open_metro_faces(void) {
 		}
 		if (metro_fit_face) {
 			metro_fit_face->fallback = &font_ui_48;
+		}
+		if (metro_row_face) {
+			metro_row_face->fallback = &font_ui_28;
 		}
 		if (metro_subtitle_face) {
 			metro_subtitle_face->fallback = &font_ui_18;
@@ -249,6 +253,11 @@ const lv_font_t *fonts_metro(bool title) {
 const lv_font_t *fonts_metro_fit(void) {
 	open_metro_faces();
 	return metro_fit_face ? metro_fit_face : &font_ui_48;
+}
+
+const lv_font_t *fonts_metro_row(void) {
+	open_metro_faces();
+	return metro_row_face ? metro_row_face : &font_ui_28;
 }
 
 // LVGL's FreeType lookup, which every face starts with. A raised face goes

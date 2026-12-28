@@ -46,6 +46,13 @@ int main(void) {
 	metro_stats_subtitle(true, true, 45600, "Week", b, sizeof b);
 	assert(!strcmp(b, "12H 40M / WEEK"));
 
+	// The section music opens on: the last one used while it is still there.
+	const char *ids[] = {"all", "albums", "artists"};
+	assert(metro_pick_section("albums", ids, 3) == 1);
+	assert(metro_pick_section("genres", ids, 3) == 0); // hidden since
+	assert(metro_pick_section(NULL, ids, 3) == 0);
+	assert(metro_pick_section("albums", ids, 0) == -1);
+
 	puts("metrotext ok");
 	return 0;
 }

@@ -23,4 +23,8 @@ void metro_listening_text(double seconds, const char *week_word, char *out, size
 void metro_stats_subtitle(bool available, bool current_session, double seconds, const char *week_word, char *out,
 						  size_t size);
 
+// Which of the `count` sections on show music opens on: `saved` when it is one
+// of them, else the first; -1 when there are none.
+int metro_pick_section(const char *saved, const char *const *ids, int count);
+
 #endif

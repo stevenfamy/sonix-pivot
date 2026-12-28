@@ -99,6 +99,23 @@ void medialist_open(const char *title, library_list_t kind, library_filter_t fil
 // Copies the optional thumbnail before switching away from its source screen.
 void medialist_open_album(const char *title, const char *album, const cover_image_t *preview);
 
+// One of the Metro music page's sections, unfiltered (see musicpivot.h). With
+// `replace` it takes the place of the section on screen, or of a page that is
+// not to be gone back to, rather than being a step forward.
+void medialist_open_section(const char *title, library_list_t kind, bool replace);
+
+// Whether rows are being chosen on the list on screen.
+bool medialist_selecting(void);
+
+// Whether the list on screen is one of those sections.
+bool medialist_section_on_screen(void);
+
+// Whether `screen` is the track screen showing a section of the Metro music
+// page. Any track list opened further on takes that same screen over, so the
+// way back must be to the music page, which opens the section again, and not
+// to the screen.
+bool medialist_is_music_page(lv_obj_t *screen);
+
 // For the player's menu, right after its medialist_open(): true when the list
 // opened on the page already under the player -- in place of another list, or
 // over the same one. The step back then reopens what was there with the player

@@ -9,6 +9,7 @@
 #include "src/gui/shell/gui.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/library/medialist.h"
+#include "src/gui/library/musicpivot.h"
 #include "src/gui/settings/musicsettings.h"
 #include "src/gui/library/playlistpage.h"
 #include "src/gui/library/search.h"
@@ -129,10 +130,10 @@ static void more_hint_play(void) {
 }
 
 // The tiles, or what stands in for them: a note that the card is missing --
-// the index lives on it -- or the scan panel while nothing is indexed.
+// the index lives on it, and the page opens afresh once it is back -- or the scan panel while nothing is indexed.
 static void show_tiles_or_panel(void) {
 	if (!gui_card_available()) {
-		gridpage_show_no_card(tile_grid, empty_panel, show_tiles_or_panel);
+		gridpage_show_no_card(tile_grid, empty_panel, music_open_no_history);
 		return;
 	}
 	bool empty = !library_scan_running() && library_track_count() == 0;
@@ -169,6 +170,19 @@ static lv_obj_t *corner_button(gui_config_t *cfg, int slot, const lv_image_dsc_t
 	lv_obj_center(icon);
 
 	return button;
+}
+
+void music_open(void) {
+	if (!musicpivot_open(true)) switch_screen(music_screen);
+}
+
+void music_open_no_history(void) {
+	if (musicpivot_open(false)) return;
+	if (lv_screen_active() == music_screen) {
+		show_tiles_or_panel(); // already here, so nothing is loaded
+	} else {
+		switch_screen_no_history(music_screen);
+	}
 }
 
 void music_init(gui_config_t *cfg) {

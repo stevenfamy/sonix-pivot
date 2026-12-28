@@ -30,7 +30,6 @@ static void main_menu_apply_style(void) {
 	bool is_metro = theme_get_mode() == THEME_MODE_METRO;
 	lv_obj_set_hidden(grid, is_metro);
 	lv_obj_set_hidden(metro, !is_metro);
-	metrohome_style_status_bar(is_metro);
 }
 
 void main_menu_init(gui_config_t *cfg) {

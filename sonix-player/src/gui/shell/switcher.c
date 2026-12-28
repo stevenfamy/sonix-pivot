@@ -12,7 +12,9 @@
 #include "src/gui/library/audiobooks.h"
 #include "src/gui/library/libraryscan.h"
 #include "src/gui/shell/main_menu.h"
+#include "src/gui/library/medialist.h"
 #include "src/gui/library/music.h"
+#include "src/gui/library/musicpivot.h"
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/shell/theme.h"
 #include "src/gui/shell/topbar.h"
@@ -90,14 +92,32 @@ static void history_push(lv_obj_t *screen) {
 	screen_history[screen_history_len++] = screen;
 }
 
-static lv_obj_t *history_pop(void) {
-	if (screen_history_len == 0) {
-		return NULL;
+// A Metro music section is the music page itself, so the music page right under
+// one is not somewhere to go back to: the chevron would bring up the same list.
+static void history_drop_own_page(void) {
+	while (medialist_section_on_screen() && screen_history_len > 0 &&
+		   screen_history[screen_history_len - 1] == music_screen) {
+		screen_history_len--;
 	}
-	return screen_history[--screen_history_len];
+}
+
+void screen_history_push_music(void) { history_push(music_screen); }
+
+static lv_obj_t *history_top(void) {
+	history_drop_own_page();
+	return screen_history_len > 0 ? screen_history[screen_history_len - 1] : NULL;
+}
+
+static lv_obj_t *history_pop(void) {
+	lv_obj_t *top = history_top();
+	if (top) {
+		screen_history_len--;
+	}
+	return top;
 }
 
 static void load_screen(lv_obj_t *target_screen);
+static void load_previous(lv_obj_t *previous);
 static void chevron_apply_color(void);
 
 // Forgets the whole back-stack: the next chevron press lands on the main
@@ -237,8 +257,11 @@ static void back_underlay_build(void) {
 		// the offscreen render.
 		target = player_screen;
 		going_to_player = true;
-	} else if (screen_history_len > 0) {
-		target = screen_history[screen_history_len - 1];
+	} else if (history_top()) {
+		target = history_top();
+		if (target == music_screen) {
+			target = musicpivot_page(music_screen);
+		}
 	} else {
 		target = main_menu_screen;
 	}
@@ -449,7 +472,7 @@ void switch_screen(lv_obj_t *target_screen) {
 		if (back_goes_to_player()) {
 			player_return_screen = NULL;
 			lv_obj_t *previous = history_pop();
-			load_screen(previous ? previous : main_menu_screen);
+			load_previous(previous);
 		}
 		player_sheet_open(true);
 		return;
@@ -471,7 +494,7 @@ void switch_screen(lv_obj_t *target_screen) {
 		if (screen_history_len > 0 && screen_history[screen_history_len - 1] == target_screen) {
 			screen_history_len--;
 		} else {
-			history_push(current);
+			history_push(medialist_is_music_page(current) ? music_screen : current);
 		}
 	}
 
@@ -618,6 +641,20 @@ static bool (*active_back_guard(void))(void) {
 	return NULL;
 }
 
+// Loads the page the history led back to.
+static void load_previous(lv_obj_t *previous) {
+	if (previous == music_screen) {
+		// The tiles, or in Metro the section that was open: as it was left when
+		// its screen has not been used for another list since.
+		previous = musicpivot_page(music_screen);
+		if (!previous) {
+			music_open_no_history();
+			return;
+		}
+	}
+	load_screen(previous ? previous : main_menu_screen);
+}
+
 void back_btn_cb(lv_event_t *e) {
 	(void)e;
 
@@ -647,13 +684,13 @@ void back_btn_cb(lv_event_t *e) {
 	if (back_goes_to_player()) {
 		player_return_screen = NULL;
 		lv_obj_t *previous = history_pop();
-		load_screen(previous ? previous : main_menu_screen);
+		load_previous(previous);
 		player_sheet_open(false);
 		return;
 	}
 
 	lv_obj_t *previous = history_pop();
-	load_screen(previous ? previous : main_menu_screen);
+	load_previous(previous);
 }
 
 void switch_screen_cb(lv_event_t *e) {

@@ -67,7 +67,7 @@ static void poll_cb(lv_timer_t *timer) {
 // only page behind it: walking back through a finished scan makes no sense.
 static void back_to_music(void) {
 	screen_history_reset();
-	switch_screen_no_history(music_screen);
+	music_open_no_history();
 }
 
 static void ok_cb(lv_event_t *e) {

@@ -50,6 +50,20 @@ static theme_palette_t palette_light = {
 	.dark = false,
 };
 
+// Metro: the Zune's black, on every page. The cards that remain -- settings
+// rows, dialogs -- stay just clear of it, in greys that stay grey in RGB565.
+static theme_palette_t palette_metro = {
+	.screen_bg = LV_COLOR_MAKE(0, 0, 0),
+	.surface = LV_COLOR_MAKE(33, 33, 33),
+	.surface_pressed = LV_COLOR_MAKE(49, 49, 49),
+	.panel = LV_COLOR_MAKE(0, 0, 0),
+	.cover_bg = LV_COLOR_MAKE(24, 24, 24),
+	.text_primary = LV_COLOR_MAKE(255, 255, 255),
+	.text_secondary = LV_COLOR_MAKE(153, 153, 153),
+	.accent = LV_COLOR_MAKE(53, 132, 228),
+	.dark = true,
+};
+
 // Whether the dark preset is the chosen one, kept apart from `active` because
 // with the dynamic tint on `active` points at a derived copy rather than at
 // either preset.
@@ -146,7 +160,9 @@ static lv_color_t tint_with(lv_color_t c, lv_color_t accent, float strength) {
 
 // Points `active` at the chosen preset, or at a tinted copy of it.
 static void rebuild_active(void) {
-	theme_palette_t *base = theme_mode == THEME_MODE_LIGHT ? &palette_light : &palette_dark;
+	theme_palette_t *base = theme_mode == THEME_MODE_LIGHT	 ? &palette_light
+							: theme_mode == THEME_MODE_METRO ? &palette_metro
+															 : &palette_dark;
 
 	if (!dynamic_tint) {
 		active = base;
@@ -234,6 +250,7 @@ void theme_init(void) {
 	}
 	palette_dark.accent = ACCENT_COLORS[accent_index];
 	palette_light.accent = ACCENT_COLORS[accent_index];
+	palette_metro.accent = ACCENT_COLORS[accent_index];
 
 	dynamic_tint = config_get_bool("ui", "dynamic_tint", false);
 
@@ -396,6 +413,7 @@ void theme_set_accent(int index) {
 	accent_index = index;
 	palette_dark.accent = ACCENT_COLORS[index];
 	palette_light.accent = ACCENT_COLORS[index];
+	palette_metro.accent = ACCENT_COLORS[index];
 	rebuild_active(); // the tint is drawn from the accent, so it moves with it
 	apply_palette();
 

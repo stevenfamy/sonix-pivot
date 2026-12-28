@@ -9,11 +9,11 @@ black instead of tiles. Everything else Sonix and Sonix Visualiser do is still
 here, see **[FEATURES.md](FEATURES.md)**.
 
 > [!Warning]
-> Work in progress and not released. The Metro theme is checked in the
-> simulator only so far. Flash at your own risk: nobody here is responsible
-> if it breaks your device.
+> Work in progress and not released. The Metro home screen and music lists
+> have run on a real R1. Flash at your own risk: nobody here is responsible if
+> it breaks your device.
 
-<p align="center"><img src="docs/screenshots/metro-home.png" width="240" alt="Metro home screen"></p>
+<p align="center"><img src="docs/screenshots/metro-home.png" width="240" alt="Metro home screen"> <img src="docs/screenshots/metro-lists.png" width="240" alt="Metro music lists"></p>
 
 ## Credits
 
@@ -40,7 +40,12 @@ with Microsoft or HiBy.
   - **stats**: this week's listening time
   - **more**: its first apps
 - The playing album's art sits in a strip on the left of Home; tap it to open
-  Now Playing. The status bar turns black over Home.
+  Now Playing.
+- In Metro, **music** opens straight into the list you used last, with the
+  sections as large words across the top: tap one to switch. They follow the
+  order and visibility of your Music tiles, and **settings** is the last word.
+  Lists have no cards, larger names in Selawik Light, and the playing row's
+  name in the accent colour. Every page has a black background.
 - Dark, Light and SimpleDark are unchanged.
 - Fixes picked from upstream Sonix Player: the audiobook "PART" tag, up to 64
   MP4 freeform tags, the firmware partition size check, OTA and storage
@@ -49,8 +54,10 @@ with Microsoft or HiBy.
 - **Removed**: Tidal, Qobuz and iPod mode. The sections below that are
   inherited from Sonix Player and Sonix Visualiser still mention them.
 
-Design notes: [spec](docs/superpowers/specs/2026-12-17-metro-home-design.md)
-and [plan](docs/superpowers/plans/2026-12-17-metro-home.md).
+Design notes: Metro home [spec](docs/superpowers/specs/2026-12-17-metro-home-design.md)
+and [plan](docs/superpowers/plans/2026-12-17-metro-home.md), Metro lists
+[spec](docs/superpowers/specs/2026-12-28-metro-lists-design.md) and
+[plan](docs/superpowers/plans/2026-12-28-metro-lists.md).
 
 ## Install
 

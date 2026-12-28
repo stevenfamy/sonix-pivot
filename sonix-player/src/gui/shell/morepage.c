@@ -40,7 +40,7 @@ static const tile_choice_t tiles[] = {
 	{"flappybird", {"flappy_bird", &icon_menu_flappy_bird, NULL, flappybird_open}},
 	{"metronome", {"metronome", &icon_menu_metronome, &metronomepage_screen, NULL}},
 	{"stopwatch", {"stopwatch", &icon_menu_stopwatch, &stopwatch_screen, NULL}},
-	{"music", {"music", &icon_menu_music, &music_screen, NULL}},
+	{"music", {"music", &icon_menu_music, NULL, music_open}},
 	{"stats", {"stats", &icon_menu_stats, &statspage_screen, NULL}},
 	{"wireless", {"wireless", &icon_menu_wireless, &wireless_screen, NULL}},
 	{"audiobooks", {"audiobooks", &icon_menu_audiobooks, &audiobooks_screen, NULL}},

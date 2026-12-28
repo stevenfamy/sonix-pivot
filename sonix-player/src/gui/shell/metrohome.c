@@ -11,7 +11,6 @@
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/shell/metrotext.h"
 #include "src/gui/shell/morepage.h"
-#include "src/gui/shell/topbar.h"
 #include "src/gui/shell/switcher.h"
 #include "src/gui/shell/theme.h"
 #include "src/system/core/lang.h"
@@ -230,16 +229,9 @@ static void cover_clicked_cb(lv_event_t *e) {
 	player_sheet_open(true);
 }
 
-void metrohome_style_status_bar(bool on) {
-	// Black like the list while Home is shown. Re-asserted on every visit:
-	// the bar holds one such page at a time, and an album page takes it over.
-	if (metro_screen) topbar_tint_on_screen(metro_screen, on, lv_color_black(), lv_color_white());
-}
-
 static void screen_loaded_cb(lv_event_t *e) {
 	(void)e;
 	if (theme_get_mode() != THEME_MODE_METRO) return;
-	metrohome_style_status_bar(true);
 	refresh_rows();
 	refresh_cover();
 	request_week_total();

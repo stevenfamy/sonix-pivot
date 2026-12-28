@@ -70,7 +70,7 @@ typedef enum {
 	THEME_MODE_DARK,
 	THEME_MODE_LIGHT,
 	THEME_MODE_SIMPLE_DARK,
-	THEME_MODE_METRO, // the dark palette; the home screen is the Zune-style word list
+	THEME_MODE_METRO, // black, with the Zune-style word list for Home and light type in the music lists
 	THEME_MODE_COUNT,
 } theme_mode_t;
 

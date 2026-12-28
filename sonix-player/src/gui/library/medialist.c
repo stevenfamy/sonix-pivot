@@ -35,6 +35,8 @@
 #include "src/gui/shell/theme.h"
 #include "src/gui/shell/confirm.h"
 #include "src/gui/shell/toast.h"
+#include "src/gui/library/musicpivot.h"
+#include "src/gui/library/search.h"
 #include "src/gui/shell/topbar.h"
 
 lv_obj_t *medialist_screen;
@@ -50,6 +52,7 @@ lv_obj_t *medialist_albums_screen;
 #define THUMB_SIZE 72
 #define QUALITY_GAP 4 // between a title and the badge under it
 #define ROW_POOL 12
+#define METRO_ROW_PAD_VER 6 // the 32px names and their line under need the height
 #define ALBUM_GRID_COLUMNS 4
 #define ALBUM_GRID_GAP 4
 #define ALBUM_GRID_POLL_MS 25
@@ -396,6 +399,12 @@ typedef struct {
 	lv_obj_t *sel_delete_btn;
 	unsigned corner_shown;
 	int corner_slots;
+
+	// Metro: this list is a section of the music page, with the section names
+	// across the top (musicpivot.h) in place of its heading, and the search
+	// button the tile page would have had.
+	bool pivot;
+	lv_obj_t *search_btn;
 } panel_t;
 
 // A chosen row: where it was in the list, and what it stands for -- a track's
@@ -990,6 +999,11 @@ static void album_art_reset_opacity(lv_obj_t *image) {
 	lv_obj_set_style_image_opa(image, LV_OPA_COVER, 0);
 }
 
+// The Zune-style rows: plain light names on black, no cards.
+static bool metro_rows(void) { return theme_get_mode() == THEME_MODE_METRO; }
+
+static void local_color(lv_obj_t *obj, lv_style_prop_t prop, lv_style_selector_t selector, bool on, lv_color_t color);
+
 static void row_show_glyph(panel_t *p, row_t *row) {
 	lv_image_set_src(row->icon, glyph_for(p));
 	lv_obj_add_style(row->icon, &theme_style_icon, 0);
@@ -1132,7 +1146,14 @@ static void row_update_playmark(panel_t *p, row_t *row) {
 		return;
 	}
 	bool playing = entry_is_now_playing(p, row->index);
-	if (playing) {
+	// Metro says it with the name in the accent instead of the bar. On a page
+	// in its sleeve's colours the accent could be any distance from the page's
+	// own colour, so there the bar stays.
+	bool by_name = metro_rows() && !p->tinted;
+	if (by_name) {
+		local_color(row->label, LV_STYLE_TEXT_COLOR, 0, playing, theme()->accent);
+	}
+	if (playing && !by_name) {
 		lv_obj_set_hidden(row->playmark, false);
 	} else {
 		lv_obj_set_hidden(row->playmark, true);
@@ -1349,7 +1370,8 @@ static void row_update_selection(panel_t *p, row_t *row, const char *name, const
 	}
 	lv_obj_t *usual = row->menu_btn ? row->menu_btn : row->chevron;
 	if (usual) {
-		if (p->selecting) {
+		// In Metro a name on its own is what opens a page: no chevron.
+		if (p->selecting || (usual == row->chevron && metro_rows())) {
 			lv_obj_set_hidden(usual, true);
 		} else {
 			lv_obj_set_hidden(usual, false);
@@ -1382,14 +1404,15 @@ static void sel_clear(panel_t *p) {
 // The corner's usual buttons, in the order medialist_open() shows them, for
 // saving and bringing back around the mode.
 static lv_obj_t **corner_usual(panel_t *p, int *count) {
-	static lv_obj_t *buttons[6];
+	static lv_obj_t *buttons[7];
 	buttons[0] = p->album_btn;
 	buttons[1] = p->reorder_btn;
 	buttons[2] = p->play_btn;
 	buttons[3] = p->reverse_btn;
 	buttons[4] = p->sort_btn;
 	buttons[5] = p->layout_btn;
-	*count = 6;
+	buttons[6] = p->search_btn;
+	*count = 7;
 	return buttons;
 }
 
@@ -1436,6 +1459,8 @@ static void sel_buttons_show(panel_t *p, bool on) {
 
 static void head_bar_update(panel_t *p);
 
+static void title_fit(panel_t *p, int buttons);
+
 static void selection_stop(panel_t *p) {
 	if (!p->selecting) {
 		return;
@@ -1451,7 +1476,7 @@ static void selection_stop(panel_t *p) {
 		}
 	}
 	sel_buttons_show(p, false);
-	settingsrow_title_corner_slots(p->title_label, p->cfg, p->corner_slots);
+	title_fit(p, p->corner_slots);
 	rows_update_selection(p);
 	head_bar_update(p);
 }
@@ -1473,7 +1498,7 @@ static void selection_start(panel_t *p) {
 		}
 	}
 	sel_buttons_show(p, true);
-	settingsrow_title_corner_slots(p->title_label, p->cfg, 4);
+	title_fit(p, 4);
 	lv_obj_move_foreground(p->corner);
 	rows_update_selection(p);
 	head_bar_update(p);
@@ -2862,6 +2887,10 @@ static void sort_icon_paint(panel_t *p) {
 // The strip's own tint is a hand-set colour, so it needs telling when the
 // palette moves; the letters and the card behind the big letter follow their
 // shared styles on their own.
+static void rows_style(panel_t *p);
+static void pivot_refresh(panel_t *p);
+static void show_corner(lv_obj_t *btn, bool shown);
+
 static void index_theme_refresh(void) {
 	panel_t *panels[] = {&panel_names, &panel_tracks, &panel_artist_albums};
 	for (size_t i = 0; i < sizeof(panels) / sizeof(panels[0]); i++) {
@@ -2872,6 +2901,18 @@ static void index_theme_refresh(void) {
 			lv_obj_set_style_bg_color(panels[i]->index_hint, theme()->accent, 0);
 		}
 		reorder_icon_paint(panels[i]);
+	}
+}
+
+static void lists_theme_refresh(void) {
+	panel_t *panels[] = {&panel_names, &panel_tracks, &panel_artist_albums};
+	for (size_t i = 0; i < sizeof(panels) / sizeof(panels[0]); i++) {
+		panel_t *p = panels[i];
+		rows_style(p);
+		if (p->pivot && !metro_rows()) {
+			pivot_refresh(p);
+		}
+		title_fit(p, p->corner_slots);
 	}
 }
 
@@ -4129,6 +4170,58 @@ static void init_styles(void) {
 	lv_style_set_pad_column(&style_row, ROW_PAD);
 }
 
+// One line of text in `font`, its label no taller than that.
+static void line_font(lv_obj_t *label, const lv_font_t *font) {
+	lv_obj_set_style_text_font(label, font, 0);
+	lv_obj_set_height(label, lv_font_get_line_height(font));
+}
+
+// The rows' look for the theme in force. The geometry is the same in all of
+// them -- a Metro row only loses its card and gains taller type -- so where
+// the rows are, and everything worked out from that, does not change.
+static void rows_style(panel_t *p) {
+	bool metro = metro_rows();
+	const lv_font_t *detail = metro ? fonts_metro(false) : &font_ui_20;
+	lv_obj_set_style_text_font(p->count_label, metro ? fonts_metro(false) : &font_ui_18, 0);
+	for (int i = 0; i < ROW_POOL; i++) {
+		row_t *row = &p->rows[i];
+		if (metro) {
+			lv_obj_set_style_bg_opa(row->button, LV_OPA_TRANSP, 0);
+			lv_obj_set_style_radius(row->button, 0, 0);
+			lv_obj_set_style_pad_ver(row->button, METRO_ROW_PAD_VER, 0);
+			lv_obj_set_style_pad_row(row->text, 0, 0);
+		} else {
+			lv_obj_remove_local_style_prop(row->button, LV_STYLE_BG_OPA, 0);
+			lv_obj_remove_local_style_prop(row->button, LV_STYLE_RADIUS, 0);
+			lv_obj_remove_local_style_prop(row->button, LV_STYLE_PAD_TOP, 0);
+			lv_obj_remove_local_style_prop(row->button, LV_STYLE_PAD_BOTTOM, 0);
+			lv_obj_set_style_pad_row(row->text, QUALITY_GAP, 0);
+		}
+		line_font(row->label, metro ? fonts_metro_row() : &font_ui_24);
+		line_font(row->artist, detail);
+		if (row->stats) {
+			lv_obj_set_style_text_font(row->stats, detail, 0);
+		}
+		if (row->number) {
+			lv_obj_set_style_text_font(row->number, metro ? fonts_metro_row() : &font_ui_24, 0);
+		}
+		if (!p->tinted) {
+			local_color(row->label, LV_STYLE_TEXT_COLOR, 0, false, theme()->accent);
+		}
+		row_update_playmark(p, row);
+	}
+	rows_update_selection(p); // the chevrons
+}
+
+// The heading beside `buttons` corner buttons. A list opened from a Metro row
+// carries on that row's type.
+static void title_fit(panel_t *p, int buttons) {
+	settingsrow_title_corner_slots(p->title_label, p->cfg, buttons);
+	if (metro_rows()) {
+		line_font(p->title_label, fonts_metro_row());
+	}
+}
+
 // Coming back to a list through the back chevron. The library can have been
 // rescanned, or the card taken out and put back, while the page sat on the
 // stack: without this the rows keep the labels they were bound with and every
@@ -4136,6 +4229,9 @@ static void init_styles(void) {
 static void screen_loaded_cb(lv_event_t *e) {
 	panel_t *p = lv_event_get_user_data(e);
 	if (p) {
+		if (p->pivot) {
+			pivot_refresh(p); // the lit word back in view, wherever the strip was slid to
+		}
 		window_update(p);
 		if (p->head_cover_settled && p->head_has_cover) {
 			player_prefetch_album_cover(p->head_cover_path);
@@ -4154,6 +4250,11 @@ static void sel_blur_round_cb(lv_event_t *e) {
 	if (blur) {
 		blur->corner_radius = lv_obj_get_style_radius(lv_event_get_current_target(e), LV_PART_MAIN);
 	}
+}
+
+static void search_clicked_cb(lv_event_t *e) {
+	(void)e;
+	search_open();
 }
 
 static void build_panel(panel_t *p, gui_config_t *cfg, bool is_tracks, int slot_base) {
@@ -4264,6 +4365,9 @@ static void build_panel(panel_t *p, gui_config_t *cfg, bool is_tracks, int slot_
 	lv_obj_set_flex_flow(p->corner, LV_FLEX_FLOW_ROW);
 	lv_obj_set_flex_align(p->corner, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 	lv_obj_set_style_pad_column(p->corner, CORNER_GAP, 0);
+
+	// Leftmost, where the tile page has it.
+	p->search_btn = p == &panel_artist_albums ? NULL : corner_button(p->corner, &icon_search, search_clicked_cb, p);
 
 	// Tracks of one artist, gathered by record instead of strung out
 	// alphabetically. Only ever shown on an artist's own track list.
@@ -4563,6 +4667,8 @@ static void build_panel(panel_t *p, gui_config_t *cfg, bool is_tracks, int slot_
 
 	// Last, so both sit above the rows they cover.
 	index_build(p, cfg);
+
+	rows_style(p);
 }
 
 // ---------------------------------------------------------------------------
@@ -5044,9 +5150,39 @@ static bool head_durations_poll(panel_t *p) {
 // the head up at the top of the page, under the status bar only, so the cover
 // stands level with the chevron.
 static void list_place(panel_t *p, bool under_status_bar_only) {
-	int top = under_status_bar_only ? (int)p->cfg->top_bar_height : settingsrow_content_top(p->cfg);
+	int top = under_status_bar_only ? (int)p->cfg->top_bar_height
+									: settingsrow_content_top(p->cfg) + (p->pivot ? MUSICPIVOT_HEIGHT : 0);
 	lv_obj_set_size(p->list, p->cfg->screen_width, p->cfg->screen_height - top);
 	lv_obj_align(p->list, LV_ALIGN_TOP_LEFT, 0, top);
+}
+
+// Puts the section names over the list, or takes them away, and moves the list
+// and its A-Z strip to fit. With them there the lit word is the heading.
+static void pivot_place(panel_t *p) {
+	bool want = metro_rows() && !p->from_paths && p->filter == LIBRARY_FILTER_NONE && musicpivot_has(p->kind);
+	if (want != p->pivot) {
+		p->pivot = want;
+		list_place(p, false);
+		int top = settingsrow_content_top(p->cfg) + (want ? MUSICPIVOT_HEIGHT : 0);
+		lv_obj_set_height(p->index_bar, p->cfg->screen_height - top - 8);
+		lv_obj_align(p->index_bar, LV_ALIGN_TOP_RIGHT, -2, top + 4);
+	}
+	if (want) {
+		musicpivot_show(p->screen, p->cfg, p->kind);
+		lv_label_set_text(p->title_label, "");
+	} else {
+		musicpivot_hide(p->screen);
+	}
+}
+
+// The same for a section that is already open. It gets a plain heading when it
+// is no longer one: the theme was changed, or its tile was hidden.
+static void pivot_refresh(panel_t *p) {
+	pivot_place(p);
+	if (!p->pivot) {
+		lv_label_set_text(p->title_label, p->title);
+		show_corner(p->search_btn, false);
+	}
 }
 
 // Takes the head away, gives the page heading back the album's name it was
@@ -5066,7 +5202,7 @@ static void head_clear(panel_t *p) {
 		memset(p->head_buttons, 0, sizeof(p->head_buttons));
 		p->tinted = false;
 		page_paint(p);
-		lv_label_set_text(p->title_label, p->title);
+		lv_label_set_text(p->title_label, p->pivot ? "" : p->title);
 		list_place(p, false);
 	}
 	if (p->head_bar) {
@@ -5477,7 +5613,7 @@ void medialist_set_album_head(bool on) {
 	// circle-play only without the head, whose buttons stand in for it.
 	show_corner(p->play_btn, !on);
 	p->corner_slots = on ? 0 : 1;
-	settingsrow_title_corner_slots(p->title_label, p->cfg, p->corner_slots);
+	title_fit(p, p->corner_slots);
 	album_extras_clear(p);
 	album_extras_build(p, NULL);
 	lv_obj_set_height(p->body, body_height(p));
@@ -5603,6 +5739,11 @@ static void panel_note_step(panel_t *p, const char *signature) {
 		last_unchanged = p;
 		return;
 	}
+	if (p->pivot) {
+		// The steps go when this screen is left for another; the way back is
+		// then still to the music page.
+		screen_history_push_music();
+	}
 	panel_push_step(p);
 	last_stacked = p;
 }
@@ -5727,6 +5868,7 @@ static void medialist_open_list(const char *title, library_list_t kind, library_
 	snprintf(p->signature, sizeof(p->signature), "%s", signature);
 
 	lv_label_set_text(p->title_label, p->title);
+	pivot_place(p);
 
 	// Which of the corner buttons this list has a use for.
 	//
@@ -5776,6 +5918,7 @@ static void medialist_open_list(const char *title, library_list_t kind, library_
 	show_corner(p->sort_btn, want_sort);
 	show_corner(p->reverse_btn, want_reverse);
 	show_corner(p->layout_btn, want_layout);
+	show_corner(p->search_btn, p->pivot);
 	if (want_layout) {
 		lv_obj_invalidate(p->layout_btn);
 	}
@@ -5788,7 +5931,7 @@ static void medialist_open_list(const char *title, library_list_t kind, library_
 	int corner_buttons = (want_album ? 1 : 0) + (want_play ? 1 : 0) + (want_sort ? 1 : 0) + (want_reverse ? 1 : 0) +
 						 (want_reorder ? 1 : 0) + (want_layout ? 1 : 0);
 	p->corner_slots = corner_buttons;
-	settingsrow_title_corner_slots(p->title_label, p->cfg, corner_buttons);
+	title_fit(p, corner_buttons);
 
 	if (p->album_btn) {
 		// Lit in the accent on the records: the button is a state, not an
@@ -5902,6 +6045,28 @@ static void medialist_open_list(const char *title, library_list_t kind, library_
 	}
 }
 
+void medialist_open_section(const char *title, library_list_t kind, bool replace) {
+	// The sections are one page to the chevron: it leaves from any of them,
+	// whatever either of the two screens had stacked before.
+	panel_names.back_count = 0;
+	panel_tracks.back_count = 0;
+	open_replacing = replace;
+	medialist_open(title, kind, LIBRARY_FILTER_NONE, NULL);
+	open_replacing = false;
+}
+
+bool medialist_selecting(void) {
+	panel_t *p = panel_on_screen();
+	return p && p->selecting;
+}
+
+bool medialist_section_on_screen(void) {
+	panel_t *p = panel_on_screen();
+	return p && p->pivot;
+}
+
+bool medialist_is_music_page(lv_obj_t *screen) { return screen == panel_tracks.screen && panel_tracks.pivot; }
+
 void medialist_open(const char *title, library_list_t kind, library_filter_t filter, const char *filter_value) {
 	medialist_open_list(title, kind, filter, filter_value, NULL);
 }
@@ -5930,6 +6095,8 @@ void medialist_open_paths(const char *title, const char *const *paths, const cha
 	// No album head and no disc headings on a list handed in.
 	album_extras_clear(p);
 	lv_label_set_text(p->title_label, title ? title : "");
+	pivot_place(p);
+	show_corner(p->search_btn, false);
 
 	// A list handed in as paths has an order of its own -- the one whoever
 	// built it put it in -- so the buttons that reorder the list stay away.
@@ -5939,7 +6106,7 @@ void medialist_open_paths(const char *title, const char *const *paths, const cha
 	show_corner(p->album_btn, false);
 	show_corner(p->reverse_btn, false);
 	p->corner_slots = 1;
-	settingsrow_title_corner_slots(p->title_label, p->cfg, 1);
+	title_fit(p, 1);
 
 	for (int i = 0; i < ROW_POOL; i++) {
 		row_drop_thumb(p, &p->rows[i]);
@@ -6047,6 +6214,7 @@ void medialist_init(gui_config_t *cfg) {
 	lv_timer_pause(index_timer); // nothing to take away until a strip is shown
 	power_pause_in_standby(index_timer);
 	theme_register_refresh(index_theme_refresh);
+	theme_register_refresh(lists_theme_refresh);
 	theme_register_refresh(head_theme_refresh);
 }
 

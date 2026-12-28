@@ -1,6 +1,7 @@
 #include "metrotext.h"
 
 #include <stdio.h>
+#include <string.h>
 
 // ponytail: ASCII-only case mapping, accented and Cyrillic capitals stay as
 // they are; good enough for words drawn this big, use a Unicode table if a
@@ -49,4 +50,11 @@ void metro_stats_subtitle(bool available, bool current_session, double seconds, 
 	} else if (size) {
 		out[0] = '\0';
 	}
+}
+
+int metro_pick_section(const char *saved, const char *const *ids, int count) {
+	for (int i = 0; saved && i < count; i++) {
+		if (!strcmp(saved, ids[i])) return i;
+	}
+	return count > 0 ? 0 : -1;
 }
