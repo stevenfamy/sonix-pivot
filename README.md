@@ -46,6 +46,8 @@ with Microsoft or HiBy.
   MP4 freeform tags, the firmware partition size check, OTA and storage
   checks while the card is shared with a computer, the Vancouver time zone,
   better shuffle (xorshift64*), and a Dutch typo.
+- **Removed**: Tidal, Qobuz and iPod mode. The sections below that are
+  inherited from Sonix Player and Sonix Visualiser still mention them.
 
 Design notes: [spec](docs/superpowers/specs/2026-12-17-metro-home-design.md)
 and [plan](docs/superpowers/plans/2026-12-17-metro-home.md).

@@ -5,10 +5,8 @@
 #include "src/gui/shell/gridpage.h"
 #include "src/gui/shell/morepage.h"
 #include "src/gui/streaming/podcastpage.h"
-#include "src/gui/streaming/qobuzpage.h"
 #include "src/gui/streaming/radiopage.h"
 #include "src/gui/shell/settingsrow.h"
-#include "src/gui/streaming/tidalpage.h"
 
 lv_obj_t *streaming_screen;
 
@@ -31,8 +29,6 @@ static void show_scroll_hint(lv_event_t *e) {
 }
 
 void streaming_init(gui_config_t *cfg) {
-	qobuzpage_init(cfg);
-	tidalpage_init(cfg);
 	podcastpage_init(cfg);
 
 	grid_cfg = cfg;

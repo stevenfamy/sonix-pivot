@@ -304,9 +304,8 @@ ICONS = [
     # The DAC page's charging toggle.
     ("zap.svg", "zap", 34),
     ("zap-off.svg", "zap_off", 34),
-    # Corner buttons: Qobuz quality and sign-out, the remap page's side swap,
+    # Corner buttons: sign-out, the remap page's side swap,
     # and Gearboy's two save states.
-    ("qobuz-quality.svg", "qobuz_quality", 34),
     ("log-out.svg", "log_out", 34),
     ("swap-remap.svg", "swap_remap", 34),
     ("save-state.svg", "save_state", 34),
@@ -429,8 +428,6 @@ COLOR_ICONS = [
     ("sonixlink.png", "menu_sonixlink", SECTION_ICON_SIZE),
     ("dlna.png", "menu_dlna", SECTION_ICON_SIZE),
     # The Streaming section's own grid.
-    ("tidal.png", "menu_tidal", SECTION_ICON_SIZE),
-    ("qobuz.png", "menu_qobuz", SECTION_ICON_SIZE),
     ("radio.png", "menu_radio", SECTION_ICON_SIZE),
     ("podcast.png", "menu_podcast", SECTION_ICON_SIZE),
     ("audiobooks.png", "menu_audiobooks", MAIN_MENU_ICON_SIZE),
@@ -449,14 +446,11 @@ COLOR_ICONS = [
     ("metronome.png", "menu_metronome", SECTION_ICON_SIZE),
     ("coverflow.svg", "menu_coverflow", SECTION_ICON_SIZE),
     ("stopwatch.svg", "menu_stopwatch", SECTION_ICON_SIZE),
-    ("ipod.svg", "menu_ipod", SECTION_ICON_SIZE),
 
     # The service badges in the player's top right corner, where the radio puts
     # its LIVE mark. They sit over the cover art, so these are the outlined
     # versions rather than the menu ones, which would vanish on a dark cover.
-    # One size for all three: they replace each other in the same place.
-    ("qobuz-badge.png", "qobuz_badge", 52),
-    ("tidal-badge.png", "tidal_badge", 52),
+    # One size, should another join it in the same place.
     ("podcast-badge.png", "podcast_badge", 52),
 
     # The supplied, accent-coloured glyphs for the home screen.
@@ -495,8 +489,6 @@ COLOR_ICONS = [
     ("simpledark-file-manager.svg", "simpledark_file_manager", MAIN_MENU_ICON_SIZE),
     ("simpledark-flappy-bird.svg", "simpledark_flappy_bird", MAIN_MENU_ICON_SIZE),
     ("simpledark-metronome.svg", "simpledark_metronome", MAIN_MENU_ICON_SIZE),
-    ("simpledark-tidal.svg", "simpledark_tidal", MAIN_MENU_ICON_SIZE),
-    ("simpledark-qobuz.svg", "simpledark_qobuz", MAIN_MENU_ICON_SIZE),
     ("simpledark-radio.svg", "simpledark_radio", MAIN_MENU_ICON_SIZE),
     ("radio-card-language.svg", "radio_card_language", SECTION_ICON_SIZE),
     ("radio-card-country.svg", "radio_card_country", SECTION_ICON_SIZE),

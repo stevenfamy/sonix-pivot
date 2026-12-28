@@ -37,9 +37,9 @@ static void set_error(const char *what) { snprintf(last_error, sizeof(last_error
 
 void podcastcache_abandon_all(void);
 
-// Registers with the shared turn once, at the first opportunity: from then on a
-// track requested from Tidal can make a podcast download let go, and the other
-// way round.
+// Registers with the shared turn once, at the first opportunity: from then on
+// another registrant can make a podcast download let go, and the other way
+// round.
 static void register_abandon_once(void) {
 	static bool done;
 	if (!done) {
@@ -597,7 +597,7 @@ static pthread_mutex_t gen_lock = PTHREAD_MUTEX_INITIALIZER;
 // one download at a time
 //
 // The turn does not belong to podcasts but to the device, which has one network
-// and one card to share with Qobuz and Tidal as well, so it lives in
+// and one card to share with everything else, so it lives in
 // streamturn.c. The full reasoning is there.
 // ---------------------------------------------------------------------------
 

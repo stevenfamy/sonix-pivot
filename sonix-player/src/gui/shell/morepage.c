@@ -11,7 +11,6 @@
 #include "src/gui/library/statspage.h"
 #include "src/gui/library/stats_icon.h"
 #include "src/gui/nowplaying/player.h"
-#include "src/gui/nowplaying/ipodmode.h"
 #include "src/gui/settings/musictiles.h"
 #include "src/gui/shell/gridpage.h"
 #include "src/gui/shell/icons.h"
@@ -22,17 +21,13 @@
 #include "src/gui/shell/theme.h"
 #include "src/gui/streaming/streaming.h"
 #include "src/gui/streaming/podcastpage.h"
-#include "src/gui/streaming/qobuzpage.h"
 #include "src/gui/streaming/radiopage.h"
-#include "src/gui/streaming/tidalpage.h"
 #include "src/gui/wireless/wireless.h"
 
 lv_obj_t *morepage_screen;
 
 static lv_obj_t *tile_grid, *editor_screen;
 static gui_config_t *grid_cfg;
-
-static void open_ipod(void) { ipod_mode_open(grid_cfg); }
 
 static const tile_choice_t tiles[] = {
 	{"streaming", {"streaming", &icon_menu_streaming, &streaming_screen, NULL}},
@@ -45,13 +40,10 @@ static const tile_choice_t tiles[] = {
 	{"flappybird", {"flappy_bird", &icon_menu_flappy_bird, NULL, flappybird_open}},
 	{"metronome", {"metronome", &icon_menu_metronome, &metronomepage_screen, NULL}},
 	{"stopwatch", {"stopwatch", &icon_menu_stopwatch, &stopwatch_screen, NULL}},
-	{"ipod", {"ipod", &icon_menu_ipod, NULL, open_ipod}},
 	{"music", {"music", &icon_menu_music, &music_screen, NULL}},
 	{"stats", {"stats", &icon_menu_stats, &statspage_screen, NULL}},
 	{"wireless", {"wireless", &icon_menu_wireless, &wireless_screen, NULL}},
 	{"audiobooks", {"audiobooks", &icon_menu_audiobooks, &audiobooks_screen, NULL}},
-	{"tidal", {"tidal", &icon_menu_tidal, &tidal_screen, NULL}, false, true},
-	{"qobuz", {"qobuz", &icon_menu_qobuz, &qobuz_screen, NULL}, false, true},
 	{"radio", {"radio", &icon_menu_radio, &radiopage_screen, NULL}, false, true},
 	{"podcasts", {"podcasts", &icon_menu_podcast, &podcast_screen, NULL}, false, true},
 };

@@ -7,8 +7,7 @@
 
 // Followed podcasts, kept on the card.
 //
-// Not held by the service, unlike Qobuz and Tidal favourites: Podcast Index has
-// no accounts. It is only a catalogue -- searched and read, never logged into
+// Not held by the service: Podcast Index has no accounts. It is only a catalogue -- searched and read, never logged into
 // -- so the list of what is followed belongs to this device and lives on the
 // card with everything else.
 //

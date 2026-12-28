@@ -15,8 +15,7 @@
 #include "src/system/streaming/podcastsubs.h"
 #include "src/system/streaming/streamkeys.h"
 
-// The default endpoint. Configurable for the same reason the Qobuz and Tidal
-// ones are: point it at a fake server and exercise the whole flow without
+// The default endpoint. Configurable so that it can be pointed at a fake server and exercise the whole flow without
 // spending real calls.
 #define PODCAST_API_DEFAULT "https://api.podcastindex.org/api/1.0"
 

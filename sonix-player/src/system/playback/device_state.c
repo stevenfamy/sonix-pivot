@@ -17,9 +17,7 @@
 #include "src/system/streaming/podcast.h"
 #include "src/system/streaming/podcastcache.h"
 #include "src/system/streaming/podcaststate.h"
-#include "src/system/streaming/qobuzcache.h"
 #include "src/system/streaming/radio.h"
-#include "src/system/streaming/tidalcache.h"
 
 #include <pthread.h>
 #include <stdio.h>
@@ -140,10 +138,9 @@ static uint32_t remember_now_ms(void) {
 static bool remember_enabled(void) { return config_get_int("player", "remember_track", 0) != 0; }
 
 // A track this player must not offer to come back to: a live stream has no
-// position, and a streaming cache file will not exist at the next boot.
+// position.
 static bool remember_worth_saving(const device_state_t *state) {
-	return !state->live && state->current_file[0] && !qobuzcache_owns(state->current_file) &&
-		   !tidalcache_owns(state->current_file);
+	return !state->live && state->current_file[0];
 }
 
 void device_state_remember_restored(const char *path, double position) {
@@ -396,19 +393,10 @@ static void queue_persist(void) {
 	}
 
 	int filled = 0;
-	bool from_stream = false;
 	for (int i = 0; i < count; i++) {
 		char path[512];
 		if (!playlist_path_at(i, path, sizeof(path))) {
 			continue;
-		}
-		// A streaming queue is not saved: the files are transient (the caches
-		// empty themselves) and the next boot would restore a queue of paths
-		// that no longer exist, mixed in with the user's own tracks. Both
-		// services, for the same reason.
-		if (qobuzcache_owns(path) || tidalcache_owns(path)) {
-			from_stream = true;
-			break;
 		}
 		list[filled] = strdup(path);
 		if (!list[filled]) {
@@ -417,7 +405,7 @@ static void queue_persist(void) {
 		filled++;
 	}
 
-	if (filled > 0 && !from_stream) {
+	if (filled > 0) {
 		library_queue_save((const char *const *)list, filled, current, playlist_is_custom());
 		saved_queue_revision = revision;
 		queue_ever_saved = true;
@@ -431,8 +419,7 @@ static void queue_persist(void) {
 
 void device_state_queue_changed(void) { queue_persist(); }
 
-// One per streaming service plus headroom: four is already twice as many as
-// exist.
+// One per streaming service plus headroom.
 #define PREPARE_CB_MAX 4
 static device_state_prepare_cb prepare_cbs[PREPARE_CB_MAX];
 static int prepare_cb_count;
@@ -570,8 +557,8 @@ static void load_and_play_at(const char *filepath, double position) {
 	replaygain_load(&current_metadata);
 	apply_track_speed();
 
-	// The file may not be there yet: with Qobuz and Tidal the queue holds the
-	// whole album and playback can reach a track before its download does. The
+	// The file may not be there yet: with podcasts the queue holds the
+	// episodes and playback can reach one before its download does. The
 	// registered callback takes over and restarts this once the file is ready;
 	// stop here rather than hand the decoder a path to nothing.
 	for (int i = 0; i < prepare_cb_count; i++) {

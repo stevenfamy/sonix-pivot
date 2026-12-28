@@ -11,10 +11,8 @@
 // playback reads from it.
 //
 // The turn belongs to the device and not to a service: one network, one card,
-// one core. Separate counters in qobuzcache and tidalcache would allow exactly
-// what the rule prevents -- a Qobuz track and a Tidal track downloading at once
-// because neither knows about the other, which happens with a mixed queue or
-// when one service's prefetch starts while the other is still finishing.
+// one core. Per-service counters would let two services download at once
+// because neither knows about the other.
 
 // Takes the turn, waiting until it is free. Call from a worker thread.
 void streamturn_acquire(void);

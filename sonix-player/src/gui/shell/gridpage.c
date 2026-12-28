@@ -86,8 +86,6 @@ static const struct {
 	{&icon_menu_file_explorer, &icon_simpledark_file_manager},
 	{&icon_menu_flappy_bird, &icon_simpledark_flappy_bird},
 	{&icon_menu_metronome, &icon_simpledark_metronome},
-	{&icon_menu_tidal, &icon_simpledark_tidal},
-	{&icon_menu_qobuz, &icon_simpledark_qobuz},
 	{&icon_menu_radio, &icon_simpledark_radio},
 	{&icon_menu_podcast, &icon_simpledark_podcasts},
 };

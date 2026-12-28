@@ -467,12 +467,6 @@ int library_fav_remove_many(const char *const *paths, int count);
 // them. Returns how many tracks went.
 int library_forget_deleted(const char *const *paths, int count);
 
-// Removes from the favourites (and from the saved playback state) everything
-// under `prefix`. It is what clears rows pointing into the stream cache, whose
-// files are emptied and would otherwise show as dead favourites. Run once at
-// startup. Returns how many rows it removed.
-int library_forget_under(const char *prefix);
-
 // The ordering used everywhere (group by script, case/accent folded, leading
 // English/Italian articles skipped: "The Beatles" files under B). Exported so
 // the audiobook database can register the identical collation.
