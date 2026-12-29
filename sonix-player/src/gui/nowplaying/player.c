@@ -4565,6 +4565,8 @@ static void sheet_drag_cb(lv_event_t *e) {
 	}
 }
 
+void player_sheet_drag_drop(void) { dragging = false; }
+
 void player_sheet_attach_drag(lv_obj_t *obj, bool opening) {
 	if (!obj) {
 		return;

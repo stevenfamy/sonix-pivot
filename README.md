@@ -13,7 +13,7 @@ here, see **[FEATURES.md](FEATURES.md)**.
 > have run on a real R1. Flash at your own risk: nobody here is responsible if
 > it breaks your device.
 
-<p align="center"><img src="docs/screenshots/metro-home.png" width="200" alt="Metro home screen"> <img src="docs/screenshots/metro-lists.png" width="200" alt="Metro music lists"> <img src="docs/screenshots/metro-now-playing.png" width="200" alt="Metro Now Playing"> <img src="docs/screenshots/metro-now-playing-controls.png" width="200" alt="Metro Now Playing controls"> <img src="docs/screenshots/metro-quick-panel.png" width="200" alt="Metro quick panel"> <img src="docs/screenshots/metro-lock-screen.png" width="200" alt="Metro lock screen"></p>
+<p align="center"><img src="docs/screenshots/metro-home.png" width="200" alt="Metro home screen"> <img src="docs/screenshots/metro-lists.png" width="200" alt="Metro music lists"> <img src="docs/screenshots/metro-stats.png" width="200" alt="Metro stats"> <img src="docs/screenshots/metro-now-playing.png" width="200" alt="Metro Now Playing"> <img src="docs/screenshots/metro-now-playing-controls.png" width="200" alt="Metro Now Playing controls"> <img src="docs/screenshots/metro-quick-panel.png" width="200" alt="Metro quick panel"> <img src="docs/screenshots/metro-lock-screen.png" width="200" alt="Metro lock screen"></p>
 
 ## Credits
 
@@ -48,9 +48,14 @@ with Microsoft or HiBy.
   Lists have no cards, larger names in Selawik Light, and the playing row's
   name in the accent colour. Every page has a black background. The big
   **music** at the top is the way back to Home; swiping right works too.
+- **stats** is built like the music page: **week**, **month**, **year** and
+  **all** are the words across the top. Tap one, or swipe left and right between
+  them. Each is one page to scroll: the listening time, a chart (a square for
+  every day in **year**), and your top artists, albums and tracks. Tap a section's
+  title for its top 50, or a row to open it.
 - **Page motion**, after funeOS: pages and Now Playing turn on their
-  left edge, "music" grows from its place on Home into the heading of the music
-  page and shrinks back, and any other Home word grows and fades into its page.
+  left edge, "music" and "stats" grow from their place on Home into the heading of
+  their page and shrink back, and any other Home word grows and fades into its page.
   Swipes still follow the finger.
 - **Status bar**: one line at the right, on Now Playing as well: the clock,
   Wi-Fi and Bluetooth while they are on (faded until something is connected),
@@ -109,7 +114,8 @@ and [plan](docs/superpowers/plans/2026-12-17-metro-home.md), Metro lists
 [plan](docs/superpowers/plans/2026-12-28-metro-lists.md), Metro Now Playing
 [spec](docs/superpowers/specs/2026-12-28-metro-now-playing-design.md) and
 [plan](docs/superpowers/plans/2026-12-28-metro-now-playing.md), quick panel
-and page motion [spec](docs/superpowers/specs/2026-12-29-metro-motion-design.md).
+and page motion [spec](docs/superpowers/specs/2026-12-29-metro-motion-design.md),
+stats [spec](docs/superpowers/specs/2026-12-29-metro-stats-design.md).
 
 ## Install
 

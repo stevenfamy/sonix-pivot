@@ -96,6 +96,10 @@ void player_sheet_close(bool animate);
 // false for the sheet itself (drag right to push it away).
 void player_sheet_attach_drag(lv_obj_t *obj, bool opening);
 
+// For a page with a sideways gesture of its own, from its press handler: this
+// press is not going to pull the sheet.
+void player_sheet_drag_drop(void);
+
 // Boot-time "Remember track": loads the remembered track, paused at position.
 void player_restore_track(const char *filepath, double position);
 

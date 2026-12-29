@@ -18,6 +18,7 @@
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/shell/theme.h"
 #include "src/gui/shell/pageflip.h"
+#include "src/gui/shell/pivothead.h"
 #include "src/gui/shell/topbar.h"
 #include "src/gui/nowplaying/trackmenu.h"
 
@@ -251,7 +252,7 @@ static void back_underlay_build(void) {
 	// drag lands on it -- every page except the main menu has one. The global
 	// floating button is busy riding the page being dragged, so the underlay
 	// carries a plain copy at the same spot.
-	if (target != main_menu_screen && !(target && musicpivot_heading(target, NULL, NULL, NULL))) {
+	if (target != main_menu_screen && !(target && pivothead_read(target, NULL, NULL, NULL))) {
 		ring_ink(back_ring_create(back_underlay, NULL),
 				 target && target == chevron_tint_screen ? chevron_tint : theme()->text_primary);
 	}
@@ -307,20 +308,9 @@ static void back_anim_settle(void) {
 	back_anim_running = false;
 }
 
-static bool back_gesture_off;
-
-void back_gesture_blocked(bool blocked) {
-	back_gesture_off = blocked;
-	if (blocked) {
-		back_dragging = false;
-	}
-}
+void switcher_back_drag_drop(void) { back_dragging = false; }
 
 static void back_drag_cb(lv_event_t *e) {
-	if (back_gesture_off) {
-		return;
-	}
-
 	lv_event_code_t code = lv_event_get_code(e);
 
 	lv_indev_t *indev = lv_indev_active();
@@ -481,7 +471,7 @@ static lv_obj_t *chevron_hidden_on;
 // a dialog with a close button already has its way out.
 static bool page_has_no_chevron(lv_obj_t *screen) {
 	return screen == main_menu_screen || screen == libraryscan_screen || screen == audiobookscan_screen ||
-		   (screen && (screen == chevron_hidden_on || musicpivot_heading(screen, NULL, NULL, NULL)));
+		   (screen && (screen == chevron_hidden_on || pivothead_read(screen, NULL, NULL, NULL)));
 }
 
 static void load_screen(lv_obj_t *target_screen) {

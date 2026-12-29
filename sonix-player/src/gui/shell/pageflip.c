@@ -4,12 +4,12 @@
 
 #include "lvgl/src/core/lv_obj_class_private.h"
 #include "lvgl/src/core/lv_obj_private.h"
-#include "src/gui/library/musicpivot.h"
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/shell/animpark.h"
 #include "src/gui/shell/flipmap.h"
 #include "src/gui/shell/main_menu.h"
 #include "src/gui/shell/metrohome.h"
+#include "src/gui/shell/pivothead.h"
 #include "src/gui/shell/quickpanel.h"
 #include "src/gui/shell/switcher.h"
 #include "src/gui/shell/theme.h"
@@ -60,7 +60,7 @@ static bool requested;
 static lv_obj_t *requested_from;
 static bool have_word, requested_word;
 static pageflip_word_t word;	   // on Home
-static pageflip_word_t head;	   // the music page's heading
+static pageflip_word_t head;	   // the heading of the page with sections
 static int strip_top, strip_bottom; // and the rows of its section names
 
 static lv_obj_t *fade_panel;
@@ -319,7 +319,7 @@ static step_t step_after(void) {
 	case STEP_TURN_OUT:
 		return take_page(picture) ? STEP_TURN_IN : STEP_NONE;
 	case STEP_LEAVE_WORD:
-		if (!musicpivot_heading(lv_screen_active(), &head, &strip_top, &strip_bottom) || player_sheet_is_open()) {
+		if (!pivothead_read(lv_screen_active(), &head, &strip_top, &strip_bottom) || player_sheet_is_open()) {
 			return STEP_WORD_AWAY;
 		}
 		return take_page(picture) ? STEP_WORD_GROW : STEP_NONE;
@@ -393,8 +393,8 @@ static void begin_page_change(void) {
 	if (requested_word) {
 		start(STEP_LEAVE_WORD);
 	} else if (!player && !glass_player && page == main_menu_screen && requested_from &&
-			   musicpivot_heading(requested_from, &head, &strip_top, &strip_bottom) &&
-			   metrohome_word("music", &word)) {
+			   pivothead_read(requested_from, &head, &strip_top, &strip_bottom) &&
+			   pivothead_home(requested_from) && metrohome_word(pivothead_home(requested_from), &word)) {
 		start(STEP_LEAVE_HEAD);
 	} else {
 		start(STEP_TURN_OUT);

@@ -1,24 +1,22 @@
 # Listening statistics
 
-Home's top-right tile opens Stats. Streaming is now the first tile in More;
-More scrolls to retain all of its existing tools. The Stats tile's blocks face
-the same way as Settings.
+The word stats on Home opens Stats. Streaming is under More.
 
 Stats offers calendar Week (Monday–Sunday), Month, Year and All. The overview
 shows actual sampled listening time, qualifying plays, a daily/monthly chart,
 and the first three artists, albums and tracks. See all opens the top 50 of
-that category. Rankings use plays; ties sort by name. A fixed pool of twelve
+that category. A tapped word or a sideways swipe changes the period; at the ends
+the swipe goes back or opens the player, as on every other page. Rankings use plays; ties sort by name. A fixed pool of twelve
 rows and artwork slots serves ranked lists. Artist and album rows open their
 library listings; a track opens its normal track row. Artwork uses the existing
 background thumbnail worker and cache. A GUI-owned LRU retains up to 24 decoded
-48px covers (roughly 120 KiB including keys/descriptors), shares them across rows,
+72px covers (roughly 250 KiB including keys/descriptors), shares them across rows,
 and pins visible descriptors against eviction. New bindings fade from zero image
 opacity over 200 ms; pending artwork stays invisible rather than flashing a
 placeholder. Missing-art answers are cached too. Mount or library-generation
 changes discard the RAM cache; idle entries older than a minute are revalidated
-through the existing loader. Period changes stop scrolling, hide the scrollbar
-while the content changes, then recalculate bounds and invalidate the page before
-restoring it.
+through the existing loader. Period changes stop scrolling, blank the page
+and hide the scrollbar until the new period has been read, then slide it in.
 
 Only indexed local music counts, using the existing play qualification rule
 (at least 30 seconds long, listened to for half its duration or four minutes,
@@ -63,11 +61,13 @@ The runner creates a disposable 24-album FLAC/PNG library, scans it with the rea
 player, builds the test against the host objects and uses Xvfb with dummy audio.
 It checks period totals, legacy counts, same-named albums with different keys,
 leap year/year rollover/DST, persistence, stale writes, asynchronous screens,
-fixed row recycling, More scrolling, SD close/reopen, and a full rescan. It also checks taller spaced filter buttons, short date ranges, right-aligned links,
-symmetric row padding, single-line truncation, variable section heights, and
-bottom margins. Cache checks cover immediate reuse without a loader request,
+fixed row recycling, More scrolling, SD close/reopen, and a full rescan. It also checks
+short date ranges, section names after a change of language, single-line
+truncation, variable section heights and bottom margins. Cache checks cover immediate reuse without a loader request,
 shared references, fade start/end opacity, eviction protection and SD invalidation.
-Tab checks exercise Week/Month/Year/All, including a change during animated scrolling.
+Tab checks exercise Week/Month/Year/All, including a change during animated scrolling,
+and a scripted finger checks the swipes: between periods, too short, a scroll, and
+back and the player at the ends.
 It prints the directory containing screenshots and logs. It never uses a real SD
 card or the user's settings. `SONIX_STATS_TEST_OUTPUT` optionally chooses a new,
 empty output directory; the default is a fresh directory under `/tmp`.

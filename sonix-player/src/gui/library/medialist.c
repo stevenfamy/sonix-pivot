@@ -39,6 +39,7 @@
 #include "src/gui/library/musicpivot.h"
 #include "src/gui/library/search.h"
 #include "src/gui/shell/topbar.h"
+#include "src/gui/shell/pivothead.h"
 
 lv_obj_t *medialist_screen;
 lv_obj_t *medialist_tracks_screen;
@@ -5127,7 +5128,7 @@ static bool head_durations_poll(panel_t *p) {
 // stands level with the chevron.
 static void list_place(panel_t *p, bool under_status_bar_only) {
 	int top = under_status_bar_only ? (int)p->cfg->top_bar_height
-									: settingsrow_content_top(p->cfg) + (p->pivot ? MUSICPIVOT_HEIGHT : 0);
+									: settingsrow_content_top(p->cfg) + (p->pivot ? PIVOTHEAD_HEIGHT : 0);
 	lv_obj_set_size(p->list, p->cfg->screen_width, p->cfg->screen_height - top);
 	lv_obj_align(p->list, LV_ALIGN_TOP_LEFT, 0, top);
 }
@@ -5150,7 +5151,7 @@ static void pivot_place(panel_t *p) {
 	if (want != p->pivot) {
 		p->pivot = want;
 		list_place(p, false);
-		int top = settingsrow_content_top(p->cfg) + (want ? MUSICPIVOT_HEIGHT : 0);
+		int top = settingsrow_content_top(p->cfg) + (want ? PIVOTHEAD_HEIGHT : 0);
 		lv_obj_set_height(p->index_bar, p->cfg->screen_height - top - 8);
 		lv_obj_align(p->index_bar, LV_ALIGN_TOP_RIGHT, -2, top + 4);
 		corner_place(p);

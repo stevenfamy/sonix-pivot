@@ -87,10 +87,9 @@ void back_btn_force_hidden(bool hidden);
 // different screen than the one recorded leaves the record alone.
 void back_btn_hide_on_screen(lv_obj_t *screen, bool hidden);
 
-// Suspends the drag-to-go-back gesture. For a page that owns the whole panel
-// and needs horizontal touch for itself: a Lua app running full screen, where
-// a sideways drag is the app's input, not a request to leave.
-void back_gesture_blocked(bool blocked);
+// For a page with a sideways gesture of its own, from its press handler: this
+// press is not going to be a swipe back.
+void switcher_back_drag_drop(void);
 
 // Marks `screen` as having been opened from the player's own menu: backing
 // out of it reopens the player instead of just popping the history. Cleared

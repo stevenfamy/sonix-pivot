@@ -56,15 +56,42 @@ static lv_obj_t *test_find_label(lv_obj_t *obj, const char *value) {
 	}
 	return NULL;
 }
-static void check_range_layout(int page, lv_obj_t *first_card) {
-	lv_obj_update_layout(ranges[page]);
-	lv_area_t tabs, date, card;
-	lv_obj_get_coords(period_buttons[page][0], &tabs);
-	lv_obj_get_coords(ranges[page], &date);
-	lv_obj_get_coords(first_card, &card);
-	assert(lv_obj_get_style_text_align(ranges[page], 0) == LV_TEXT_ALIGN_LEFT);
-	assert(date.x1 == tabs.x1 && date.x1 == card.x1);
-	assert(date.y1 - tabs.y2 - 1 == STATS_GAP && card.y1 - date.y2 - 1 == STATS_GAP);
+// A finger across the page, through LVGL's own input: down, along, up.
+static lv_indev_t *finger;
+static lv_indev_data_t finger_at;
+static void finger_read(lv_indev_t *indev, lv_indev_data_t *out) {
+	(void)indev;
+	*out = finger_at;
+}
+static void finger_drag(int x, int y, int dx, int dy) {
+	if (!finger) {
+		finger = lv_indev_create();
+		lv_indev_set_type(finger, LV_INDEV_TYPE_POINTER);
+		lv_indev_set_read_cb(finger, finger_read);
+		lv_indev_set_mode(finger, LV_INDEV_MODE_EVENT);
+	}
+	for (int i = 0; i <= 11; i++) {
+		int step = LV_MIN(i, 10);
+		finger_at.point = (lv_point_t){x + dx * step / 10, y + dy * step / 10};
+		finger_at.state = i <= 10 ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+		lv_indev_read(finger);
+		// As on the glass, where a frame is drawn between two of these.
+		lv_obj_update_layout(lv_screen_active());
+		if (lv_screen_active() == statspage_screen)
+			assert(lv_obj_get_scroll_x(statspage_screen) == 0); // only the page moves, not its heading
+	}
+}
+static void click_word(stats_period_t p) {
+	lv_obj_send_event(lv_obj_get_child(heads[page()].strip, p), LV_EVENT_CLICKED, NULL);
+}
+static void check_sections(void) {
+	lv_obj_update_layout(statspage_screen);
+	for (int k = 0; k < STATS_KINDS; k++) {
+		lv_obj_t *name = lv_obj_get_child(sections[k], 0), *all = lv_obj_get_child(sections[k], 1);
+		assert(lv_obj_get_x(name) + lv_obj_get_width(name) <= lv_obj_get_x(all));
+		assert(lv_obj_get_x(all) + lv_obj_get_width(all) == page_width);
+		assert(section_rows[k] >= lv_obj_get_y(sections[k]) + lv_obj_get_height(sections[k]));
+	}
 }
 static void test_tick(lv_timer_t *timer) {
 	(void)timer;
@@ -112,8 +139,7 @@ static void test_tick(lv_timer_t *timer) {
 		assert(library_open(test_db));
 		library_stats_record(s, test_paths[0], "2026-11-20", 999, 99);
 		check_period(STATS_WEEK, 1500, 5, 7);
-		assert(test_find_label(main_menu_screen, tr("stats")) &&
-		       !test_find_label(main_menu_screen, tr("streaming")));
+		assert(test_find_label(main_menu_screen, "stats") && !test_find_label(main_menu_screen, "streaming"));
 		assert(test_find_label(morepage_screen, tr("streaming")) &&
 		       test_find_label(morepage_screen, tr("metronome")));
 		puts("PASS: week/month/year/all totals, legacy counts, album identities, leap year, year boundary, "
@@ -123,7 +149,8 @@ static void test_tick(lv_timer_t *timer) {
 		break;
 	}
 	case 1:
-		assert(data && data->available && !strcmp(lv_label_get_text(plays_label), "5"));
+		assert(data && data->available && !strcmp(lv_label_get_text(ranges[0]), "5 plays · 16 Nov – 22 Nov"));
+		assert(!strcmp(lv_label_get_text(seconds_label), "0h 25m"));
 		assert(!lv_obj_is_hidden(rows[0].box));
 		assert(data->counts[STATS_TRACKS] == 2);
 		assert(rows[0].cache >= 0 && art_cache[rows[0].cache].art.pixels);
@@ -144,50 +171,44 @@ static void test_tick(lv_timer_t *timer) {
 		assert(lv_obj_is_hidden(note));
 		char formatted[32];
 		format_day("2026-11-20", 0, formatted, sizeof(formatted));
-		assert(!strcmp(formatted, "Fri 20 Nov"));
-		assert(!strcmp(lv_label_get_text(ranges[0]), "Mon 16 Nov – Sun 22 Nov"));
-		check_range_layout(0, lv_obj_get_parent(seconds_label));
-		assert(fonts_set_large_text(true));
-		check_range_layout(0, lv_obj_get_parent(seconds_label));
-		assert(fonts_set_large_text(false));
-		for (int i = 0; i < 4; i++) {
-			assert(lv_obj_get_height(period_buttons[0][i]) == 62);
-			if (i)
-				assert(lv_obj_get_x(period_buttons[0][i]) - lv_obj_get_x(period_buttons[0][i - 1]) -
-				           lv_obj_get_width(period_buttons[0][i - 1]) ==
-				       14);
-		}
-		lv_area_t link;
-		lv_obj_get_coords(section_links[0], &link);
-		assert(link.x2 == (int)lv_display_get_horizontal_resolution(NULL) - edge_padding - 1);
-		assert(lv_obj_get_style_text_align(lv_obj_get_child(section_links[0], 0), 0) == LV_TEXT_ALIGN_RIGHT);
-		assert(lv_obj_get_x(rows[0].rank) == 16);
-		assert(lv_obj_get_x(rows[0].plays) + lv_obj_get_width(rows[0].plays) ==
-		       lv_obj_get_width(rows[0].box) - 16);
-		lv_obj_send_event(section_links[STATS_ARTISTS], LV_EVENT_CLICKED, NULL);
+		assert(!strcmp(formatted, "20 Nov"));
+		assert(lv_obj_get_x(ranges[0]) == PAGE_LEFT && lv_obj_get_x(rows[0].box) == PAGE_LEFT);
+		assert(lv_obj_is_hidden(rows[0].rank));
+		assert(!strcmp(lv_label_get_text(lv_obj_get_child(sections[STATS_TRACKS], 0)), "tracks"));
+		check_sections();
+		assert(lang_set("Russian"));
+		lv_obj_send_event(statspage_screen, LV_EVENT_SCREEN_LOADED, NULL);
+		assert(strcmp(lv_label_get_text(lv_obj_get_child(sections[STATS_TRACKS], 0)), "tracks"));
+		check_sections();
+		assert(lang_set("English"));
+		lv_obj_send_event(statspage_screen, LV_EVENT_SCREEN_LOADED, NULL);
+		assert(!strcmp(lv_label_get_text(lv_obj_get_child(sections[STATS_TRACKS], 0)), "tracks"));
+		puts("PASS: section names follow the language and leave room for their link");
+		lv_obj_send_event(sections[STATS_ARTISTS], LV_EVENT_CLICKED, NULL);
 		assert(lv_screen_active() == statslist_screen && list_kind == STATS_ARTISTS);
+		assert(!strcmp(lv_label_get_text(heads[1].heading), "artists") && !lv_obj_is_hidden(rows[0].rank));
 		assert(rows[0].cache == cached && lv_image_get_src(rows[0].image) == &art_cache[cached].art.dsc);
 		assert(!lv_obj_is_hidden(rows[0].image));
 		back_btn_cb(NULL);
 		assert(lv_screen_active() == statspage_screen && rows[0].cache == cached &&
 		       !lv_obj_is_hidden(rows[0].image));
 		puts("PASS: Top Artists and Stats show thumbnails on entry with no period change");
-		lv_obj_send_event(section_links[STATS_ALBUMS], LV_EVENT_CLICKED, NULL);
+		lv_obj_send_event(sections[STATS_ALBUMS], LV_EVENT_CLICKED, NULL);
 		puts("SHOT albums");
 		break;
 	case 2:
 		assert(rows[0].kind == STATS_ALBUMS && rows[0].index == 0);
-		check_range_layout(1, rows[0].box);
+		assert(lv_obj_get_y(rows[0].box) == LIST_TOP);
 		// Recycle a fixed pool over a ranked list, rather than allocating a row per item.
 		data->counts[STATS_ALBUMS] = LISTENING_STATS_TOP;
 		for (int i = 2; i < LISTENING_STATS_TOP; i++)
 			data->ranks[STATS_ALBUMS][i] = data->ranks[STATS_ALBUMS][0];
 		paint();
-		lv_obj_scroll_to_y(bodies[1], 2 * ROW_PITCH - 1, LV_ANIM_OFF);
+		lv_obj_scroll_to_y(bodies[1], LIST_TOP + 3 * ROW_PITCH - 1, LV_ANIM_OFF);
 		stats_row_t *retained = &rows[2];
 		const void *retained_art = lv_image_get_src(retained->image);
 		assert(retained->index == 2 && retained_art && retained->cache >= 0);
-		lv_obj_scroll_to_y(bodies[1], 2 * ROW_PITCH + 1, LV_ANIM_OFF);
+		lv_obj_scroll_to_y(bodies[1], LIST_TOP + 3 * ROW_PITCH + 1, LV_ANIM_OFF);
 		assert(retained->index == 2 && lv_image_get_src(retained->image) == retained_art);
 		assert(lv_obj_get_style_image_opa(retained->image, 0) == LV_OPA_COVER);
 		assert(!retained->waiting && !lv_anim_get(retained->image, art_opacity));
@@ -200,8 +221,8 @@ static void test_tick(lv_timer_t *timer) {
 		break;
 	case 3:
 		assert(data && data->period == STATS_ALL && data->plays == 16);
-		assert(lv_obj_is_hidden(chart_card));
-		assert(lv_obj_get_y(section_titles[0]) == 118 + SECTION_GAP);
+		assert(lv_obj_is_hidden(chart));
+		assert(lv_obj_get_y(sections[0]) == lv_obj_get_y(ranges[0]) + lv_obj_get_height(ranges[0]) + SECTION_GAP);
 		switch_screen(main_menu_screen);
 		puts("SHOT home");
 		break;
@@ -256,10 +277,10 @@ static void test_tick(lv_timer_t *timer) {
 		paint();
 		lv_obj_update_layout(statspage_screen);
 		for (int k = 0; k < STATS_KINDS; k++) {
-			assert(lv_obj_get_height(rows[k * 3].title) == lv_font_get_line_height(&font_ui_22_bold));
+			assert(lv_obj_get_height(rows[k * 3].title) == lv_font_get_line_height(fonts_metro_row()));
 			assert(lv_label_get_long_mode(rows[k * 3].title) == LV_LABEL_LONG_DOT);
 			if (k)
-				assert(lv_obj_get_y(section_titles[k]) == section_rows[k - 1] + ROW_H + SECTION_GAP);
+				assert(lv_obj_get_y(sections[k]) == section_rows[k - 1] + ROW_H + SECTION_GAP);
 		}
 		puts("SHOT stats-single");
 		break;
@@ -274,12 +295,11 @@ static void test_tick(lv_timer_t *timer) {
 		break;
 	}
 	case 12:
-		puts("PASS: taller spaced period buttons, readable dates, right-aligned links, symmetric row "
-		     "padding, single-line ellipses, compact sections and bottom margin");
+		puts("PASS: readable dates, single-line ellipses, compact sections and bottom margin");
 		// Switch during an animated scroll to a shorter period. The old bar
 		// must be hidden immediately, with no animation carrying its position on.
 		lv_obj_scroll_to_y(bodies[0], 500, LV_ANIM_ON);
-		lv_obj_send_event(period_buttons[0][STATS_WEEK], LV_EVENT_CLICKED, NULL);
+		click_word(STATS_WEEK);
 		assert(period == STATS_WEEK && changing_period);
 		assert(lv_obj_get_scrollbar_mode(bodies[0]) == LV_SCROLLBAR_MODE_OFF);
 		assert(lv_obj_get_scroll_y(bodies[0]) == 0);
@@ -314,33 +334,24 @@ static void test_tick(lv_timer_t *timer) {
 	}
 	case 15:
 		assert(data && data->available);
-		lv_obj_send_event(period_buttons[0][STATS_MONTH], LV_EVENT_CLICKED, NULL);
+		click_word(STATS_MONTH);
 		break;
 	case 16:
 		assert(data && data->period == STATS_MONTH && !changing_period);
 		assert(lv_obj_get_scrollbar_mode(bodies[0]) == LV_SCROLLBAR_MODE_AUTO &&
 		       lv_obj_get_scroll_y(bodies[0]) == 0);
-		assert(!lv_obj_is_hidden(chart) && lv_obj_is_hidden(year_scroll));
+		assert(!lv_obj_is_hidden(chart));
 		puts("SHOT stats-month");
 		break;
 	case 17:
-		lv_obj_send_event(period_buttons[0][STATS_YEAR], LV_EVENT_CLICKED, NULL);
+		click_word(STATS_YEAR);
 		break;
 	case 18: {
 		assert(data && data->period == STATS_YEAR && !changing_period);
 		assert(lv_obj_get_scrollbar_mode(bodies[0]) == LV_SCROLLBAR_MODE_AUTO &&
 		       lv_obj_get_scroll_y(bodies[0]) == 0);
-		assert(lv_obj_is_hidden(chart) && !lv_obj_is_hidden(year_scroll));
-		assert(lv_obj_get_scroll_dir(year_scroll) == LV_DIR_HOR);
+		assert(!lv_obj_is_hidden(chart) && lv_obj_get_height(chart) == 2 * YEAR_HALF_HEIGHT);
 		assert(year_today() == 323);
-		assert(lv_obj_get_scroll_x(year_scroll) > 0);
-		lv_area_t grid, viewport;
-		lv_obj_get_coords(year_grid, &grid);
-		lv_obj_get_coords(year_scroll, &viewport);
-		int x = grid.x1 + (data->year_first_weekday + year_today()) / 7 * YEAR_CELL_PITCH;
-		assert(x >= viewport.x1 && x + YEAR_CELL_SIZE - 1 <= viewport.x2);
-		assert(x + YEAR_CELL_PITCH == viewport.x2 + 1);
-		assert(lv_obj_get_scroll_y(bodies[0]) == 0);
 		listening_stats_t *leap = calloc(1, sizeof(*leap));
 		assert(leap);
 		library_stats_read(STATS_YEAR, date(2024, 2, 29), leap);
@@ -351,37 +362,25 @@ static void test_tick(lv_timer_t *timer) {
 			if (data->year_daily_plays[i] == 0 && i % 5 < 3)
 				data->year_daily_plays[i] = (i * 13) % 19;
 		}
-		lv_obj_invalidate(year_grid);
-		lv_obj_invalidate(year_legend);
+		lv_obj_invalidate(chart);
 		puts("SHOT stats-year");
 		break;
 	}
 	case 19: {
 		lv_area_t grid;
-		lv_obj_get_coords(year_grid, &grid);
-		int slot = data->year_first_weekday + year_today();
-		int x = grid.x1 + slot / 7 * YEAR_CELL_PITCH + YEAR_CELL_SIZE / 2;
-		int y = grid.y1 + YEAR_GRID_TOP + slot % 7 * YEAR_CELL_PITCH;
+		lv_obj_get_coords(chart, &grid);
+		int slot = data->year_first_weekday + year_today(), week = slot / 7;
+		int x = grid.x1 + week % YEAR_HALF_WEEKS * YEAR_CELL_PITCH + YEAR_CELL_SIZE / 2;
+		int y = grid.y1 + week / YEAR_HALF_WEEKS * YEAR_HALF_HEIGHT + YEAR_LABEL_HEIGHT + slot % 7 * YEAR_CELL_PITCH;
 		int w, h;
 		const uint16_t *frame = display_capture_frame(&w, &h);
 		assert(frame && x >= 0 && x < w && y >= 0 && y + 1 < h);
 		assert(frame[y * w + x] == 0xffff && frame[(y + 1) * w + x] != 0xffff);
-		lv_obj_scroll_to_x(year_scroll, 0, LV_ANIM_OFF);
-		paint();
-		assert(lv_obj_get_scroll_x(year_scroll) == 0);
-		frozen_time = date(2026, 1, 1);
-		year_focus_pending = true;
-		paint();
-		lv_area_t viewport;
-		lv_obj_get_coords(year_grid, &grid);
-		lv_obj_get_coords(year_scroll, &viewport);
-		assert(year_today() == 0 && lv_obj_get_scroll_x(year_scroll) == 0);
-		assert(grid.x1 + YEAR_CELL_PITCH == viewport.x2 + 1);
-		lv_obj_scroll_to_x(year_scroll, YEAR_CELL_PITCH, LV_ANIM_OFF);
-		assert(lv_obj_get_scroll_x(year_scroll) == YEAR_CELL_PITCH);
-		frozen_time = date(2026, 11, 20);
-		puts("PASS: Year aligns today's week to the right, draws a one-pixel outline, and respects scrolling");
-		lv_obj_send_event(period_buttons[0][STATS_WEEK], LV_EVENT_CLICKED, NULL);
+		// The last day of a leap year that begins on a Sunday is still on it.
+		assert((6 + 365) / 7 < 2 * YEAR_HALF_WEEKS);
+		assert(YEAR_HALF_WEEKS * YEAR_CELL_PITCH <= page_width);
+		puts("PASS: Year shows every day at once and draws a one-pixel outline on today");
+		click_word(STATS_WEEK);
 		break;
 	}
 	case 20:
@@ -390,6 +389,40 @@ static void test_tick(lv_timer_t *timer) {
 		       lv_obj_get_scroll_y(bodies[0]) == 0);
 		puts("PASS: Week/Month/Year/All transitions stop scrolling and rebuild bars; cover cache reuses "
 		     "images, protects pinned entries and clears on SD changes");
+		// Starts on a row, so that this also finds a swipe taken for a tap.
+		finger_drag(300, 640, -40, 0);
+		assert(period == STATS_WEEK && lv_screen_active() == statspage_screen);
+		finger_drag(300, 640, 0, -200);
+		assert(period == STATS_WEEK && lv_obj_get_scroll_y(bodies[0]) > 0);
+		lv_obj_stop_scroll_anim(bodies[0]);
+		finger_drag(300, 640, -200, 0);
+		assert(period == STATS_MONTH && changing_period && lv_screen_active() == statspage_screen);
+		break;
+	case 21:
+		assert(data->period == STATS_MONTH && !changing_period);
+		assert(lv_obj_get_style_translate_x(bodies[0], 0) == 0);
+		finger_drag(100, 640, 200, 0);
+		assert(period == STATS_WEEK && lv_screen_active() == statspage_screen);
+		puts("PASS: a swipe changes the period, a short one and a scroll do not, and none opens a row");
+		break;
+	case 22:
+		assert(data->period == STATS_WEEK && !changing_period);
+		finger_drag(100, 640, 250, 0);
+		assert(period == STATS_WEEK);
+		break;
+	case 23:
+		assert(lv_screen_active() != statspage_screen); // it went back
+		switch_screen(statspage_screen);
+		click_word(STATS_ALL);
+		break;
+	case 24:
+		assert(data->period == STATS_ALL && !changing_period && !player_sheet_is_open());
+		finger_drag(400, 640, -300, 0);
+		assert(period == STATS_ALL);
+		break;
+	case 25:
+		assert(player_sheet_is_open());
+		puts("PASS: at the ends a swipe goes back, or opens the player");
 		fflush(stdout);
 		exit(0);
 	}
