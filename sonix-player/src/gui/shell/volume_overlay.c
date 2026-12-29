@@ -55,8 +55,8 @@ static void apply_theme(void) {
 		return;
 	}
 
-	lv_obj_set_style_bg_color(overlay, theme()->panel, 0);
-	lv_obj_set_style_bg_opa(overlay, LV_OPA_90, 0);
+	lv_obj_set_style_bg_color(overlay, theme()->surface, 0); // seen on a black page as well
+	lv_obj_set_style_bg_opa(overlay, LV_OPA_COVER, 0);
 
 	lv_obj_set_style_image_recolor(overlay_icon, theme()->text_primary, 0);
 	lv_obj_set_style_image_recolor_opa(overlay_icon, LV_OPA_COVER, 0);
@@ -115,17 +115,8 @@ static void slider_changed_cb(lv_event_t *e) {
 	lv_timer_resume(hide_timer);
 }
 
-// See volume_overlay.h.
-static bool allowed_outside_player;
-
-void volume_overlay_allow_outside_player(bool allow) { allowed_outside_player = allow; }
-
 void volume_overlay_show(int percent) {
-	// The screensaver is the third place with no status bar, and the one where
-	// the level is most likely to be moved: the screen has just lit up, the
-	// music is playing, and the keys are the only thing being touched.
-	bool over_saver = screensaver_is_visible();
-	if (!overlay || !(player_sheet_is_open() || allowed_outside_player || over_saver)) {
+	if (!overlay) {
 		return;
 	}
 
@@ -139,7 +130,7 @@ void volume_overlay_show(int percent) {
 	set_icon_for(percent);
 	shown_percent = percent;
 
-	if (!over_saver && player_shows_volume(percent)) {
+	if (!screensaver_is_visible() && player_shows_volume(percent)) {
 		return;
 	}
 

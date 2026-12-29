@@ -51,6 +51,10 @@ with Microsoft or HiBy.
   left edge, "music" grows from its place on Home into the heading of the music
   page and shrinks back, and any other Home word grows and fades into its page.
   Swipes still follow the finger.
+- **Status bar**: one line at the right, on Now Playing as well: the clock,
+  Wi-Fi and Bluetooth while they are on (faded until something is connected),
+  play or pause, and the battery as a percentage with a bolt while it charges.
+  The volume shows in the pop-up of the volume keys, now on every page.
 - **Quick panel** (pull down from the status bar), also after funeOS:
   the buttons chosen in Settings > Control centre as flat square tiles over the
   dimmed page, all of them at once. White is on, grey is off; tap to switch,
@@ -87,7 +91,8 @@ with Microsoft or HiBy.
 - **Removed**: Tidal, Qobuz, iPod mode, the Ribbons and Pulse lines
   visualisers, the Dark, Light and SimpleDark themes with their dynamic tint,
   the Waveform and Alternative player layouts, and the settings for the clock's
-  place, the battery percentage and the status bar over the player. The sections below that are inherited from Sonix Player and Sonix
+  place, the battery percentage and the status bar over the player, and the volume,
+  headphone, library and SonixLink signs of the status bar. The sections below that are inherited from Sonix Player and Sonix
   Visualiser still mention them.
 
 Design notes: Metro home [spec](docs/superpowers/specs/2026-12-17-metro-home-design.md)

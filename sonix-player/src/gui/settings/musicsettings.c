@@ -634,15 +634,10 @@ static void vlimit_refresh(void) {
 	}
 }
 
-// The level may just have come down under a new ceiling, and the number in
-// the status bar is the one place on screen that says what it is.
-static void vlimit_level_moved(void) { topbar_refresh_volume(get_volume_percent()); }
-
 static void vlimit_toggle_cb(lv_event_t *e) {
 	(void)e;
 	volume_limit_set_enabled(lv_obj_has_state(vlimit_switch, LV_STATE_CHECKED));
 	vlimit_refresh();
-	vlimit_level_moved();
 	refresh_active_chevrons();
 }
 
@@ -651,7 +646,6 @@ static void vlimit_slider_cb(lv_event_t *e) {
 	int limit = VOLUME_LIMIT_MIN + (int)lv_slider_get_value(vlimit_sliders[i]);
 	volume_limit_set(VLIMIT_OUTPUTS[i], limit);
 	lv_label_set_text_fmt(vlimit_values[i], "%d", volume_limit(VLIMIT_OUTPUTS[i]));
-	vlimit_level_moved();
 }
 
 static void vlimit_released_cb(lv_event_t *e) {

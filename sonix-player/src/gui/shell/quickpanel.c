@@ -314,39 +314,15 @@ static void poll_cb(lv_timer_t *timer) {
 // Defined further down with the buttons; panel_prepare() needs it here.
 static void refresh_audio_buttons(void);
 
-// True when the sheet raised the status bar itself and so has to put it away
-// again. That happens exactly when the control centre is opened from the
-// player, the one page that hides the bar.
-static bool raised_topbar;
-
-// Restores whatever the page underneath had. Called when the sheet has finished
-// fading away, not when it starts: the bar has to stay up for the whole of it,
-// or it flickers out from under a sheet still on screen.
-//
-// The bar goes back down only if the player is still the thing underneath. A
-// long press on one of the icons closes the player and loads a page while this
-// is still running, and a page keeps its status bar: without the check
-// the bar would be hidden on that page a fifth of a second after it appeared,
-// taking the pull-down handle with it.
-static void restore_topbar(void) {
-	if (raised_topbar) {
-		raised_topbar = false;
-		if (player_sheet_is_open()) {
-			topbar_set_hidden(true);
-		}
-	}
-	// And the colours of a page painted in its own (an album's page), which the
-	// bar gave up while the sheet was over it.
-	topbar_tint_hold(false);
-}
-
 // The panel's fade has got to one of its ends.
 static void tiles_faded(void) {
 	if (panel_open || drag_active) {
 		return;
 	}
 	lv_obj_set_hidden(veil, true);
-	restore_topbar();
+	// The bar gave up the look of the page under it for as long as the sheet was
+	// there, and gets it back when the last of the sheet is gone.
+	topbar_tint_hold(false);
 	lv_image_set_src(backdrop, NULL);
 	if (backdrop_pixels) {
 		lv_draw_buf_destroy(backdrop_pixels);
@@ -390,18 +366,11 @@ static void panel_prepare(void) {
 	lv_obj_set_hidden(veil, false);
 	lv_obj_move_foreground(veil);
 
-	// The player hides the status bar so artwork can run to the top edge. The
-	// control centre needs it back: the clock, battery and volume belong with
-	// these controls, and the sheet covers the artwork anyway while it is up.
-	if (topbar_is_hidden()) {
-		raised_topbar = true;
-		topbar_set_hidden(false);
-	}
 	// In the theme's colours, like the sheet it now belongs to.
 	topbar_tint_hold(true);
 
-	// The bar is also restacked above the sheet, so clock, battery and volume
-	// stay readable with the control centre open.
+	// The bar is also restacked above the sheet, so the clock and the rest stay
+	// readable with the control centre open.
 	topbar_bring_to_front();
 }
 
@@ -1232,18 +1201,10 @@ static void toggled(void) {
 // scale, and a pair of headphones still in the socket would say so loudly --
 // while switching it off needs none, since it only ever lowers the level back
 // to the user's own.
-// The level moves the instant the mode is switched, so the number in the status
-// bar has to move with it. Left to the bar's own poll, the figure would lag the
-// sound by up to a second.
-static void lineout_applied(void) {
-	refresh_audio_buttons();
-	topbar_refresh_volume(get_volume_percent());
-}
-
 static void lineout_confirmed(void *user) {
 	(void)user;
 	lineout_set(true);
-	lineout_applied();
+	refresh_audio_buttons();
 }
 
 static void lineout_clicked_cb(lv_event_t *e) {
@@ -1255,7 +1216,7 @@ static void lineout_clicked_cb(lv_event_t *e) {
 
 	if (lineout_is_active()) {
 		lineout_set(false);
-		lineout_applied();
+		refresh_audio_buttons();
 		return;
 	}
 

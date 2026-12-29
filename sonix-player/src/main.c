@@ -2128,8 +2128,7 @@ int main(int argc, char **argv) {
 	};
 
 #ifdef HOST_BUILD
-	// A PC has no battery here, so the status bar would always show an empty
-	// shell. Point these at any two files to fake one while working on the UI:
+	// A PC has no battery here, so the status bar shows no percentage. Point these at any two files to fake one while working on the UI:
 	//   echo 80 > /tmp/cap; echo Charging > /tmp/stat
 	//   SONIX_BATTERY_CAPACITY=/tmp/cap SONIX_BATTERY_STATUS=/tmp/stat ./sonix_player_host
 	battery_config_t battery_cfg = {

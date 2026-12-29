@@ -9,7 +9,6 @@
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/switcher.h"
 #include "src/gui/shell/theme.h"
-#include "src/gui/shell/volume_overlay.h"
 #include "src/system/audio/audio.h"
 #include "src/system/audio/metronome.h"
 #include "src/system/bluetooth/btreceiver.h"
@@ -446,7 +445,6 @@ static void refresh_theme(void) {
 
 static void loaded_cb(lv_event_t *e) {
 	(void)e;
-	volume_overlay_allow_outside_player(true);
 	lit_beat = -1;
 	angle = 0.0f;
 	tap_count = 0;
@@ -462,7 +460,6 @@ static void unloaded_cb(lv_event_t *e) {
 	(void)e;
 	lv_timer_pause(frame_timer);
 	stop();
-	volume_overlay_allow_outside_player(false);
 	if (config_dirty) {
 		config_dirty = false;
 		config_set_int("metronome", "bpm", metronome_bpm());

@@ -33,31 +33,8 @@
 #include "src/system/net/wifi.h"
 #include "src/system/net/wifitransfer.h"
 
-// The battery bitmaps are rendered from 24x24 SVGs at this size. The shell is
-// drawn by the icon; the charge level is a plain rectangle behind it, showing
-// through the icon's transparent middle.
-#define BATTERY_ICON_SIZE 38
-
-// The inner cavity of the battery shell, in the SVG's 24x24 coordinates: the
-// body rect runs 2..18 with a 2px stroke centred on it, so the hole is 3..17
-// across and 7..17 down.
-#define BATTERY_CAVITY_X 3
-#define BATTERY_CAVITY_Y 7
-#define BATTERY_CAVITY_W 14
-#define BATTERY_CAVITY_H 10
-
-// The charging shell is the same body with a notch cut top and bottom for the
-// bolt to pass through, so any fill drawn inside it leaks through the openings
-// as a stripe above and below the outline. While charging the level bar is
-// therefore omitted: the bolt says what is happening and the percentage beside
-// it says how far along.
-
-// Below this the fill turns red instead of green.
+// At and below this the charge is written in red, unless it is going up.
 #define BATTERY_LOW_PERCENT 15
-
-// Where the volume glyph changes: silent, quiet, loud.
-#define VOLUME_LOW_PERCENT 1
-#define VOLUME_HIGH_PERCENT 55
 
 // A radio that is on but connected to nothing is drawn at this opacity; full
 // opacity means something is on the other end.
@@ -82,31 +59,18 @@
 #define FLICK_OPEN_PX 24
 
 static lv_obj_t *top_bar;
-static lv_obj_t *bat_widget;
-static lv_obj_t *bat_fill;
-static lv_obj_t *bat_shell;
-static lv_obj_t *bat_bolt;
-static lv_obj_t *bat_label;
-static lv_obj_t *vol_label;
-static lv_obj_t *vol_icon;
-static lv_obj_t *hp_icon; // headphone jack indicator: hidden / theme / gold
-static lv_obj_t *play_icon;		 // play/pause indicator: hidden when nothing is loaded
-static lv_obj_t *library_icon;	 // Detect changes at work, or just done
-static lv_timer_t *library_timer; // takes the check glyph away
-static lv_obj_t *sonixlink_icon; // shown while a phone is driving the player
-static void refresh_play_icon(const device_state_t *state);
-static void refresh_sonixlink_icon(void);
+static lv_obj_t *signs; // all of it, packed to the right edge
 static lv_obj_t *clock_label;
-static lv_obj_t *bt_icon;   // bluetooth, leftmost of the right-hand group
-static lv_obj_t *wifi_icon; // wifi, between bluetooth and the charge percentage
-static lv_obj_t *container_left;  // volume group (and the clock, when "left")
-static lv_obj_t *container_right; // battery group (and the clock, when "right")
+static lv_obj_t *wifi_icon;
+static lv_obj_t *bt_icon;
+static lv_obj_t *play_icon; // hidden when nothing is loaded
+static lv_obj_t *bat_bolt;	// while charging
+static lv_obj_t *bat_label;
+static void refresh_play_icon(const device_state_t *state);
 static lv_timer_t *battery_timer;
 static lv_timer_t *jack_timer;
 
-// The last battery reading painted. Kept here rather than inside the poll so a
-// theme switch can throw it away: the poll only repaints when the reading has
-// moved, and new colours are not a new reading.
+// The last battery reading painted: the poll only repaints when it has moved.
 static int last_battery_percent = -2;
 static int last_battery_charging = -1;
 
@@ -116,39 +80,29 @@ static int last_battery_charging = -1;
 // the one shown: `tint_page` is the page being shown, set as it is loaded.
 //
 // The glyphs and the labels wear two styles added after the theme's, empty
-// until a tint is in force, so a glyph whose colour means something -- the
-// gold jack, the codec on the Bluetooth glyph, the volume warning -- keeps it:
-// those are set on the object itself and win over any style.
+// until a tint is in force; the red of a low battery is set on the label itself
+// and wins over any style.
 static lv_obj_t *tint_screen;
 static lv_obj_t *tint_page;
 static lv_color_t tint_bg;
 static lv_color_t tint_ink;
 static bool tint_active;
-static bool tint_held; // topbar_tint_hold()
+static bool tint_held;	// topbar_tint_hold()
+static bool over_player; // topbar_over_player()
 static lv_style_t tint_text_style;
 static lv_style_t tint_icon_style;
 
-// The battery shell's colour: the ink, or the theme's, and quieter when the
-// level is not known.
 static void paint_status_background(void) {
 	if (tint_active) {
 		lv_obj_set_style_bg_color(top_bar, tint_bg, 0);
 	} else {
 		lv_obj_remove_local_style_prop(top_bar, LV_STYLE_BG_COLOR, 0);
 	}
-}
-
-static lv_color_t shell_color(bool known) {
-	if (tint_active) {
-		return known ? tint_ink : lv_color_mix(tint_ink, tint_bg, 140);
-	}
-	return known ? theme()->text_primary : theme()->text_secondary;
+	// The player's picture runs to the top of the screen, behind the signs.
+	lv_obj_set_style_bg_opa(top_bar, over_player ? LV_OPA_TRANSP : LV_OPA_COVER, 0);
 }
 static lv_timer_t *clock_timer;
 static lv_timer_t *radio_timer;
-
-// Cavity geometry scaled to BATTERY_ICON_SIZE, worked out once at init.
-static int cavity_x, cavity_y, cavity_w, cavity_h;
 
 // Parses the sysfs capacity string. Returns -1 when it is not a number: the
 // host build has no battery and its reader returns "!!".
@@ -164,45 +118,20 @@ static int parse_percent(const char *text) {
 	return value;
 }
 
-// Repaints the battery indicator: level as the width of the coloured bar
-// inside the shell, plus the charging bolt on top when the charger is in.
+// The charge as a number, with a bolt before it while it is going up. Nothing
+// at all where there is no battery to read.
 static void update_battery_indicator(int percent, bool charging) {
-	lv_image_set_src(bat_shell, charging ? &icon_battery_charging_body : &icon_battery);
-
-	if (charging) {
-		lv_obj_set_hidden(bat_bolt, false);
-	} else {
-		lv_obj_set_hidden(bat_bolt, true);
-	}
-
+	lv_obj_set_hidden(bat_bolt, !charging);
 	if (percent < 0) {
-		// Unknown level: empty shell, with nothing to fill in.
-		lv_obj_set_hidden(bat_fill, true);
-		lv_obj_set_style_image_recolor(bat_shell, shell_color(false), 0);
-		lv_label_set_text(bat_label, "--%");
+		lv_label_set_text(bat_label, "");
 		return;
 	}
-
 	lv_label_set_text_fmt(bat_label, "%d%%", percent);
-
-	lv_obj_set_style_image_recolor(bat_shell, shell_color(true), 0);
-
-	if (charging) {
-		lv_obj_set_hidden(bat_fill, true);
-		return;
+	if (percent <= BATTERY_LOW_PERCENT && !charging) {
+		lv_obj_set_style_text_color(bat_label, lv_color_make(220, 60, 50), 0);
+	} else {
+		lv_obj_remove_local_style_prop(bat_label, LV_STYLE_TEXT_COLOR, 0);
 	}
-
-	lv_obj_set_hidden(bat_fill, false);
-
-	int width = (cavity_w * percent) / 100;
-	if (width < 3 && percent > 0)
-		width = 3; // a nearly flat battery must still read as a red sliver
-
-	lv_obj_set_pos(bat_fill, cavity_x, cavity_y);
-	lv_obj_set_size(bat_fill, width, cavity_h);
-
-	lv_color_t color = (percent <= BATTERY_LOW_PERCENT) ? lv_color_make(220, 60, 50) : lv_color_make(60, 190, 90);
-	lv_obj_set_style_bg_color(bat_fill, color, 0);
 }
 
 // Redraws the clock. Before the time has been set there is nothing truthful to
@@ -237,42 +166,9 @@ static void remember_timer_cb(lv_timer_t *timer) {
 	clock_remember();
 }
 
-// Volume, as a number with the glyph that matches its level.
-void topbar_refresh_volume(int percent) {
-	if (!vol_label) {
-		return;
-	}
-
-	if (percent < 0) {
-		percent = 0;
-	}
-	if (percent > 100) {
-		percent = 100;
-	}
-
-	lv_label_set_text_fmt(vol_label, "%d", percent);
-
-	// Past this threshold the number turns red, warning that the next steps are
-	// the loud ones. The volume pop-up uses the same threshold.
-	if (percent > VOLUME_WARN_PERCENT) {
-		lv_obj_set_style_text_color(vol_label, VOLUME_WARN_COLOR, 0);
-	} else {
-		lv_obj_remove_local_style_prop(vol_label, LV_STYLE_TEXT_COLOR, 0);
-	}
-
-	const lv_image_dsc_t *icon = &icon_volume_high;
-	if (percent < VOLUME_LOW_PERCENT) {
-		icon = &icon_volume_mute;
-	} else if (percent < VOLUME_HIGH_PERCENT) {
-		icon = &icon_volume_low;
-	}
-	lv_image_set_src(vol_icon, icon);
-}
-
-// Shows or hides the headphone glyph to match what is in the jacks. Four times
-// a second, off jack_timer, so the glyph changes while the plug is still going
-// in; everything below returns at once when nothing has moved.
-static void refresh_headphone_icon(void) {
+// What is in the jacks and on the USB-C port, four times a second off jack_timer:
+// pulling out what is being listened to pauses the player.
+static void poll_outputs(void) {
 	static int last_state = -1;
 	static int last_usb = -1;
 	int state = headphone_jack_state();
@@ -291,9 +187,7 @@ static void refresh_headphone_icon(void) {
 		return;
 	}
 
-	// Something left one of the sockets. Pausing belongs here and not further
-	// down because the icon work below returns early in several places, and
-	// because this is the only code that remembers what was plugged in a
+	// Something left one of the sockets. Pausing belongs here because this is the only code that remembers what was plugged in a
 	// quarter of a second ago.
 	//
 	// -1 is the first poll after boot, where there is no "before" to have left.
@@ -313,96 +207,11 @@ static void refresh_headphone_icon(void) {
 
 	last_state = state;
 	last_usb = usb;
-	if (!hp_icon) {
-		return;
-	}
-
-	// With a DAC on the port the sockets are not what the sound comes out of,
-	// whatever is plugged into them.
-	if (usb) {
-		lv_image_set_src(hp_icon, &icon_usbaudioout);
-		lv_obj_remove_local_style_prop(hp_icon, LV_STYLE_IMAGE_RECOLOR, 0);
-		lv_obj_remove_local_style_prop(hp_icon, LV_STYLE_IMAGE_RECOLOR_OPA, 0);
-		lv_obj_set_hidden(hp_icon, false);
-		return;
-	}
-	lv_image_set_src(hp_icon, &icon_headphones);
-
-	if (state == JACK_NONE) {
-		lv_obj_set_hidden(hp_icon, true);
-		return;
-	}
-
-	lv_obj_set_hidden(hp_icon, false);
-	if (state == JACK_BALANCED) {
-		// Gold marks the balanced output.
-		lv_obj_set_style_image_recolor(hp_icon, lv_color_make(212, 175, 55), 0);
-		lv_obj_set_style_image_recolor_opa(hp_icon, LV_OPA_COVER, 0);
-	} else {
-		// The single-ended jack keeps the theme's icon colour.
-		lv_obj_remove_local_style_prop(hp_icon, LV_STYLE_IMAGE_RECOLOR, 0);
-		lv_obj_remove_local_style_prop(hp_icon, LV_STYLE_IMAGE_RECOLOR_OPA, 0);
-	}
 }
 
-// The codec the Bluetooth link is carrying, in whichever direction it runs:
-// headphones being fed from here, or a phone sending to this player. Both are
-// cache reads, so this is safe on the poll. Empty when nothing is connected.
-static void bt_current_codec(char *out, size_t size) {
-	out[0] = '\0';
-
-	if (bluetooth_audio_active()) {
-		char offered[BT_MAX_CODECS][BT_CODEC_MAX];
-		char selected[BT_CODEC_MAX] = "";
-		bluetooth_get_codecs(offered, BT_MAX_CODECS, selected, sizeof(selected));
-		snprintf(out, size, "%s", selected);
-		return;
-	}
-
-	bt_stream_t stream;
-	if (bluetooth_receiver_stream(&stream)) {
-		snprintf(out, size, "%s", stream.codec);
-	}
-}
-
-// The Bluetooth glyph wears the colour of the codec family in use, out of the
-// Adwaita palette the rest of the interface is drawn from: orange for SBC,
-// green for AAC, purple for aptX, blue for LDAC.
-//
-// By family and not by name: aptX-HD is aptX and SBC-XQ is SBC, and a codec
-// this has never heard of gets no colour at all rather than a wrong one.
-// Compared on letters and digits only, in lower case, the way bluetooth.c
-// compares them -- bluealsa spells it "aptX-HD" and a config file might say
-// "aptx_hd".
-static bool bt_codec_color(const char *codec, lv_color_t *out) {
-	char key[BT_CODEC_MAX];
-	size_t used = 0;
-	for (const char *p = codec; *p && used + 1 < sizeof(key); p++) {
-		if (isalnum((unsigned char)*p)) {
-			key[used++] = (char)tolower((unsigned char)*p);
-		}
-	}
-	key[used] = '\0';
-
-	if (strncmp(key, "ldac", 4) == 0) {
-		*out = lv_color_make(0x62, 0xA0, 0xEA);
-	} else if (strncmp(key, "aptx", 4) == 0) {
-		*out = lv_color_make(0xDC, 0x8A, 0xDD);
-	} else if (strncmp(key, "aac", 3) == 0) {
-		*out = lv_color_make(0x57, 0xE3, 0x89);
-	} else if (strncmp(key, "sbc", 3) == 0) {
-		*out = lv_color_make(0xFF, 0xA3, 0x48);
-	} else {
-		return false;
-	}
-	return true;
-}
-
-// The two radios, immediately left of the charge percentage: bluetooth first,
-// then wifi, so switching one on never moves the other. Each is hidden while
-// its radio is off and drawn at RADIO_IDLE_OPA while the radio is up with
-// nothing on the other end, which is the difference between the wifi being on
-// and the wifi being connected.
+// The two radios. Each is hidden while its radio is off and drawn at
+// RADIO_IDLE_OPA while the radio is up with nothing on the other end, which is
+// the difference between the wifi being on and the wifi being connected.
 void topbar_refresh_radios(void) {
 	if (wifi_icon) {
 		wifi_status_t status;
@@ -449,76 +258,8 @@ void topbar_refresh_radios(void) {
 		} else {
 			lv_obj_set_hidden(bt_icon, false);
 			bool connected = bluetooth_get_state() == BT_STATE_CONNECTED;
-
-			// A local colour while a codec is known, and the shared icon style
-			// back when it is not: a radio that is merely on has no codec to
-			// name, and the glyph belongs to the theme again.
-			char codec[BT_CODEC_MAX];
-			lv_color_t color;
-			bt_current_codec(codec, sizeof(codec));
-			bool colored = codec[0] && bt_codec_color(codec, &color);
 			lv_obj_set_style_image_opa(bt_icon, connected ? LV_OPA_COVER : RADIO_IDLE_OPA, 0);
-			if (colored) {
-				lv_obj_set_style_image_recolor(bt_icon, color, 0);
-				lv_obj_set_style_image_recolor_opa(bt_icon, LV_OPA_COVER, 0);
-			} else {
-				lv_obj_remove_local_style_prop(bt_icon, LV_STYLE_IMAGE_RECOLOR, 0);
-				lv_obj_remove_local_style_prop(bt_icon, LV_STYLE_IMAGE_RECOLOR_OPA, 0);
-			}
 		}
-	}
-
-	// The phone rides the same poll: it is a radio too, and two seconds is soon
-	// enough for something that only changes when someone opens the app.
-	refresh_sonixlink_icon();
-}
-
-// The SonixLink logo: there while a phone has asked for something recently, gone
-// when nothing has. Tied to the traffic and not to the switch, which says only
-// that the player is listening -- the bar reports what is happening, not what is
-// possible.
-static void refresh_sonixlink_icon(void) {
-	if (!sonixlink_icon) {
-		return;
-	}
-	if (sonixlink_is_connected()) {
-		lv_obj_set_hidden(sonixlink_icon, false);
-	} else {
-		lv_obj_set_hidden(sonixlink_icon, true);
-	}
-}
-
-// How long the check glyph stays once a Detect changes run is over.
-#define LIBRARY_CHECKED_MS 4000
-
-static void library_timer_cb(lv_timer_t *timer) {
-	(void)timer;
-	library_timer = NULL; // a one-shot timer, deleted by LVGL after this call
-	lv_obj_set_hidden(library_icon, true);
-}
-
-void topbar_set_library_check(topbar_library_t state) {
-	if (!library_icon) {
-		return;
-	}
-	if (library_timer) {
-		lv_timer_delete(library_timer);
-		library_timer = NULL;
-	}
-	switch (state) {
-	case TOPBAR_LIBRARY_IDLE:
-		lv_obj_set_hidden(library_icon, true);
-		break;
-	case TOPBAR_LIBRARY_CHECKING:
-		lv_image_set_src(library_icon, &icon_library_checking);
-		lv_obj_set_hidden(library_icon, false);
-		break;
-	case TOPBAR_LIBRARY_CHECKED:
-		lv_image_set_src(library_icon, &icon_library_checked);
-		lv_obj_set_hidden(library_icon, false);
-		library_timer = lv_timer_create(library_timer_cb, LIBRARY_CHECKED_MS, NULL);
-		lv_timer_set_repeat_count(library_timer, 1);
-		break;
 	}
 }
 
@@ -528,9 +269,7 @@ static void radio_timer_cb(lv_timer_t *timer) {
 }
 
 // The playback indicator: the play glyph while a track runs, the pause glyph
-// while one is loaded but stopped, nothing at all when there is no track. It
-// takes the same colour as everything else in the bar rather than the accent,
-// which would make it shout.
+// while one is loaded but stopped, nothing at all when there is no track.
 void topbar_refresh_playback(void) {
 	device_state_t state;
 	device_state_get(&state);
@@ -555,7 +294,6 @@ static void refresh_play_icon(const device_state_t *state) {
 	airplay_get_state(&ap);
 	if (ap.playing) {
 		lv_image_set_src(play_icon, &icon_airplay_status);
-		lv_obj_remove_local_style_prop(play_icon, LV_STYLE_IMAGE_RECOLOR, 0);
 		lv_obj_set_hidden(play_icon, false);
 		return;
 	}
@@ -569,15 +307,6 @@ static void refresh_play_icon(const device_state_t *state) {
 		return;
 	}
 
-	// The play glyph turns blue while the sound is leaving over Bluetooth, so a
-	// glance at the bar says where the music is going, not just that it is
-	// going. A fixed Bluetooth blue rather than the accent colour, because it
-	// means wireless, not active.
-	if (state->status == AUDIO_STATUS_PLAYING && bluetooth_audio_active()) {
-		lv_obj_set_style_image_recolor(play_icon, lv_color_make(0, 122, 255), 0);
-	} else {
-		lv_obj_remove_local_style_prop(play_icon, LV_STYLE_IMAGE_RECOLOR, 0);
-	}
 	lv_obj_set_hidden(play_icon, false);
 }
 
@@ -587,7 +316,7 @@ static void refresh_play_icon(const device_state_t *state) {
 static void jack_timer_cb(lv_timer_t *timer) {
 	(void)timer;
 
-	refresh_headphone_icon();
+	poll_outputs();
 
 	// The charger, on the same beat and for the same reason as the jacks: it is
 	// something the user just did with their hands, and up to five seconds of a
@@ -679,7 +408,6 @@ static void timer_update_cb(lv_timer_t *timer) {
 	device_state_t state;
 	device_state_get(&state);
 
-	topbar_refresh_volume((int)state.volume);
 	refresh_play_icon(&state);
 
 	// The battery and the charge LED ride jack_timer instead, which runs often
@@ -709,18 +437,6 @@ static void timer_update_cb(lv_timer_t *timer) {
 	usbdac_get_state(&dac);
 	bool dac_live = dac.active && usb_vbus_present();
 	led_set_dac(dac_live, dac_live && dac.streaming, dac.sample_rate);
-}
-
-// Re-runs the battery paint so its colours follow a theme switch. The reading
-// is thrown away first, or the poll would see the same numbers as last time and
-// keep the old colours.
-static void topbar_refresh_theme(void) {
-	paint_status_background();
-	last_battery_percent = -2;
-	last_battery_charging = -1;
-	if (jack_timer) {
-		lv_timer_ready(jack_timer);
-	}
 }
 
 // A downward drag starting on the status bar pulls the control panel in, and the
@@ -817,7 +533,7 @@ void topbar_init(gui_config_t *cfg) {
 	// The bar lives on the top layer so it stays above every screen.
 	top_bar = lv_obj_create(lv_layer_top());
 	lv_obj_set_size(top_bar, cfg->screen_width, cfg->top_bar_height);
-	lv_obj_align(top_bar, LV_ALIGN_TOP_MID, 0, 0);
+	lv_obj_align(top_bar, LV_ALIGN_TOP_RIGHT, 0, 0);
 	lv_obj_add_style(top_bar, &theme_style_panel, 0);
 	lv_obj_set_style_border_width(top_bar, 0, 0);
 	lv_obj_set_style_radius(top_bar, 0, 0);
@@ -834,155 +550,42 @@ void topbar_init(gui_config_t *cfg) {
 	lv_obj_set_style_pad_top(top_bar, 0, 0);
 	lv_obj_set_style_pad_bottom(top_bar, 0, 0);
 
-	// The left-hand group: volume, then the jack and playback indicators, laid
-	// out as a flex row so the two sides of the bar balance around the clock.
-	container_left = lv_obj_create(top_bar);
-	lv_obj_set_size(container_left, cfg->screen_width / 2, cfg->top_bar_height);
-	lv_obj_align(container_left, LV_ALIGN_LEFT_MID, cfg->padding, 0);
-	lv_obj_set_style_bg_opa(container_left, 0, 0);
-	lv_obj_set_style_border_width(container_left, 0, 0);
-	lv_obj_set_style_radius(container_left, 0, 0);
-	lv_obj_set_style_pad_all(container_left, 0, 0);
-	lv_obj_set_style_pad_gap(container_left, 8, 0);
-	lv_obj_set_scrollable(container_left, false);
-	// Not clickable, so presses reach the bar itself, whose drag handler pulls
-	// the control panel down.
-	lv_obj_set_clickable(container_left, false);
-	lv_obj_set_flex_flow(container_left, LV_FLEX_FLOW_ROW);
-	lv_obj_set_flex_align(container_left, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	signs = lv_obj_create(top_bar);
+	lv_obj_remove_style_all(signs);
+	lv_obj_set_size(signs, LV_SIZE_CONTENT, cfg->top_bar_height);
+	lv_obj_align(signs, LV_ALIGN_RIGHT_MID, -cfg->padding, 0);
+	lv_obj_set_scrollable(signs, false);
+	lv_obj_set_flex_flow(signs, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(signs, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_style_pad_column(signs, 12, 0);
 
-	// Glyph first, then the number: the icon says what the number means.
-	vol_icon = lv_image_create(container_left);
-	lv_image_set_src(vol_icon, &icon_volume_high);
-	lv_obj_add_style(vol_icon, &theme_style_icon, 0);
+	clock_label = clocklabel_create(signs, &font_ui_22, 22, &font_ui_14, 14);
 
-	vol_label = lv_label_create(container_left);
-	lv_label_set_text(vol_label, "--");
-	lv_obj_add_style(vol_label, &theme_style_text, 0);
-	lv_obj_set_style_text_font(vol_label, &font_ui_24, 0);
-
-	// The jack indicator: appears when headphones are plugged in, theme-coloured
-	// for the 3.5 mm jack and gold for the 4.4 mm balanced one.
-	hp_icon = lv_image_create(container_left);
-	lv_image_set_src(hp_icon, &icon_headphones);
-	lv_obj_add_style(hp_icon, &theme_style_icon, 0);
-	lv_obj_set_hidden(hp_icon, true);
-
-	// What the player is doing, right of the jack indicator: play while a track
-	// runs, pause while one is loaded and stopped, hidden when nothing is loaded.
-	play_icon = lv_image_create(container_left);
-	lv_image_set_src(play_icon, &icon_play_status);
-	lv_obj_add_style(play_icon, &theme_style_icon, 0);
-	lv_obj_set_hidden(play_icon, true);
-
-	// Right of it, Detect changes while it runs and briefly once it is done
-	// (topbar_set_library_check).
-	library_icon = lv_image_create(container_left);
-	lv_image_set_src(library_icon, &icon_library_checking);
-	lv_obj_add_style(library_icon, &theme_style_icon, 0);
-	lv_obj_set_hidden(library_icon, true);
-
-	// And right of that, the SonixLink logo while a phone is on the other end.
-	// Alongside play/pause rather than in place of it: the phone is driving this
-	// player, not taking the sound away from it, so what the DAC is doing stays
-	// true and this only adds who is asking.
-	sonixlink_icon = lv_image_create(container_left);
-	lv_image_set_src(sonixlink_icon, &icon_sonixlink_status);
-	lv_obj_add_style(sonixlink_icon, &theme_style_icon, 0);
-	lv_obj_set_hidden(sonixlink_icon, true);
-
-	// The right-hand group: radios, charge percentage and battery, packed to the
-	// right edge.
-	container_right = lv_obj_create(top_bar);
-	lv_obj_set_size(container_right, cfg->screen_width, cfg->top_bar_height);
-	lv_obj_align(container_right, LV_ALIGN_RIGHT_MID, -cfg->padding, 0);
-	lv_obj_set_style_bg_opa(container_right, 0, 0);
-	lv_obj_set_style_border_width(container_right, 0, 0);
-	lv_obj_set_style_radius(container_right, 0, 0);
-	// The container's default padding would push the battery about ten pixels
-	// further in than the page padding everything else lines up with.
-	lv_obj_set_style_pad_all(container_right, 0, 0);
-	lv_obj_set_style_pad_gap(container_right, 8, 0);
-	lv_obj_set_scrollable(container_right, false);
-	lv_obj_set_clickable(container_right, false);
-	lv_obj_set_flex_flow(container_right, LV_FLEX_FLOW_ROW);
-	lv_obj_set_flex_align(container_right, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-
-	// The radios come first in the group and so sit leftmost: bluetooth, then
-	// wifi, then the charge percentage and the battery. Both start hidden;
-	// topbar_refresh_radios() decides what is shown.
-	bt_icon = lv_image_create(container_right);
-	lv_image_set_src(bt_icon, &icon_bluetooth_status);
-	lv_obj_add_style(bt_icon, &theme_style_icon, 0);
-	lv_obj_set_hidden(bt_icon, true);
-
-	wifi_icon = lv_image_create(container_right);
-	lv_image_set_src(wifi_icon, &icon_wifi_max);
-	lv_obj_add_style(wifi_icon, &theme_style_icon, 0);
-	lv_obj_set_hidden(wifi_icon, true);
-
-	// Charge level as a number, immediately left of the shell.
-	bat_label = lv_label_create(container_right);
-	lv_label_set_text(bat_label, "--%");
-	lv_obj_add_style(bat_label, &theme_style_text, 0);
-	lv_obj_set_style_text_font(bat_label, &font_ui_24, 0);
-
-	// The battery indicator is stacked fill first, shell over it, charging bolt
-	// above both. The cavity is sized by scaling both edges and taking the
-	// difference rather than scaling width and height directly: rounding each
-	// independently leaves the fill a pixel short of the bottom of the shell.
-	cavity_x = (BATTERY_CAVITY_X * BATTERY_ICON_SIZE) / 24;
-	cavity_y = (BATTERY_CAVITY_Y * BATTERY_ICON_SIZE) / 24;
-	cavity_w = (((BATTERY_CAVITY_X + BATTERY_CAVITY_W) * BATTERY_ICON_SIZE + 23) / 24) - cavity_x;
-	cavity_h = (((BATTERY_CAVITY_Y + BATTERY_CAVITY_H) * BATTERY_ICON_SIZE + 23) / 24) - cavity_y;
-
-	bat_widget = lv_obj_create(container_right);
-	lv_obj_set_size(bat_widget, BATTERY_ICON_SIZE, BATTERY_ICON_SIZE);
-	lv_obj_set_style_bg_opa(bat_widget, 0, 0);
-	lv_obj_set_style_border_width(bat_widget, 0, 0);
-	lv_obj_set_style_pad_all(bat_widget, 0, 0);
-	lv_obj_set_scrollable(bat_widget, false);
-
-	bat_fill = lv_obj_create(bat_widget);
-	lv_obj_set_pos(bat_fill, cavity_x, cavity_y);
-	lv_obj_set_size(bat_fill, cavity_w, cavity_h);
-	lv_obj_set_style_bg_color(bat_fill, lv_color_make(60, 190, 90), 0);
-	lv_obj_set_style_bg_opa(bat_fill, LV_OPA_COVER, 0);
-	lv_obj_set_style_border_width(bat_fill, 0, 0);
-	lv_obj_set_style_radius(bat_fill, 1, 0);
-	lv_obj_set_style_pad_all(bat_fill, 0, 0);
-	lv_obj_set_scrollable(bat_fill, false);
-
-	bat_shell = lv_image_create(bat_widget);
-	lv_image_set_src(bat_shell, &icon_battery);
-	lv_obj_set_style_image_recolor(bat_shell, theme()->text_primary, 0);
-	lv_obj_set_style_image_recolor_opa(bat_shell, LV_OPA_COVER, 0);
-	lv_obj_set_pos(bat_shell, 0, 0);
-
-	bat_bolt = lv_image_create(bat_widget);
-	lv_image_set_src(bat_bolt, &icon_battery_charging_bolt);
-	lv_obj_set_style_image_recolor(bat_bolt, lv_color_make(245, 205, 60), 0);
-	lv_obj_set_style_image_recolor_opa(bat_bolt, LV_OPA_COVER, 0);
-	lv_obj_set_pos(bat_bolt, 0, 0);
-	lv_obj_set_hidden(bat_bolt, true);
-
-	// Clock, centred on the bar and independent of everything around it.
-	clock_label = clocklabel_create(top_bar, &font_ui_24, 24, &font_ui_14, 14);
-	lv_obj_add_style(clock_label, &theme_style_text, 0);
-	lv_obj_align(clock_label, LV_ALIGN_CENTER, 0, 0);
+	// All hidden until there is something to say: topbar_refresh_radios(),
+	// refresh_play_icon() and update_battery_indicator().
+	lv_obj_t **const icons[] = {&wifi_icon, &bt_icon, &play_icon, &bat_bolt};
+	const lv_image_dsc_t *const glyphs[] = {&icon_wifi_max, &icon_bluetooth_status, &icon_play_status,
+											&icon_battery_charging_bolt};
+	for (size_t i = 0; i < sizeof(icons) / sizeof(icons[0]); i++) {
+		*icons[i] = lv_image_create(signs);
+		lv_image_set_src(*icons[i], glyphs[i]);
+		lv_obj_add_style(*icons[i], &theme_style_icon, 0);
+		lv_obj_set_hidden(*icons[i], true);
+	}
+	lv_obj_set_style_margin_hor(bat_bolt, -9, 0); // its picture is mostly air
+	bat_label = lv_label_create(signs);
+	lv_obj_set_style_text_font(bat_label, &font_ui_22, 0);
+	update_battery_indicator(-1, false);
+	lv_obj_add_style(signs, &theme_style_text, 0); // the labels take it from here
 	topbar_refresh_clock();
 
 	// The tint's two styles, after the theme's so that they win over it; empty
 	// until a tinted page is shown (topbar_tint_on_screen).
 	lv_style_init(&tint_text_style);
 	lv_style_init(&tint_icon_style);
-	lv_obj_t *tinted_icons[] = {vol_icon, hp_icon, play_icon, library_icon, sonixlink_icon, bt_icon, wifi_icon};
-	for (size_t i = 0; i < sizeof(tinted_icons) / sizeof(tinted_icons[0]); i++) {
-		lv_obj_add_style(tinted_icons[i], &tint_icon_style, 0);
-	}
-	lv_obj_t *tinted_labels[] = {vol_label, bat_label, clock_label};
-	for (size_t i = 0; i < sizeof(tinted_labels) / sizeof(tinted_labels[0]); i++) {
-		lv_obj_add_style(tinted_labels[i], &tint_text_style, 0);
+	lv_obj_add_style(signs, &tint_text_style, 0);
+	for (size_t i = 0; i < sizeof(icons) / sizeof(icons[0]); i++) {
+		lv_obj_add_style(*icons[i], &tint_icon_style, 0);
 	}
 
 	// Ten seconds keeps the minute from ever looking stale and costs nothing.
@@ -1035,10 +638,6 @@ void topbar_init(gui_config_t *cfg) {
 	// function. The bar keeps its own CLICKABLE, which is what the drag hangs
 	// off; only what is inside it gives presses up.
 	topbar_clear_child_presses(top_bar);
-
-	// The battery shell is recoloured by hand rather than by a style, so it needs
-	// a repaint when the palette changes.
-	theme_register_refresh(topbar_refresh_theme);
 }
 
 bool topbar_is_hidden(void) { return top_bar && lv_obj_is_hidden(top_bar); }
@@ -1048,7 +647,7 @@ static void tint_apply(void) {
 	if (!top_bar) {
 		return;
 	}
-	bool active = tint_screen && tint_page == tint_screen && !tint_held;
+	bool active = tint_screen && tint_page == tint_screen && !tint_held && !over_player;
 	if (active == tint_active && !active) {
 		paint_status_background();
 		return;
@@ -1067,11 +666,6 @@ static void tint_apply(void) {
 	}
 	lv_obj_report_style_change(&tint_text_style);
 	lv_obj_report_style_change(&tint_icon_style);
-
-	// The shell carries its colour on itself; it is painted now, and the next
-	// poll paints the whole indicator again.
-	lv_obj_set_style_image_recolor(bat_shell, shell_color(last_battery_percent >= 0), 0);
-	last_battery_percent = -2;
 }
 
 void topbar_tint_on_screen(lv_obj_t *screen, bool on, lv_color_t bg, lv_color_t ink) {
@@ -1102,14 +696,23 @@ void topbar_tint_hold(bool held) {
 	tint_apply();
 }
 
+void topbar_over_player(bool over) {
+	if (over_player == over) {
+		return;
+	}
+	over_player = over;
+	// Clear of the player's ring, which it would take the taps of.
+	lv_obj_set_width(top_bar, over ? lv_pct(70) : lv_pct(100));
+	tint_apply();
+}
+
 void topbar_bring_to_front(void) {
 	if (top_bar) {
 		lv_obj_move_foreground(top_bar);
 	}
 }
 
-// Shows or hides the whole bar. The player page hides it so the album art can
-// start at the very top of the screen.
+// Shows or hides the whole bar.
 void topbar_set_hidden(bool hidden) {
 	if (!top_bar) {
 		return;

@@ -447,9 +447,7 @@ static lv_obj_t *make_button(lv_obj_t *parent, const char *text, lv_color_t colo
 // ---------------------------------------------------------------------------
 // What the user is told about the runs on the scan thread
 //
-// Detect changes works in the background: a glyph in the status bar while it
-// looks over the card, a check mark for a few seconds when it is done, and no
-// notice either way. Filing the index again after the scan options changed was
+// Detect changes works in the background and says nothing. Filing the index again after the scan options changed was
 // asked for on that page, so it keeps its notice and its outcome; filed again
 // on its own, at the end of a Detect changes run, it says nothing.
 // ---------------------------------------------------------------------------
@@ -461,7 +459,6 @@ typedef struct {
 	int updated;
 } update_note_t;
 
-static bool checking;	   // a Detect changes run is under way
 static bool reorganizing;  // library_reorganize() put its notice up
 
 static void update_note_cb(void *user) {
@@ -469,25 +466,14 @@ static void update_note_cb(void *user) {
 
 	switch (note->event) {
 	case LIBRARY_UPDATE_LOOKING:
-		checking = true;
-		topbar_set_library_check(TOPBAR_LIBRARY_CHECKING);
-		break;
-
 	case LIBRARY_UPDATE_ADDING:
-		break;
-
 	case LIBRARY_UPDATE_FINISHED:
-		checking = false;
-		topbar_set_library_check(TOPBAR_LIBRARY_CHECKED);
 		break;
 
 	case LIBRARY_UPDATE_STOPPED:
 		if (reorganizing) {
 			reorganizing = false;
 			toast_busy_end();
-		} else if (checking) {
-			checking = false;
-			topbar_set_library_check(TOPBAR_LIBRARY_IDLE);
 		}
 		break;
 

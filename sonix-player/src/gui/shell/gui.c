@@ -565,7 +565,6 @@ void gui_notify_key(gui_key_t key) { gui_post(key_async_cb, (void *)(uintptr_t)k
 static void volume_async_cb(void *user_data) {
 	int percent = (int)(intptr_t)user_data;
 	volume_overlay_show(percent);
-	topbar_refresh_volume(percent);
 }
 
 // From the AVRCP reader thread and from btvolume when the headphones move the

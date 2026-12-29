@@ -14,7 +14,6 @@
 #include "src/gui/flappybird/flappysound.h"
 #include "src/gui/shell/switcher.h"
 #include "src/gui/shell/topbar.h"
-#include "src/gui/shell/volume_overlay.h"
 #include "src/system/core/config.h"
 #include "src/system/core/respath.h"
 #include "src/system/device/power.h"
@@ -1454,7 +1453,6 @@ static void screen_loaded_cb(lv_event_t *e) {
 	(void)e;
 	topbar_set_hidden(true);
 	back_btn_force_hidden(true);
-	volume_overlay_allow_outside_player(true);
 
 	active = true;
 	pressed_button = BTN_NONE;
@@ -1484,7 +1482,6 @@ static void screen_unloaded_cb(lv_event_t *e) {
 	lv_timer_pause(tick_timer);
 	release_all();
 
-	volume_overlay_allow_outside_player(false);
 	back_btn_force_hidden(false);
 	topbar_set_hidden(false);
 }

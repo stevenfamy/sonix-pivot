@@ -16,7 +16,6 @@
 #include "src/gui/shell/switcher.h"
 #include "src/gui/shell/theme.h"
 #include "src/gui/shell/topbar.h"
-#include "src/gui/shell/volume_overlay.h"
 #include "src/system/gearboy/gbinput.h"
 #include "src/system/gearboy/gearboy.h"
 #include "src/system/core/lang.h"
@@ -730,11 +729,6 @@ static void screen_loaded_cb(lv_event_t *e) {
 	// And the back arrow with it: the way out of this page is the menu.
 	back_btn_force_hidden(true);
 
-	// Without the status bar the volume would have nowhere to appear. The
-	// player's volume pill is the answer -- same drawing, same place -- and
-	// applies here for as long as the page is on screen.
-	volume_overlay_allow_outside_player(true);
-
 	if (pending_rom[0]) {
 		gearboy_start(pending_rom, pending_title);
 		pending_rom[0] = '\0';
@@ -801,7 +795,6 @@ static void screen_unloaded_cb(lv_event_t *e) {
 
 	refresh_period_restore();
 
-	volume_overlay_allow_outside_player(false);
 	back_btn_force_hidden(false);
 	topbar_set_hidden(false);
 }

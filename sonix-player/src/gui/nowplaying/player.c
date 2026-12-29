@@ -1035,10 +1035,6 @@ static lv_obj_t *zune_lyrics;
 static lv_obj_t *zune_next_box;
 static lv_obj_t *zune_next[ZUNE_NEXT];
 static lv_obj_t *zune_foot; // the three rings at the bottom and the line at the top
-static lv_obj_t *zune_status;
-static lv_obj_t *zune_clock;
-static lv_obj_t *zune_status_icon;
-static lv_obj_t *zune_battery;
 static lv_obj_t *zune_back;
 static lv_obj_t *zune_ctl; // the controls: play, skip, volume, the menu
 static lv_obj_t *zune_louder;
@@ -2306,7 +2302,6 @@ static void zune_put(void) {
 	lv_obj_set_hidden(player_menu, true);
 	lv_obj_set_hidden(zune_box, false);
 	lv_obj_set_hidden(zune_back, false);
-	lv_obj_set_hidden(zune_status, false);
 	zune_ctl_hide_now();
 	back_btn_player_draws_own(true);
 	zune_place();
@@ -2406,7 +2401,6 @@ static void zune_take_back(void) {
 	lv_obj_set_hidden(player_menu, false);
 	lv_obj_set_hidden(zune_box, true);
 	lv_obj_set_hidden(zune_back, true);
-	lv_obj_set_hidden(zune_status, true);
 	zune_ctl_hide_now();
 	back_btn_player_draws_own(false);
 	zune_cover_refresh();
@@ -3330,24 +3324,6 @@ static void zune_sync(const device_state_t *state) {
 		lv_obj_set_hidden(zune_lyrics, !local);
 	}
 	zune_ring_light(zune_lyrics, lyrics_has_words());
-
-	static time_t shown_minute = -1;
-	time_t minute = time(NULL) / 60;
-	if (minute != shown_minute) {
-		shown_minute = minute;
-		clocklabel_refresh(zune_clock);
-	}
-	const lv_image_dsc_t *icon = state->status == AUDIO_STATUS_PLAYING ? &icon_play_status : &icon_pause_status;
-	if (lv_image_get_src(zune_status_icon) != icon) {
-		lv_image_set_src(zune_status_icon, icon);
-	}
-	char battery[8] = ""; // no number on a build with no battery
-	if (state->battery_percent[0] >= '0' && state->battery_percent[0] <= '9') {
-		snprintf(battery, sizeof(battery), "%d%%", LV_MIN(atoi(state->battery_percent), 100));
-	}
-	if (strcmp(lv_label_get_text(zune_battery), battery) != 0) {
-		lv_label_set_text(zune_battery, battery);
-	}
 }
 
 // Fading in, the controls go out from the middle to their places.
@@ -3709,24 +3685,6 @@ static void zune_build(void) {
 	repeat_btn_icon = lv_obj_get_child(repeat_btn_obj, 0);
 	lv_obj_set_ext_click_area(speed_btn_obj, CORNER_BTN_EXT_CLICK);
 	lv_obj_set_ext_click_area(repeat_btn_obj, CORNER_BTN_EXT_CLICK);
-	zune_status = lv_obj_create(player_screen); // over the controls as well
-	lv_obj_remove_style_all(zune_status);
-	lv_obj_set_size(zune_status, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-	lv_obj_align(zune_status, LV_ALIGN_TOP_RIGHT, -ZUNE_LEFT, 12);
-	lv_obj_set_clickable(zune_status, false);
-	lv_obj_set_hidden(zune_status, true);
-	lv_obj_set_flex_flow(zune_status, LV_FLEX_FLOW_ROW);
-	lv_obj_set_flex_align(zune_status, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-	lv_obj_set_style_pad_column(zune_status, 12, 0);
-	lv_obj_set_style_text_color(zune_status, lv_color_white(), 0);
-	zune_clock = clocklabel_create(zune_status, &font_ui_22, 22, &font_ui_14, 14);
-	zune_status_icon = lv_image_create(zune_status);
-	lv_obj_set_style_image_recolor(zune_status_icon, lv_color_white(), 0);
-	lv_obj_set_style_image_recolor_opa(zune_status_icon, LV_OPA_COVER, 0);
-	zune_battery = lv_label_create(zune_status);
-	lv_label_set_text(zune_battery, "");
-	lv_obj_set_style_text_font(zune_battery, &font_ui_22, 0);
-
 	// Over the words as well, so on the panel they come in on.
 	zune_ctl = zune_layer(cover_panel);
 	lv_obj_set_hidden(zune_ctl, true);
@@ -4447,9 +4405,8 @@ static void sheet_open_to(bool animate) {
 	lv_obj_move_background(player_screen);
 	position_radio_station_row();
 
-	// The picture runs to the top edge here, so the bar steps aside. It is hidden
-	// rather than moved, which is why nothing slides during the drag.
-	topbar_set_hidden(true);
+	// The picture runs to the top edge here, behind the signs of the status bar.
+	topbar_over_player(true);
 
 	sheet_move_to(0, animate);
 }
@@ -4458,6 +4415,7 @@ static void sheet_hidden_anim_ready_cb(lv_anim_t *a) {
 	(void)a;
 	if (!sheet_open) {
 		lv_obj_set_hidden(player_screen, true);
+		topbar_over_player(false);
 		radio_globe_tick(false);
 	}
 	// Whatever page the close landed on, the chevron's visibility is settled
@@ -4478,7 +4436,6 @@ static void sheet_close_to(bool animate) {
 	smooth_timer_sync();
 	back_btn_player_mode(false);
 	lyrics_screen_hold_update();
-	topbar_set_hidden(false);
 	// The tab does not travel with the page: coming back to a player with a
 	// panel hanging open is not what leaving it looked like.
 	zune_ctl_show(false);
@@ -4495,6 +4452,7 @@ static void sheet_close_to(bool animate) {
 	if (!animate) {
 		sheet_move_to(sheet_width, false); // and no slide left running
 		lv_obj_set_hidden(player_screen, true);
+		topbar_over_player(false);
 		radio_globe_tick(false);
 		back_btn_sync_visibility();
 		return;
@@ -4587,6 +4545,7 @@ static void sheet_drag_cb(lv_event_t *e) {
 			}
 			drag_committed = true;
 			pageflip_finish(); // the finger has the page now
+			topbar_over_player(true);
 		}
 
 		sheet_move_to(drag_origin_x + dx, false);
@@ -4611,65 +4570,6 @@ static void sheet_drag_cb(lv_event_t *e) {
 		// Deferred rather than cleared here, because the CLICKED event of this
 		// same gesture still has to see it.
 		lv_async_call(drag_committed_clear_cb, NULL);
-	}
-}
-
-// The control centre, from the player too.
-//
-// Every other page pulls it down from the status bar, and this page hides the
-// status bar, so there is nothing to pull. This strip stands in for it:
-// the same gesture, in the same place, on a piece of the artwork that has
-// nothing else to do. The bar comes back for as long as the sheet is up (see
-// quickpanel.c), so what the finger lands on afterwards is what it expected.
-//
-// Vertical dominance is required before it engages: a sideways drag across the
-// top of the artwork is somebody putting the player away, not somebody
-// reaching for the brightness.
-static void panel_edge_drag_cb(lv_event_t *e) {
-	static lv_point_t start;
-	static bool tracking;
-	static bool engaged;
-
-	lv_indev_t *indev = lv_indev_active();
-	if (!indev) {
-		return;
-	}
-
-	lv_event_code_t code = lv_event_get_code(e);
-	if (code == LV_EVENT_PRESSED) {
-		lv_indev_get_point(indev, &start);
-		tracking = !quickpanel_is_open();
-		engaged = false;
-		return;
-	}
-	if (!tracking) {
-		return;
-	}
-
-	lv_point_t p;
-	lv_indev_get_point(indev, &p);
-	int dy = p.y - start.y;
-	int dx = p.x - start.x;
-
-	if (code == LV_EVENT_PRESSING) {
-		if (!engaged) {
-			int adx = dx < 0 ? -dx : dx;
-			if (dy < 8 || dy <= adx) {
-				return; // still just a press, or a sideways one
-			}
-			engaged = true;
-			quickpanel_drag_begin();
-		}
-		quickpanel_drag_update(dy);
-		return;
-	}
-
-	if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
-		tracking = false;
-		if (engaged) {
-			engaged = false;
-			quickpanel_drag_end();
-		}
 	}
 }
 
@@ -4708,8 +4608,8 @@ void player_init(gui_config_t *cfg) {
 
 
 	// Geometry first, because everything else hangs off it. On the radio page the
-	// globe has a square as wide as the screen, sitting flush at the top (this
-	// page hides the status bar), and the controls get whatever height is left.
+	// globe has a square as wide as the screen, sitting flush at the top
+	// behind the status bar, and the controls get whatever height is left.
 	// On a panel too short for that, the globe gives up height rather than the
 	// controls.
 	page_w = (int)cfg->screen_width;
@@ -4937,7 +4837,7 @@ void player_init(gui_config_t *cfg) {
 	lv_obj_set_style_radius(live_badge, 6, 0);
 	lv_obj_set_style_pad_hor(live_badge, 10, 0);
 	lv_obj_set_style_pad_ver(live_badge, 5, 0);
-	lv_obj_align(live_badge, LV_ALIGN_TOP_RIGHT, -BADGE_INSET, BADGE_INSET);
+	lv_obj_align(live_badge, LV_ALIGN_TOP_RIGHT, -BADGE_INSET, cfg->top_bar_height + 6);
 	lv_obj_set_hidden(live_badge, true);
 
 	radio_globe_init(player_screen, cfg->screen_width, cover_box_h);
@@ -4947,25 +4847,9 @@ void player_init(gui_config_t *cfg) {
 	update_speed_button();
 	lyrics_build();
 
-	// Last, so it is above the artwork: an invisible strip exactly where the
-	// status bar would be, owning the pull-down that opens the control centre.
-	lv_obj_t *panel_edge = lv_obj_create(player_screen);
-	lv_obj_remove_style_all(panel_edge);
-	lv_obj_set_size(panel_edge, cfg->screen_width, cfg->top_bar_height);
-	lv_obj_set_pos(panel_edge, 0, 0);
-	lv_obj_set_scrollable(panel_edge, false);
-	lv_obj_set_clickable(panel_edge, true);
-	lv_obj_add_event_cb(panel_edge, panel_edge_drag_cb, LV_EVENT_PRESSED, NULL);
-	lv_obj_add_event_cb(panel_edge, panel_edge_drag_cb, LV_EVENT_PRESSING, NULL);
-	lv_obj_add_event_cb(panel_edge, panel_edge_drag_cb, LV_EVENT_RELEASED, NULL);
-	lv_obj_add_event_cb(panel_edge, panel_edge_drag_cb, LV_EVENT_PRESS_LOST, NULL);
-	lv_obj_move_foreground(panel_edge);
-
-	// The Zune page's way back, over that strip: its middle is where the strip
-	// is.
+	// The Zune page's way back.
 	zune_back = zune_button(player_screen, &icon_ring_back, ZUNE_RING, 0, back_btn_cb);
 	lv_obj_set_hidden(zune_back, true);
-	lv_obj_move_foreground(zune_status);
 
 	cover_accent = config_get_bool("screen", "cover_accent", false);
 	artist_photos = config_get_bool("screen", "artist_photos", true);
