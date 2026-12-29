@@ -37,19 +37,13 @@ static void refresh_pills(void) {
 		if (!palette_pills[i]) {
 			continue;
 		}
-		bool on = i == pal;
-		lv_obj_set_style_bg_color(palette_pills[i], on ? theme()->accent : theme()->surface_pressed, 0);
-		lv_obj_set_style_text_color(lv_obj_get_child(palette_pills[i], 0),
-									on ? lv_color_white() : theme()->text_primary, 0);
+		settingsrow_pill_active(palette_pills[i], i == pal);
 	}
 	for (int i = 0; i < 4; i++) {
 		if (!shader_pills[i]) {
 			continue;
 		}
-		bool on = i == sh;
-		lv_obj_set_style_bg_color(shader_pills[i], on ? theme()->accent : theme()->surface_pressed, 0);
-		lv_obj_set_style_text_color(lv_obj_get_child(shader_pills[i], 0),
-									on ? lv_color_white() : theme()->text_primary, 0);
+		settingsrow_pill_active(shader_pills[i], i == sh);
 	}
 }
 
@@ -81,54 +75,10 @@ static void bootrom_toggle_cb(lv_event_t *e) {
 	// No refresh: the boot ROMs are only consulted when a game starts.
 }
 
-static lv_obj_t *make_pill(lv_obj_t *parent, const char *text, lv_event_cb_t cb, int value) {
-	lv_obj_t *btn = lv_btn_create(parent);
-	lv_obj_set_size(btn, LV_SIZE_CONTENT, 60);
-	lv_obj_set_style_pad_hor(btn, 18, 0);
-	lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0); // the Adwaita pill
-	lv_obj_set_style_shadow_width(btn, 0, 0);
-	lv_obj_set_style_border_width(btn, 0, 0);
-	lv_obj_add_event_cb(btn, cb, LV_EVENT_CLICKED, (void *)(intptr_t)value);
-
-	lv_obj_t *label = lv_label_create(btn);
-	lv_label_set_text(label, tr(text));
-	lv_obj_set_style_text_font(label, &font_ui_22, 0);
-	lv_obj_center(label);
-	return btn;
-}
-
-// A card with a title and a wrapping row of pills inside.
-static lv_obj_t *make_pill_card(lv_obj_t *parent, const char *title_tag) {
-	lv_obj_t *card = lv_obj_create(parent);
-	lv_obj_set_width(card, lv_pct(100));
-	lv_obj_set_height(card, LV_SIZE_CONTENT);
-	lv_obj_add_style(card, &theme_style_card, 0);
-	lv_obj_set_style_radius(card, 12, 0);
-	lv_obj_set_style_border_width(card, 0, 0);
-	lv_obj_set_style_shadow_width(card, 0, 0);
-	lv_obj_set_style_pad_all(card, 16, 0);
-	lv_obj_set_style_pad_row(card, 12, 0);
-	lv_obj_set_scrollable(card, false);
-	lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_flex_align(card, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-
-	lv_obj_t *title = lv_label_create(card);
-	lv_label_set_text(title, tr(title_tag));
-	lv_obj_add_style(title, &theme_style_text, 0);
-	lv_obj_set_style_text_font(title, &font_ui_24, 0);
-
-	lv_obj_t *pills = lv_obj_create(card);
-	lv_obj_set_width(pills, lv_pct(100));
-	lv_obj_set_height(pills, LV_SIZE_CONTENT);
-	lv_obj_set_style_bg_opa(pills, 0, 0);
-	lv_obj_set_style_border_width(pills, 0, 0);
-	lv_obj_set_style_pad_all(pills, 0, 0);
-	lv_obj_set_style_pad_column(pills, 8, 0);
-	lv_obj_set_style_pad_row(pills, 8, 0);
-	lv_obj_set_scrollable(pills, false);
-	lv_obj_set_flex_flow(pills, LV_FLEX_FLOW_ROW_WRAP);
-	lv_obj_set_flex_align(pills, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-	return pills;
+static lv_obj_t *make_choices(lv_obj_t *parent, const char *title) {
+	lv_obj_t *choices;
+	settingsrow_pills(parent, title, &choices);
+	return choices;
 }
 
 void gearboysettings_init(gui_config_t *cfg) {
@@ -137,15 +87,15 @@ void gearboysettings_init(gui_config_t *cfg) {
 
 	// Palette: applies to original Game Boy games only, since GBC titles carry
 	// their own colours.
-	lv_obj_t *pal_pills = make_pill_card(container, "gearboy_palette");
+	lv_obj_t *pal_pills = make_choices(container, "gearboy_palette");
 	for (int i = 0; i < 5; i++) {
-		palette_pills[i] = make_pill(pal_pills, PALETTE_NAMES[i], palette_pick_cb, i);
+		palette_pills[i] = settingsrow_pill(pal_pills, PALETTE_NAMES[i], i, palette_pick_cb);
 	}
 
 	// Shaders: the real panels' grid, drawn inside the 3x upscale.
-	lv_obj_t *sh_pills = make_pill_card(container, "gearboy_shaders");
+	lv_obj_t *sh_pills = make_choices(container, "gearboy_shaders");
 	for (int i = 0; i < 4; i++) {
-		shader_pills[i] = make_pill(sh_pills, SHADER_NAMES[i], shader_pick_cb, i);
+		shader_pills[i] = settingsrow_pill(sh_pills, SHADER_NAMES[i], i, shader_pick_cb);
 	}
 
 	settingsrow_toggle(container, "gearboy_gbc_color_correction", &correction_switch, correction_toggle_cb);
@@ -164,7 +114,7 @@ void gearboysettings_init(gui_config_t *cfg) {
 	lv_label_set_long_mode(note, LV_LABEL_LONG_WRAP);
 	lv_obj_set_width(note, lv_pct(100));
 	lv_obj_add_style(note, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(note, &font_ui_18, 0);
+	lv_obj_set_style_text_font(note, fonts_metro_line(), 0);
 	lv_label_set_text(note, tr("gearboy_boot_rom_note"));
 
 	refresh_pills();

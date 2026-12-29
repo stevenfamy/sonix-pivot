@@ -108,21 +108,16 @@ static void format_kb(long kb, char *out, size_t size) {
 // rows but with no chevron and no touch handling.
 static void add_proc_row(const char *name, long rss_kb) {
 	lv_obj_t *card = lv_obj_create(proc_list);
+	settingsrow_plain(card);
 	lv_obj_set_width(card, lv_pct(100));
 	lv_obj_set_height(card, LV_SIZE_CONTENT);
-	lv_obj_add_style(card, &theme_style_card, 0);
-	lv_obj_set_style_radius(card, 12, 0);
-	lv_obj_set_style_border_width(card, 0, 0);
-	lv_obj_set_style_shadow_width(card, 0, 0);
-	lv_obj_set_style_pad_hor(card, 18, 0);
 	lv_obj_set_style_pad_ver(card, 10, 0);
-	lv_obj_set_scrollable(card, false);
 
 	lv_obj_t *name_lbl = lv_label_create(card);
 	lv_label_set_text(name_lbl, name);
 	lv_label_set_long_mode(name_lbl, LV_LABEL_LONG_DOT);
 	lv_obj_set_width(name_lbl, lv_pct(62));
-	lv_obj_set_style_text_font(name_lbl, &font_ui_22, 0);
+	lv_obj_set_style_text_font(name_lbl, fonts_metro_line(), 0);
 	lv_obj_align(name_lbl, LV_ALIGN_LEFT_MID, 0, 0);
 
 	char mem[24];
@@ -257,23 +252,18 @@ void processespage_init(gui_config_t *cfg) {
 
 	// The RAM card: two lines, used/total and free.
 	lv_obj_t *ram_card = lv_obj_create(page_container);
+	settingsrow_plain(ram_card);
 	lv_obj_set_width(ram_card, lv_pct(100));
 	lv_obj_set_height(ram_card, LV_SIZE_CONTENT);
-	lv_obj_add_style(ram_card, &theme_style_card, 0);
-	lv_obj_set_style_radius(ram_card, 12, 0);
-	lv_obj_set_style_border_width(ram_card, 0, 0);
-	lv_obj_set_style_shadow_width(ram_card, 0, 0);
-	lv_obj_set_style_pad_all(ram_card, 18, 0);
-	lv_obj_set_scrollable(ram_card, false);
 
 	ram_label = lv_label_create(ram_card);
 	lv_obj_set_width(ram_label, lv_pct(100));
-	lv_obj_set_style_text_font(ram_label, &font_ui_22, 0);
+	lv_obj_set_style_text_font(ram_label, fonts_metro_line(), 0);
 	lv_label_set_text(ram_label, "");
 
 	// The list heading, then the list itself: a column refilled on every open.
 	lv_obj_t *list_title = lv_label_create(page_container);
-	lv_label_set_text(list_title, tr("processes_running_processes"));
+	settingsrow_set_name(list_title, "processes_running_processes");
 	lv_obj_add_style(list_title, &theme_style_text_dim, 0);
 	lv_obj_set_style_text_font(list_title, &font_ui_18, 0);
 	lv_obj_set_style_pad_top(list_title, 6, 0);

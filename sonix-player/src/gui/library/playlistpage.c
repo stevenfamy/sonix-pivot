@@ -1131,7 +1131,7 @@ void playlistpage_open(void) {
 	picking = false;
 	pending_track[0] = '\0';
 	pending_many_free();
-	lv_label_set_text(title_label, tr("playlists"));
+	settingsrow_set_name(title_label, "playlists");
 	name_layer_hide();
 	import_layer_hide();
 	lv_obj_set_hidden(import_btn, false);
@@ -1146,7 +1146,7 @@ void playlistpage_add_track(const char *track_path) {
 	picking = true;
 	pending_many_free();
 	snprintf(pending_track, sizeof(pending_track), "%s", track_path);
-	lv_label_set_text(title_label, tr("playlist_add_to_playlist_2"));
+	settingsrow_set_name(title_label, "playlist_add_to_playlist_2");
 	name_layer_hide();
 	import_layer_hide();
 	// While the page is choosing where a track goes it is not somewhere to
@@ -1177,7 +1177,7 @@ void playlistpage_add_tracks(const char *const *paths, int count) {
 
 	picking = true;
 	pending_track[0] = '\0';
-	lv_label_set_text(title_label, tr("playlist_add_to_playlist_2"));
+	settingsrow_set_name(title_label, "playlist_add_to_playlist_2");
 	name_layer_hide();
 	import_layer_hide();
 	lv_obj_set_hidden(import_btn, true);

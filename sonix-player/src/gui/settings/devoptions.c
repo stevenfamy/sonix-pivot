@@ -19,10 +19,8 @@ lv_obj_t *devoptions_screen;
 static lv_obj_t *adb_switch;
 static lv_obj_t *log_switch;
 static lv_obj_t *db_log_switch;
-static lv_obj_t *log_name_label; // rises to make room for the path when logging
 static lv_obj_t *log_path_label;
 static lv_obj_t *bt_log_switch;
-static lv_obj_t *bt_log_name_label;
 static lv_obj_t *bt_log_path_label;
 static lv_timer_t *adb_poll_timer;
 
@@ -68,10 +66,7 @@ static void update_adb_row(void) {
 	}
 }
 
-// The path only means something while the log is actually being written.
-// With logging on, the name moves up to the top of the row and the path
-// slides in underneath as its subtitle; off, the row looks like any other.
-static void show_path(lv_obj_t *toggle, lv_obj_t *name_label, lv_obj_t *path_label, bool on, const char *path) {
+static void show_path(lv_obj_t *toggle, lv_obj_t *path_label, bool on, const char *path) {
 	if (toggle) {
 		if (on) {
 			lv_obj_add_state(toggle, LV_STATE_CHECKED);
@@ -79,39 +74,20 @@ static void show_path(lv_obj_t *toggle, lv_obj_t *name_label, lv_obj_t *path_lab
 			lv_obj_remove_state(toggle, LV_STATE_CHECKED);
 		}
 	}
-
-	if (path_label && name_label) {
-		if (on) {
-			lv_label_set_text(path_label, path);
-			lv_obj_set_hidden(path_label, false);
-			lv_obj_align(name_label, LV_ALIGN_TOP_LEFT, 0, 0);
-		} else {
-			lv_obj_set_hidden(path_label, true);
-			lv_obj_align(name_label, LV_ALIGN_LEFT_MID, 0, 0);
-		}
+	if (path_label) {
+		lv_label_set_text(path_label, path);
+		lv_obj_set_hidden(path_label, !on);
 	}
 }
 
 static void update_log_row(void) {
 	bool on = logging_to_sd();
-	show_path(log_switch, log_name_label, log_path_label, on, on ? logging_path() : "");
+	show_path(log_switch, log_path_label, on, on ? logging_path() : "");
 }
 
 static void update_bt_log_row(void) {
 	bool on = btlog_enabled();
-	show_path(bt_log_switch, bt_log_name_label, bt_log_path_label, on, on ? btlog_path() : "");
-}
-
-// The path as the subtitle of a row: the first thing anybody needs to know
-// when asked to send the log, and only shown while the log is being written.
-static lv_obj_t *add_path_label(lv_obj_t *card) {
-	lv_obj_t *label = lv_label_create(card);
-	lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
-	lv_obj_set_width(label, lv_pct(72));
-	lv_obj_add_style(label, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(label, &font_ui_18, 0);
-	lv_obj_align(label, LV_ALIGN_BOTTOM_LEFT, 0, 0);
-	return label;
+	show_path(bt_log_switch, bt_log_path_label, on, on ? btlog_path() : "");
 }
 
 // A note under a card rather than a subtitle inside it: a sentence about when
@@ -121,7 +97,7 @@ static void add_note(lv_obj_t *container, const char *key) {
 	lv_label_set_long_mode(note, LV_LABEL_LONG_WRAP);
 	lv_obj_set_width(note, lv_pct(100));
 	lv_obj_add_style(note, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(note, &font_ui_22, 0);
+	lv_obj_set_style_text_font(note, fonts_metro_line(), 0);
 	lv_label_set_text(note, tr(key));
 }
 
@@ -174,8 +150,7 @@ void devoptions_init(gui_config_t *cfg) {
 	settingsrow_toggle(container, "devoptions_adb", &adb_switch, adb_toggled_cb);
 
 	lv_obj_t *log_card = settingsrow_toggle(container, "devoptions_log_to_microsd", &log_switch, log_toggled_cb);
-	log_name_label = lv_obj_get_child(log_card, 0);
-	log_path_label = add_path_label(log_card);
+	log_path_label = settingsrow_line(log_card, "");
 
 	// Under the log switch, because it only means anything with the log on: the
 	// scan names every file it reads, which is how a crash during a scan can be
@@ -189,8 +164,7 @@ void devoptions_init(gui_config_t *cfg) {
 	// A file of its own, so it works with the log above off and is the one
 	// thing to send about a device that will not connect.
 	lv_obj_t *bt_card = settingsrow_toggle(container, "devoptions_bluetooth_log", &bt_log_switch, bt_log_toggled_cb);
-	bt_log_name_label = lv_obj_get_child(bt_card, 0);
-	bt_log_path_label = add_path_label(bt_card);
+	bt_log_path_label = settingsrow_line(bt_card, "");
 	add_note(container, "devoptions_bluetooth_log_note");
 
 	// Opens the page showing RAM and running processes. A navigation row with a

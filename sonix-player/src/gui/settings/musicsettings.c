@@ -19,6 +19,7 @@
 #include "src/gui/settings/artistexceptions.h"
 #include "src/gui/settings/lastfmsettings.h"
 #include "src/gui/library/medialist.h"
+#include "src/gui/settings/settings.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/switcher.h"
 #include "src/gui/shell/theme.h"
@@ -58,8 +59,7 @@ static void refresh_filter_checks(void) {
 	int active = (int)config_get_int("audio", "dac_filter", 0);
 	for (int i = 0; i < 4; i++) {
 		if (filter_checks[i]) {
-			lv_label_set_text(filter_checks[i], i == active ? "\xE2\x9C\x93" : "");
-			lv_obj_set_style_text_color(filter_checks[i], theme()->accent, 0);
+			lv_obj_set_hidden(filter_checks[i], i != active);
 		}
 	}
 }
@@ -78,8 +78,8 @@ static void build_filter_page(gui_config_t *cfg) {
 	lv_obj_t *container = settingsrow_page(dacfilter_screen, cfg, "musicsettings_filters");
 
 	for (int i = 0; i < 4; i++) {
-		settingsrow_add(container, FILTER_NAMES[i], &filter_checks[i], filter_row_cb, (void *)(intptr_t)i);
-		lv_obj_set_style_text_font(filter_checks[i], &font_ui_26, 0);
+		filter_checks[i] =
+			settingsrow_check(settingsrow_action(container, FILTER_NAMES[i], filter_row_cb, (void *)(intptr_t)i));
 	}
 
 	// An explanatory note: DAC filters mean nothing to most listeners.
@@ -87,7 +87,7 @@ static void build_filter_page(gui_config_t *cfg) {
 	lv_label_set_long_mode(note, LV_LABEL_LONG_WRAP);
 	lv_obj_set_width(note, lv_pct(100));
 	lv_obj_add_style(note, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(note, &font_ui_22, 0);
+	lv_obj_set_style_text_font(note, fonts_metro_line(), 0);
 	lv_label_set_text(note, tr(alsa_board_is_cs43131() ? "musicsettings_filter_note_cs43131" : "musicsettings_filter_note"));
 
 	refresh_filter_checks();
@@ -226,15 +226,6 @@ static void mseb_released_cb(lv_event_t *e) {
 	mseb_save(); // one config write when the finger lifts, not per pixel
 }
 
-static void refresh_mseb_sliders(void) {
-	for (int i = 0; i < MSEB_BANDS; i++) {
-		if (mseb_sliders[i]) {
-			lv_obj_set_style_bg_color(mseb_sliders[i], theme()->accent, LV_PART_INDICATOR);
-			lv_obj_set_style_bg_color(mseb_sliders[i], theme()->text_secondary, LV_PART_MAIN);
-		}
-	}
-}
-
 // ---------------------------------------------------------------------------
 // Fade: the volume ramp at each end of a track (see audio.c).
 // ---------------------------------------------------------------------------
@@ -313,7 +304,7 @@ static void build_fade_page(gui_config_t *cfg) {
 	lv_label_set_long_mode(note, LV_LABEL_LONG_WRAP);
 	lv_obj_set_width(note, lv_pct(100));
 	lv_obj_add_style(note, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(note, &font_ui_22, 0);
+	lv_obj_set_style_text_font(note, fonts_metro_line(), 0);
 	lv_label_set_text(note, tr("musicsettings_fade_note"));
 
 	fade_refresh_labels();
@@ -386,7 +377,7 @@ static void build_soundfield_page(gui_config_t *cfg) {
 	lv_label_set_long_mode(note, LV_LABEL_LONG_WRAP);
 	lv_obj_set_width(note, lv_pct(100));
 	lv_obj_add_style(note, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(note, &font_ui_22, 0);
+	lv_obj_set_style_text_font(note, fonts_metro_line(), 0);
 	lv_label_set_text(note, tr("musicsettings_soundstage_note"));
 
 	soundfield_refresh();
@@ -578,7 +569,7 @@ static void build_balance_page(gui_config_t *cfg) {
 	lv_label_set_long_mode(note, LV_LABEL_LONG_WRAP);
 	lv_obj_set_width(note, lv_pct(100));
 	lv_obj_add_style(note, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(note, &font_ui_22, 0);
+	lv_obj_set_style_text_font(note, fonts_metro_line(), 0);
 	lv_label_set_text(note, tr("musicsettings_balance_note"));
 
 	// Both channels as one, for a single earbud or one ear.
@@ -678,7 +669,7 @@ static void build_volume_limit_page(gui_config_t *cfg) {
 	lv_label_set_long_mode(note, LV_LABEL_LONG_WRAP);
 	lv_obj_set_width(note, lv_pct(100));
 	lv_obj_add_style(note, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(note, &font_ui_22, 0);
+	lv_obj_set_style_text_font(note, fonts_metro_line(), 0);
 	lv_label_set_text(note, tr("musicsettings_volume_limit_note"));
 
 	vlimit_refresh();
@@ -868,34 +859,9 @@ static void build_mseb_page(gui_config_t *cfg) {
 	}
 
 	for (int i = 0; i < MSEB_BANDS; i++) {
-		lv_obj_t *card = lv_obj_create(container);
-		lv_obj_set_width(card, lv_pct(100));
-		lv_obj_set_height(card, 104);
-		lv_obj_add_style(card, &theme_style_card, 0);
-		lv_obj_set_style_radius(card, 12, 0);
-		lv_obj_set_style_border_width(card, 0, 0);
-		lv_obj_set_style_shadow_width(card, 0, 0);
-		lv_obj_set_style_pad_hor(card, 20, 0);
-		lv_obj_set_style_pad_ver(card, 12, 0);
-		lv_obj_set_scrollable(card, false);
-		lv_obj_set_event_bubble(card, true);
-
-		lv_obj_t *name = lv_label_create(card);
-		lv_label_set_text(name, tr(mseb_band_name[i]));
-		lv_obj_add_style(name, &theme_style_text, 0);
-		lv_obj_set_style_text_font(name, &font_ui_22, 0);
-		lv_obj_align(name, LV_ALIGN_TOP_LEFT, 0, 0);
-
-		mseb_values[i] = lv_label_create(card);
+		lv_obj_t *slider;
+		settingsrow_slider(container, mseb_band_name[i], 0, &mseb_values[i], &slider, NULL);
 		lv_label_set_text_fmt(mseb_values[i], "%+d", mseb_get_value(i));
-		lv_obj_add_style(mseb_values[i], &theme_style_text_dim, 0);
-		lv_obj_set_style_text_font(mseb_values[i], &font_ui_22, 0);
-		lv_obj_align(mseb_values[i], LV_ALIGN_TOP_RIGHT, 0, 0);
-
-		lv_obj_t *slider = lv_slider_create(card);
-		lv_obj_set_width(slider, lv_pct(100));
-		lv_obj_set_height(slider, 10);
-		lv_obj_align(slider, LV_ALIGN_BOTTOM_MID, 0, -10);
 		lv_slider_set_range(slider, -mseb_get_range(), mseb_get_range());
 		// MSEB sliders are bipolar: zero sits in the middle and the coloured
 		// bar grows from there, forwards for positives and backwards for
@@ -904,27 +870,12 @@ static void build_mseb_page(gui_config_t *cfg) {
 		lv_slider_set_mode(slider, LV_SLIDER_MODE_SYMMETRICAL);
 		lv_slider_set_value(slider, mseb_get_value(i), LV_ANIM_OFF);
 
-		lv_obj_set_style_radius(slider, LV_RADIUS_CIRCLE, LV_PART_MAIN);
-		lv_obj_set_style_bg_color(slider, theme()->text_secondary, LV_PART_MAIN);
-		lv_obj_set_style_bg_opa(slider, LV_OPA_40, LV_PART_MAIN);
-		lv_obj_set_style_radius(slider, LV_RADIUS_CIRCLE, LV_PART_INDICATOR);
-		lv_obj_set_style_bg_color(slider, theme()->accent, LV_PART_INDICATOR);
-		lv_obj_set_style_radius(slider, LV_RADIUS_CIRCLE, LV_PART_KNOB);
-		lv_obj_set_style_bg_color(slider, lv_color_white(), LV_PART_KNOB);
-		theme_apply_slider_knob(slider);
-		lv_obj_set_style_pad_all(slider, 7, LV_PART_KNOB);
-		lv_obj_set_style_shadow_width(slider, 6, LV_PART_KNOB);
-		lv_obj_set_style_shadow_opa(slider, LV_OPA_30, LV_PART_KNOB);
-		lv_obj_set_style_shadow_color(slider, lv_color_black(), LV_PART_KNOB);
 		// Drag the knob, do not tap the track. A plain LVGL slider jumps its
 		// value to wherever the finger lands, so brushing a row on the way past
 		// would move a band. With ADV_HITTEST the slider only answers a press
 		// that begins on the knob; anywhere else on the track the press goes to
 		// the card behind it and scrolls the page.
 		lv_obj_set_adv_hittest(slider, true);
-		// The knob is 24 px across, and with ADV_HITTEST the extended click area
-		// belongs to the knob alone rather than padding the whole track.
-		lv_obj_set_ext_click_area(slider, 18);
 		lv_obj_add_event_cb(slider, mseb_slider_cb, LV_EVENT_VALUE_CHANGED, (void *)(intptr_t)i);
 		lv_obj_add_event_cb(slider, mseb_released_cb, LV_EVENT_RELEASED, NULL);
 
@@ -944,7 +895,6 @@ static void build_mseb_page(gui_config_t *cfg) {
 	msebsettings_set_reload_cb(refresh_mseb_sliders_values);
 
 	switcher_attach_back_gesture(mseb_screen);
-	theme_register_refresh(refresh_mseb_sliders);
 }
 
 // Remember track / remember volume: what survives a power cycle.
@@ -1050,14 +1000,14 @@ void musicsettings_set_mseb_enabled(bool enabled) {
 static lv_obj_t *eq_row, *peq_row, *mseb_row, *soundfield_row, *crossfeed_row, *fade_row, *balance_row, *vlimit_row;
 
 static void refresh_active_chevrons(void) {
-	settingsrow_chevron_active(eq_row, eq_get_enabled());
-	settingsrow_chevron_active(peq_row, peq_get_enabled());
-	settingsrow_chevron_active(mseb_row, mseb_get_enabled());
-	settingsrow_chevron_active(soundfield_row, soundfield_get_enabled());
-	settingsrow_chevron_active(crossfeed_row, crossfeed_get_enabled());
-	settingsrow_chevron_active(fade_row, musicsettings_fade_enabled());
-	settingsrow_chevron_active(balance_row, balance_get_enabled());
-	settingsrow_chevron_active(vlimit_row, volume_limit_enabled());
+	settingsrow_state(eq_row, eq_get_enabled());
+	settingsrow_state(peq_row, peq_get_enabled());
+	settingsrow_state(mseb_row, mseb_get_enabled());
+	settingsrow_state(soundfield_row, soundfield_get_enabled());
+	settingsrow_state(crossfeed_row, crossfeed_get_enabled());
+	settingsrow_state(fade_row, musicsettings_fade_enabled());
+	settingsrow_state(balance_row, balance_get_enabled());
+	settingsrow_state(vlimit_row, volume_limit_enabled());
 }
 
 static void screen_loaded_cb(lv_event_t *e) {
@@ -1111,7 +1061,7 @@ static lv_obj_t *option_note(lv_obj_t *parent, const char *text) {
 	lv_label_set_long_mode(note, LV_LABEL_LONG_WRAP);
 	lv_obj_set_width(note, lv_pct(100));
 	lv_obj_add_style(note, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(note, &font_ui_22, 0);
+	lv_obj_set_style_text_font(note, fonts_metro_line(), 0);
 	lv_label_set_text(note, tr(text));
 	return note;
 }
@@ -1890,7 +1840,7 @@ static void musicsettings_loaded_cb(lv_event_t *e) {
 }
 
 void musicsettings_init(gui_config_t *cfg) {
-	lv_obj_t *container = settingsrow_page(musicsettings_screen, cfg, "music");
+	lv_obj_t *container = settings_body(cfg, true);
 
 	// In groups: the library, what playback does around a track, the sound from
 	// the engine's gains to the effects, the volume, and the DAC's own switches

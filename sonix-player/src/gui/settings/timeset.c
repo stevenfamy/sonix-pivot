@@ -10,7 +10,6 @@
 #include "src/gui/shell/confirm.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/shell/settingsrow.h"
-#include "src/gui/shell/tabbar.h"
 #include "src/gui/shell/switcher.h"
 #include "src/gui/shell/theme.h"
 #include "src/gui/shell/topbar.h"
@@ -47,9 +46,7 @@ static lv_obj_t *dst_pills[2]; // 0 = standard time, 1 = daylight saving
 // time, the zone and daylight saving to the network (clock_network_sync()):
 // their cards stay on the page, switched off and following the clock, with a
 // line saying how the network is doing. The 24-hour clock is still the user's.
-#define MODE_MANUAL 0
-#define MODE_AUTOMATIC 1
-static tabbar_t mode_tabs;
+static lv_obj_t *auto_switch;
 static lv_obj_t *date_card;
 static lv_obj_t *time_card;
 static lv_obj_t *tz_card;
@@ -89,12 +86,7 @@ static void dst_paint(void) {
 		if (!dst_pills[i]) {
 			continue;
 		}
-		bool active = (i == 1) == on;
-		lv_obj_set_style_bg_color(dst_pills[i], active ? theme()->accent : theme()->surface_pressed, 0);
-		lv_obj_t *label = lv_obj_get_child(dst_pills[i], 0);
-		if (label) {
-			lv_obj_set_style_text_color(label, active ? lv_color_white() : theme()->text_primary, 0);
-		}
+		settingsrow_pill_active(dst_pills[i], (i == 1) == on);
 	}
 }
 
@@ -319,7 +311,6 @@ static const timezone_t TIMEZONES[] = {
 #define TIMEZONE_COUNT ((int)(sizeof(TIMEZONES) / sizeof(TIMEZONES[0])))
 
 // The green every list in this interface uses to mark the chosen entry.
-#define TZ_CHECK_GREEN lv_color_make(46, 194, 126)
 
 static lv_obj_t *tz_checks[TIMEZONE_COUNT];
 
@@ -386,7 +377,7 @@ static void tz_paint(void) {
 		snprintf(text, sizeof(text), "%s (%s)", city, offset);
 		lv_label_set_text(tz_value, text);
 	} else if (selected < 0) {
-		lv_label_set_text(tz_value, tr("timeset_not_set"));
+		settingsrow_set_name(tz_value, "timeset_not_set");
 	} else {
 		lv_label_set_text(tz_value, offset);
 	}
@@ -469,18 +460,11 @@ static void tz_open_cb(lv_event_t *e) {
 	}
 }
 
-// The card the pickers sit in: one boxed group, libadwaita-style, instead of
-// five free-floating rollers.
+// The row the pickers sit in.
 static lv_obj_t *make_card(lv_obj_t *parent) {
 	lv_obj_t *card = lv_obj_create(parent);
-	lv_obj_set_size(card, lv_pct(100), LV_SIZE_CONTENT);
-	lv_obj_add_style(card, &theme_style_card, 0);
-	lv_obj_set_style_radius(card, 12, 0);
-	lv_obj_set_style_border_width(card, 0, 0);
-	lv_obj_set_style_shadow_width(card, 0, 0);
-	lv_obj_set_style_pad_all(card, 14, 0);
+	settingsrow_plain(card);
 	lv_obj_set_style_pad_gap(card, 10, 0);
-	lv_obj_set_scrollable(card, false);
 	lv_obj_set_flex_flow(card, LV_FLEX_FLOW_ROW);
 	lv_obj_set_flex_align(card, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 	return card;
@@ -496,6 +480,11 @@ static void cards_enable(bool on) {
 		lv_obj_set_style_opa(tz_card, on ? LV_OPA_COVER : LV_OPA_40, 0);
 		lv_obj_set_clickable(tz_card, on);
 	}
+	for (int i = 0; i < 2; i++) {
+		if (dst_pills[i]) {
+			lv_obj_set_clickable(dst_pills[i], on);
+		}
+	}
 	lv_obj_t *const cards[] = {date_card, time_card, dst_card};
 	for (size_t c = 0; c < sizeof(cards) / sizeof(cards[0]); c++) {
 		if (!cards[c]) {
@@ -505,12 +494,6 @@ static void cards_enable(bool on) {
 		uint32_t count = lv_obj_get_child_count(cards[c]);
 		for (uint32_t i = 0; i < count; i++) {
 			lv_obj_t *child = lv_obj_get_child(cards[c], (int32_t)i);
-			if (lv_obj_check_type(child, &lv_button_class)) {
-				// The daylight saving pills keep their colours, dimmed with the
-				// card, so the one in force can still be read.
-				lv_obj_set_clickable(child, on);
-				continue;
-			}
 			if (!lv_obj_check_type(child, &lv_roller_class)) {
 				continue;
 			}
@@ -611,7 +594,11 @@ static void auto_timer_run(bool on) {
 // The page as the mode says: tabs, cards, the status line and its timer.
 static void mode_paint(void) {
 	bool automatic = clock_auto_enabled();
-	tabbar_set_active(&mode_tabs, automatic ? MODE_AUTOMATIC : MODE_MANUAL);
+	if (automatic) {
+		lv_obj_add_state(auto_switch, LV_STATE_CHECKED);
+	} else {
+		lv_obj_remove_state(auto_switch, LV_STATE_CHECKED);
+	}
 	cards_enable(!automatic);
 	if (auto_status) {
 		lv_obj_set_hidden(auto_status, !automatic);
@@ -646,8 +633,9 @@ static void auto_start(void) {
 	auto_status_paint();
 }
 
-static void mode_pick_cb(lv_event_t *e) {
-	bool automatic = (int)(intptr_t)lv_event_get_user_data(e) == MODE_AUTOMATIC;
+static void auto_toggle_cb(lv_event_t *e) {
+	(void)e;
+	bool automatic = lv_obj_has_state(auto_switch, LV_STATE_CHECKED);
 	if (automatic == clock_auto_enabled()) {
 		return;
 	}
@@ -853,8 +841,6 @@ static void timeset_refresh_theme(void) {
 		lv_obj_set_style_bg_color(confirm_btn, theme()->accent, 0);
 	}
 
-	tabbar_set_active(&mode_tabs, clock_auto_enabled() ? MODE_AUTOMATIC : MODE_MANUAL);
-
 	// Standard time and daylight saving, for the same reason. Those two carry
 	// no shared style at all -- both the fill and the ink are decided in
 	// dst_paint() -- so each is a snapshot of the palette at the moment the page
@@ -896,16 +882,16 @@ static void build_timezone_panel(gui_config_t *cfg) {
 	lv_obj_set_flex_align(head, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
 	lv_obj_t *head_title = lv_label_create(head);
-	lv_label_set_text(head_title, tr("timeset_time_zone"));
+	settingsrow_set_name(head_title, "timeset_time_zone");
 	lv_obj_add_style(head_title, &theme_style_text, 0);
-	lv_obj_set_style_text_font(head_title, &font_ui_32, 0);
+	lv_obj_set_style_text_font(head_title, fonts_metro_row(), 0);
 
 	tz_list = lv_obj_create(tz_panel);
 	lv_obj_set_width(tz_list, lv_pct(100));
 	lv_obj_set_flex_grow(tz_list, 1);
 	lv_obj_set_style_bg_opa(tz_list, LV_OPA_TRANSP, 0);
 	lv_obj_set_style_border_width(tz_list, 0, 0);
-	lv_obj_set_style_pad_hor(tz_list, cfg->padding, 0);
+	lv_obj_set_style_pad_hor(tz_list, SETTINGSROW_LEFT, 0);
 	lv_obj_set_style_pad_ver(tz_list, 10, 0);
 	lv_obj_set_style_pad_top(tz_list, cfg->padding, 0); // as above: the breathing room of the other pages
 	lv_obj_set_style_pad_gap(tz_list, 8, 0);
@@ -915,16 +901,10 @@ static void build_timezone_panel(gui_config_t *cfg) {
 
 	for (int i = 0; i < TIMEZONE_COUNT; i++) {
 		lv_obj_t *row = lv_btn_create(tz_list);
+		settingsrow_plain(row);
 		lv_obj_set_size(row, lv_pct(100), 74);
-		lv_obj_add_style(row, &theme_style_card, 0);
-		lv_obj_add_style(row, &theme_style_card_pressed, LV_STATE_PRESSED);
-		lv_obj_set_style_radius(row, 12, 0);
-		lv_obj_set_style_border_width(row, 0, 0);
-		lv_obj_set_style_shadow_width(row, 0, 0);
-		lv_obj_set_style_pad_hor(row, 20, 0);
 		lv_obj_set_style_pad_ver(row, 0, 0);
 		lv_obj_set_style_pad_column(row, 12, 0);
-		lv_obj_set_scrollable(row, false);
 		lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
 		lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 		lv_obj_add_event_cb(row, tz_pick_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
@@ -939,21 +919,17 @@ static void build_timezone_panel(gui_config_t *cfg) {
 		lv_label_set_text(offset_label, offset);
 		lv_obj_set_width(offset_label, 118);
 		lv_obj_add_style(offset_label, &theme_style_text, 0);
-		lv_obj_set_style_text_font(offset_label, &font_ui_22, 0);
+		lv_obj_set_style_text_font(offset_label, fonts_metro_line(), 0);
 
 		lv_obj_t *places = lv_label_create(row);
 		lv_label_set_text(places, tr(TIMEZONES[i].places));
 		lv_label_set_long_mode(places, LV_LABEL_LONG_DOT);
 		lv_obj_set_flex_grow(places, 1);
-		lv_obj_set_height(places, lv_font_get_line_height(&font_ui_20));
+		lv_obj_set_height(places, lv_font_get_line_height(fonts_metro_line()));
 		lv_obj_add_style(places, &theme_style_text_dim, 0);
-		lv_obj_set_style_text_font(places, &font_ui_20, 0);
+		lv_obj_set_style_text_font(places, fonts_metro_line(), 0);
 
-		tz_checks[i] = lv_image_create(row);
-		lv_image_set_src(tz_checks[i], &icon_check);
-		lv_obj_set_style_image_recolor(tz_checks[i], TZ_CHECK_GREEN, 0);
-		lv_obj_set_style_image_recolor_opa(tz_checks[i], LV_OPA_COVER, 0);
-		lv_obj_set_hidden(tz_checks[i], true);
+		tz_checks[i] = settingsrow_check(row);
 	}
 }
 
@@ -1015,9 +991,9 @@ void timeset_init(gui_config_t *cfg) {
 	lv_obj_set_hidden(cancel_btn, true);
 
 	title_label = lv_label_create(header_row);
-	lv_label_set_text(title_label, tr("date_and_time"));
+	settingsrow_set_name(title_label, "date_and_time");
 	lv_obj_add_style(title_label, &theme_style_text, 0);
-	lv_obj_set_style_text_font(title_label, &font_ui_32, 0);
+	lv_obj_set_style_text_font(title_label, fonts_metro_row(), 0);
 
 	// Everything else goes in a container that takes what is left and centres
 	// it: the cards sit in the middle of the space below the header, not in the
@@ -1029,7 +1005,7 @@ void timeset_init(gui_config_t *cfg) {
 	lv_obj_set_style_bg_opa(content, LV_OPA_TRANSP, 0);
 	lv_obj_set_style_border_width(content, 0, 0);
 	lv_obj_set_style_pad_all(content, 0, 0);
-	lv_obj_set_style_pad_hor(content, cfg->padding, 0);
+	lv_obj_set_style_pad_hor(content, SETTINGSROW_LEFT, 0);
 	// The same gap between title and content as every other page: on settingsrow
 	// pages the content starts one padding below the header row (see
 	// settingsrow_content_top).
@@ -1053,16 +1029,13 @@ void timeset_init(gui_config_t *cfg) {
 
 	// Manual or automatic, first: it decides whether the cards below are the
 	// user's at all.
-	tabbar_create(&mode_tabs, content);
-	tabbar_add(&mode_tabs, "timeset_manual", mode_pick_cb, (void *)(intptr_t)MODE_MANUAL);
-	tabbar_add(&mode_tabs, "timeset_automatic", mode_pick_cb, (void *)(intptr_t)MODE_AUTOMATIC);
+	settingsrow_toggle(content, "timeset_automatic", &auto_switch, auto_toggle_cb);
 
 	auto_status = lv_label_create(content);
 	lv_label_set_long_mode(auto_status, LV_LABEL_LONG_WRAP);
 	lv_obj_set_width(auto_status, lv_pct(100));
-	lv_obj_set_style_text_align(auto_status, LV_TEXT_ALIGN_CENTER, 0);
 	lv_obj_add_style(auto_status, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(auto_status, &font_ui_20, 0);
+	lv_obj_set_style_text_font(auto_status, fonts_metro_line(), 0);
 	lv_label_set_text(auto_status, "");
 	lv_obj_set_hidden(auto_status, true);
 
@@ -1094,29 +1067,7 @@ void timeset_init(gui_config_t *cfg) {
 	// Time zone, above "24 hour", because it decides what time the rollers above
 	// it say. A single row with the value on the right, like any settings row;
 	// tapping it opens the list.
-	tz_card = lv_obj_create(content);
-	lv_obj_set_size(tz_card, lv_pct(100), LV_SIZE_CONTENT);
-	lv_obj_add_style(tz_card, &theme_style_card, 0);
-	lv_obj_add_style(tz_card, &theme_style_card_pressed, LV_STATE_PRESSED);
-	lv_obj_set_style_radius(tz_card, 12, 0);
-	lv_obj_set_style_border_width(tz_card, 0, 0);
-	lv_obj_set_style_shadow_width(tz_card, 0, 0);
-	lv_obj_set_style_pad_hor(tz_card, 20, 0);
-	lv_obj_set_style_pad_ver(tz_card, 16, 0);
-	lv_obj_set_scrollable(tz_card, false);
-	lv_obj_set_flex_flow(tz_card, LV_FLEX_FLOW_ROW);
-	lv_obj_set_flex_align(tz_card, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-	lv_obj_add_event_cb(tz_card, tz_open_cb, LV_EVENT_CLICKED, NULL);
-
-	lv_obj_t *tz_name = lv_label_create(tz_card);
-	lv_label_set_text(tz_name, tr("timeset_time_zone"));
-	lv_obj_add_style(tz_name, &theme_style_text, 0);
-	lv_obj_set_style_text_font(tz_name, &font_ui_24, 0);
-
-	tz_value = lv_label_create(tz_card);
-	lv_obj_add_style(tz_value, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(tz_value, &font_ui_20, 0);
-	lv_label_set_text(tz_value, "");
+	tz_card = settingsrow_add(content, "timeset_time_zone", &tz_value, tz_open_cb, NULL);
 
 	// Daylight saving, two pills below the zone.
 	//
@@ -1125,57 +1076,15 @@ void timeset_init(gui_config_t *cfg) {
 	// March and October a pill is tapped instead of hunting for one's own city
 	// on a different row, and that the list stays one list instead of two nearly
 	// identical ones.
-	dst_card = lv_obj_create(content);
-	lv_obj_set_size(dst_card, lv_pct(100), LV_SIZE_CONTENT);
-	lv_obj_add_style(dst_card, &theme_style_card, 0);
-	lv_obj_set_style_radius(dst_card, 12, 0);
-	lv_obj_set_style_border_width(dst_card, 0, 0);
-	lv_obj_set_style_shadow_width(dst_card, 0, 0);
-	lv_obj_set_style_pad_hor(dst_card, 20, 0);
-	lv_obj_set_style_pad_ver(dst_card, 14, 0);
-	lv_obj_set_style_pad_gap(dst_card, 10, 0);
-	lv_obj_set_scrollable(dst_card, false);
-	lv_obj_set_flex_flow(dst_card, LV_FLEX_FLOW_ROW);
-	lv_obj_set_flex_align(dst_card, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-
-	for (int i = 0; i < 2; i++) {
-		lv_obj_t *pill = lv_btn_create(dst_card);
-		lv_obj_set_size(pill, LV_SIZE_CONTENT, 52);
-		lv_obj_set_flex_grow(pill, 1);
-		lv_obj_set_style_pad_hor(pill, 14, 0);
-		lv_obj_set_style_radius(pill, LV_RADIUS_CIRCLE, 0);
-		lv_obj_set_style_shadow_width(pill, 0, 0);
-		lv_obj_set_style_border_width(pill, 0, 0);
-		lv_obj_add_event_cb(pill, dst_pick_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
-
-		lv_obj_t *label = lv_label_create(pill);
-		lv_label_set_text(label, tr(i == 0 ? "timeset_standard_time" : "timeset_daylight_saving"));
-		lv_obj_set_style_text_font(label, &font_ui_20, 0);
-		lv_obj_center(label);
-		dst_pills[i] = pill;
-	}
+	lv_obj_t *dst_choices;
+	dst_card = settingsrow_pills(content, "timeset_daylight_saving", &dst_choices);
+	dst_pills[0] = settingsrow_pill(dst_choices, "timeset_standard_time", 0, dst_pick_cb);
+	dst_pills[1] = settingsrow_pill(dst_choices, "timeset_daylight_saving", 1, dst_pick_cb);
 	dst_paint();
 
 	// 24 hour: below the rollers and above Confirm, where it is looked for -- it
 	// is decided while looking at the time being entered, not on another page.
-	lv_obj_t *h24_card = lv_obj_create(content);
-	lv_obj_set_size(h24_card, lv_pct(100), LV_SIZE_CONTENT);
-	lv_obj_add_style(h24_card, &theme_style_card, 0);
-	lv_obj_set_style_radius(h24_card, 12, 0);
-	lv_obj_set_style_border_width(h24_card, 0, 0);
-	lv_obj_set_style_shadow_width(h24_card, 0, 0);
-	lv_obj_set_style_pad_hor(h24_card, 20, 0);
-	lv_obj_set_style_pad_ver(h24_card, 16, 0);
-	lv_obj_set_scrollable(h24_card, false);
-	lv_obj_set_flex_flow(h24_card, LV_FLEX_FLOW_ROW);
-	lv_obj_set_flex_align(h24_card, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-
-	lv_obj_t *h24_label = lv_label_create(h24_card);
-	lv_label_set_text(h24_label, tr("timeset_24_hour_clock"));
-	lv_obj_add_style(h24_label, &theme_style_text, 0);
-	lv_obj_set_style_text_font(h24_label, &font_ui_24, 0);
-
-	h24_switch = settingsrow_switch(h24_card, h24_toggle_cb);
+	settingsrow_toggle(content, "timeset_24_hour_clock", &h24_switch, h24_toggle_cb);
 	if (clock_use_24h()) {
 		lv_obj_add_state(h24_switch, LV_STATE_CHECKED);
 	}
@@ -1186,12 +1095,12 @@ void timeset_init(gui_config_t *cfg) {
 	lv_obj_add_style(confirm, &theme_style_card, 0);
 	lv_obj_add_style(confirm, &theme_style_card_pressed, LV_STATE_PRESSED);
 	lv_obj_set_style_bg_color(confirm, theme()->accent, 0);
-	lv_obj_set_style_radius(confirm, LV_RADIUS_CIRCLE, 0); // Adwaita pill button
+	lv_obj_set_style_radius(confirm, 0, 0);
 	lv_obj_set_style_shadow_width(confirm, 0, 0);
 	lv_obj_add_event_cb(confirm, confirm_cb, LV_EVENT_CLICKED, NULL);
 
 	lv_obj_t *confirm_label = lv_label_create(confirm);
-	lv_label_set_text(confirm_label, tr("confirm"));
+	settingsrow_set_name(confirm_label, "confirm");
 	lv_obj_set_style_text_font(confirm_label, &font_ui_24, 0);
 	lv_obj_set_style_text_color(confirm_label, lv_color_white(), 0);
 	lv_obj_center(confirm_label);

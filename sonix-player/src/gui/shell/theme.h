@@ -36,6 +36,7 @@ extern lv_style_t theme_style_switch_checked; // image_recolor for monochrome ic
 // snapshot -- it keeps whichever accent was live when the page was built, and
 // does not follow a later change.
 extern lv_style_t theme_style_accent_bg;
+extern lv_style_t theme_style_accent_text;
 
 // The unfilled part of a slider's track: the secondary text colour at low
 // opacity, which reads as a quiet groove.

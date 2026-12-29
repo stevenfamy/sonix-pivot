@@ -923,7 +923,7 @@ static void reload_names(void) {
 
 static void names_open(list_id_t kind) {
 	names_kind = kind;
-	lv_label_set_text(names_title, tr(kind == LIST_SERIES ? "audiobook_series" : "audiobook_authors"));
+	settingsrow_set_name(names_title, kind == LIST_SERIES ? "audiobook_series" : "audiobook_authors");
 	reload_names();
 	switch_screen(names_screen);
 }
@@ -1093,11 +1093,9 @@ static void option_note(lv_obj_t *parent, const char *text) {
 	lv_label_set_long_mode(note, LV_LABEL_LONG_WRAP);
 	lv_obj_set_width(note, lv_pct(100));
 	lv_obj_add_style(note, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(note, &font_ui_22, 0);
+	lv_obj_set_style_text_font(note, fonts_metro_line(), 0);
 	lv_label_set_text(note, tr(text));
 }
-
-static void paint_choice(lv_obj_t *btn, bool on);
 
 // ---------------------------------------------------------------------------
 // A toggle whose choices live on pills underneath it, and disappear with it.
@@ -1127,74 +1125,6 @@ static void toggle_pills_expanded(const toggle_pills_t *tp, bool expanded) {
 	} else {
 		lv_obj_set_hidden(tp->pills, true);
 	}
-}
-
-static void build_toggle_pills(lv_obj_t *parent, const char *title, lv_event_cb_t toggle_cb, toggle_pills_t *out) {
-	lv_obj_t *card = lv_obj_create(parent);
-	lv_obj_set_width(card, lv_pct(100));
-	lv_obj_set_height(card, LV_SIZE_CONTENT);
-	lv_obj_add_style(card, &theme_style_card, 0);
-	lv_obj_set_style_radius(card, 12, 0);
-	lv_obj_set_style_border_width(card, 0, 0);
-	lv_obj_set_style_shadow_width(card, 0, 0);
-	lv_obj_set_style_pad_all(card, 20, 0);
-	lv_obj_set_style_pad_row(card, 18, 0);
-	lv_obj_set_scrollable(card, false);
-	lv_obj_set_event_bubble(card, true);
-	lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_flex_align(card, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-
-	// The name and the switch share the top line.
-	lv_obj_t *head = lv_obj_create(card);
-	lv_obj_set_size(head, lv_pct(100), LV_SIZE_CONTENT);
-	lv_obj_set_style_bg_opa(head, 0, 0);
-	lv_obj_set_style_border_width(head, 0, 0);
-	lv_obj_set_style_pad_all(head, 0, 0);
-	lv_obj_set_scrollable(head, false);
-	lv_obj_set_event_bubble(head, true);
-	lv_obj_set_flex_flow(head, LV_FLEX_FLOW_ROW);
-	lv_obj_set_flex_align(head, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-
-	lv_obj_t *name = lv_label_create(head);
-	lv_label_set_text(name, tr(title));
-	lv_obj_add_style(name, &theme_style_text, 0);
-	lv_obj_set_style_text_font(name, &font_ui_24, 0);
-
-	lv_obj_t *toggle = settingsrow_switch(head, toggle_cb);
-
-	lv_obj_t *pills = lv_obj_create(card);
-	lv_obj_set_size(pills, lv_pct(100), LV_SIZE_CONTENT);
-	lv_obj_set_style_bg_opa(pills, 0, 0);
-	lv_obj_set_style_border_width(pills, 0, 0);
-	lv_obj_set_style_pad_all(pills, 0, 0);
-	lv_obj_set_style_pad_gap(pills, 10, 0);
-	lv_obj_set_scrollable(pills, false);
-	lv_obj_set_event_bubble(pills, true);
-	// Wrapping, because the four minute pills plus "end of chapter" are more
-	// than one line of this screen.
-	lv_obj_set_flex_flow(pills, LV_FLEX_FLOW_ROW_WRAP);
-	lv_obj_set_flex_align(pills, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START);
-
-	out->card = card;
-	out->toggle = toggle;
-	out->pills = pills;
-}
-
-static lv_obj_t *make_pill(lv_obj_t *parent, const char *text, int value, lv_event_cb_t cb) {
-	lv_obj_t *btn = lv_btn_create(parent);
-	lv_obj_set_size(btn, LV_SIZE_CONTENT, 56);
-	lv_obj_set_style_pad_hor(btn, 18, 0);
-	lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0); // Adwaita pill button
-	lv_obj_set_style_shadow_width(btn, 0, 0);
-	lv_obj_set_style_border_width(btn, 0, 0);
-	lv_obj_add_event_cb(btn, cb, LV_EVENT_CLICKED, (void *)(intptr_t)value);
-
-	lv_obj_t *label = lv_label_create(btn);
-	lv_label_set_text(label, tr(text));
-	lv_obj_set_style_text_font(label, &font_ui_22, 0);
-	lv_obj_center(label);
-
-	return btn;
 }
 
 // --- the three options ---
@@ -1240,7 +1170,7 @@ static void refresh_settings_page(void) {
 
 	int seconds = audiobook_rewind_seconds();
 	for (int i = 0; i < REWIND_CHOICES; i++) {
-		paint_choice(rewind_pill[i], REWIND_VALUES[i] == seconds);
+		settingsrow_pill_active(rewind_pill[i], REWIND_VALUES[i] == seconds);
 	}
 }
 
@@ -1305,10 +1235,11 @@ static void build_settings_page(gui_config_t *cfg) {
 	settingsrow_toggle_duration(container, "sleep_timer", sleep_toggle_cb, sleep_wheel_cb, &sleep_row);
 	settingsrow_duration_set_minutes(&sleep_row, sleeptimer_minutes(SLEEPTIMER_AUDIOBOOK));
 
-	build_toggle_pills(container, "audiobook_rewind_after_pause", rewind_toggle_cb, &rewind_card);
+	rewind_card.card = settingsrow_toggle_pills(container, "audiobook_rewind_after_pause", rewind_toggle_cb,
+												&rewind_card.toggle, &rewind_card.pills);
 	static const char *const REWIND_LABELS[REWIND_CHOICES] = {"audiobook_3_sec", "audiobook_5_sec", "audiobook_7_sec", "audiobook_10_sec"};
 	for (int i = 0; i < REWIND_CHOICES; i++) {
-		rewind_pill[i] = make_pill(rewind_card.pills, REWIND_LABELS[i], REWIND_VALUES[i], rewind_pick_cb);
+		rewind_pill[i] = settingsrow_pill(rewind_card.pills, REWIND_LABELS[i], REWIND_VALUES[i], rewind_pick_cb);
 	}
 
 	// An action, not a page: it asks before it starts, so no chevron.
@@ -1339,21 +1270,13 @@ static lv_obj_t *back_choice[SKIP_CHOICES];
 static lv_obj_t *forward_choice[SKIP_CHOICES];
 static const int SKIP_VALUES[SKIP_CHOICES] = {AUDIOBOOK_SKIP_SHORT, AUDIOBOOK_SKIP_LONG, AUDIOBOOK_SKIP_HUGE};
 
-static void paint_choice(lv_obj_t *btn, bool on) {
-	if (!btn) {
-		return;
-	}
-	lv_obj_set_style_bg_color(btn, on ? theme()->accent : theme()->surface_pressed, 0);
-	lv_obj_set_style_text_color(lv_obj_get_child(btn, 0), on ? lv_color_white() : theme()->text_primary, 0);
-}
-
 static void refresh_control_buttons(void) {
 	int back = audiobook_skip_back();
 	int forward = audiobook_skip_forward();
 
 	for (int i = 0; i < SKIP_CHOICES; i++) {
-		paint_choice(back_choice[i], SKIP_VALUES[i] == back);
-		paint_choice(forward_choice[i], SKIP_VALUES[i] == forward);
+		settingsrow_pill_active(back_choice[i], SKIP_VALUES[i] == back);
+		settingsrow_pill_active(forward_choice[i], SKIP_VALUES[i] == forward);
 	}
 }
 
@@ -1375,59 +1298,10 @@ static void pick_forward_cb(lv_event_t *e) {
 	player_refresh_now_playing();
 }
 
-static lv_obj_t *make_skip_choice(lv_obj_t *parent, const char *text, int seconds, lv_event_cb_t cb) {
-	lv_obj_t *btn = lv_btn_create(parent);
-	lv_obj_set_size(btn, LV_SIZE_CONTENT, 64);
-	// Three across the card instead of two, so tighter than the Appearance
-	// page's pair: enough that -60 does not fall off the right edge.
-	lv_obj_set_style_pad_hor(btn, 22, 0);
-	lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0); // Adwaita pill button
-	lv_obj_set_style_shadow_width(btn, 0, 0);
-	lv_obj_set_style_border_width(btn, 0, 0);
-	lv_obj_add_event_cb(btn, cb, LV_EVENT_CLICKED, (void *)(intptr_t)seconds);
-
-	lv_obj_t *label = lv_label_create(btn);
-	lv_label_set_text(label, tr(text));
-	lv_obj_set_style_text_font(label, &font_ui_24, 0);
-	lv_obj_center(label);
-
-	return btn;
-}
-
-// One card per button: its name, then its pills. The same shape as the
-// Appearance page's theme card, because it is the same kind of choice.
-static lv_obj_t *make_control_card(lv_obj_t *parent, const char *title) {
-	lv_obj_t *card = lv_obj_create(parent);
-	lv_obj_set_width(card, lv_pct(100));
-	lv_obj_set_height(card, LV_SIZE_CONTENT);
-	lv_obj_add_style(card, &theme_style_card, 0);
-	lv_obj_set_style_radius(card, 12, 0);
-	lv_obj_set_style_border_width(card, 0, 0);
-	lv_obj_set_style_shadow_width(card, 0, 0);
-	lv_obj_set_style_pad_all(card, 20, 0);
-	lv_obj_set_style_pad_gap(card, 18, 0);
-	lv_obj_set_scrollable(card, false);
-	lv_obj_set_event_bubble(card, true);
-	lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_flex_align(card, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-
-	lv_obj_t *name = lv_label_create(card);
-	lv_label_set_text(name, tr(title));
-	lv_obj_add_style(name, &theme_style_text, 0);
-	lv_obj_set_style_text_font(name, &font_ui_24, 0);
-
-	lv_obj_t *row = lv_obj_create(card);
-	lv_obj_set_size(row, lv_pct(100), LV_SIZE_CONTENT);
-	lv_obj_set_style_bg_opa(row, 0, 0);
-	lv_obj_set_style_border_width(row, 0, 0);
-	lv_obj_set_style_pad_all(row, 0, 0);
-	lv_obj_set_style_pad_gap(row, 14, 0);
-	lv_obj_set_scrollable(row, false);
-	lv_obj_set_event_bubble(row, true);
-	lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
-	lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-
-	return row;
+static lv_obj_t *make_control_row(lv_obj_t *parent, const char *title) {
+	lv_obj_t *choices;
+	settingsrow_pills(parent, title, &choices);
+	return choices;
 }
 
 static void controls_loaded_cb(lv_event_t *e) {
@@ -1438,15 +1312,15 @@ static void controls_loaded_cb(lv_event_t *e) {
 static void build_controls_page(gui_config_t *cfg) {
 	lv_obj_t *container = settingsrow_page(audiobookcontrols_screen, cfg, "change_controls");
 
-	lv_obj_t *back_row = make_control_card(container, "back_button");
-	back_choice[0] = make_skip_choice(back_row, "-10", AUDIOBOOK_SKIP_SHORT, pick_back_cb);
-	back_choice[1] = make_skip_choice(back_row, "-30", AUDIOBOOK_SKIP_LONG, pick_back_cb);
-	back_choice[2] = make_skip_choice(back_row, "-60", AUDIOBOOK_SKIP_HUGE, pick_back_cb);
+	lv_obj_t *back_row = make_control_row(container, "back_button");
+	back_choice[0] = settingsrow_pill(back_row, "-10", AUDIOBOOK_SKIP_SHORT, pick_back_cb);
+	back_choice[1] = settingsrow_pill(back_row, "-30", AUDIOBOOK_SKIP_LONG, pick_back_cb);
+	back_choice[2] = settingsrow_pill(back_row, "-60", AUDIOBOOK_SKIP_HUGE, pick_back_cb);
 
-	lv_obj_t *forward_row = make_control_card(container, "forward_button");
-	forward_choice[0] = make_skip_choice(forward_row, "+10", AUDIOBOOK_SKIP_SHORT, pick_forward_cb);
-	forward_choice[1] = make_skip_choice(forward_row, "+30", AUDIOBOOK_SKIP_LONG, pick_forward_cb);
-	forward_choice[2] = make_skip_choice(forward_row, "+60", AUDIOBOOK_SKIP_HUGE, pick_forward_cb);
+	lv_obj_t *forward_row = make_control_row(container, "forward_button");
+	forward_choice[0] = settingsrow_pill(forward_row, "+10", AUDIOBOOK_SKIP_SHORT, pick_forward_cb);
+	forward_choice[1] = settingsrow_pill(forward_row, "+30", AUDIOBOOK_SKIP_LONG, pick_forward_cb);
+	forward_choice[2] = settingsrow_pill(forward_row, "+60", AUDIOBOOK_SKIP_HUGE, pick_forward_cb);
 
 	refresh_control_buttons();
 	theme_register_refresh(refresh_control_buttons);

@@ -113,7 +113,7 @@ static void refresh(void) {
 		}
 		lv_obj_set_hidden(entries[i].row, false);
 		lv_image_set_src(entries[i].icon, quickpanel_button_icon(row_button[i]));
-		lv_label_set_text(entries[i].name, tr(quickpanel_button_tag(row_button[i])));
+		settingsrow_set_name(entries[i].name, quickpanel_button_tag(row_button[i]));
 	}
 
 	lv_label_set_text_fmt(in_use_count, "%d/%d", in_n, QP_SLOT_COUNT);
@@ -285,24 +285,19 @@ static void loaded_cb(lv_event_t *e) {
 
 static lv_obj_t *make_heading(lv_obj_t *parent, const char *tag, int y) {
 	lv_obj_t *label = lv_label_create(parent);
-	lv_label_set_text(label, tr(tag));
-	lv_obj_add_style(label, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(label, &font_ui_22, 0);
-	lv_obj_set_pos(label, 4, y + 10);
+	settingsrow_set_name(label, tag);
+	lv_obj_add_style(label, &theme_style_accent_text, 0);
+	lv_obj_set_style_text_font(label, fonts_metro_line(), 0);
+	lv_obj_set_pos(label, 0, y + 10);
 	return label;
 }
 
 static void make_row(entry_t *entry, int width) {
 	lv_obj_t *row = lv_obj_create(body);
+	settingsrow_plain(row);
 	lv_obj_set_size(row, width, ROW_HEIGHT);
 	lv_obj_set_x(row, 0);
-	lv_obj_add_style(row, &theme_style_card, 0);
-	lv_obj_set_style_radius(row, ROW_RADIUS, 0);
-	lv_obj_set_style_border_width(row, 0, 0);
-	lv_obj_set_style_shadow_width(row, 0, 0);
-	lv_obj_set_style_pad_hor(row, ROW_PAD, 0);
 	lv_obj_set_style_pad_ver(row, 0, 0);
-	lv_obj_set_scrollable(row, false);
 	entry->row = row;
 
 	lv_obj_t *box = lv_obj_create(row);
@@ -318,7 +313,7 @@ static void make_row(entry_t *entry, int width) {
 
 	entry->name = lv_label_create(row);
 	lv_obj_add_style(entry->name, &theme_style_text, 0);
-	lv_obj_set_style_text_font(entry->name, &font_ui_24, 0);
+	lv_obj_set_style_text_font(entry->name, fonts_metro_line(), 0);
 	lv_label_set_long_mode(entry->name, LV_LABEL_LONG_DOT);
 	lv_obj_set_width(entry->name, width - ROW_PAD - ICON_BOX - 16 - GRIP_SPACE);
 	lv_obj_align(entry->name, LV_ALIGN_LEFT_MID, ICON_BOX + 16, 0);
@@ -356,7 +351,7 @@ void ccsettings_init(gui_config_t *cfg) {
 
 	page = settingsrow_page(ccsettings_screen, cfg, "control_centre");
 
-	int width = cfg->screen_width - 2 * cfg->padding;
+	int width = cfg->screen_width - 2 * SETTINGSROW_LEFT;
 
 	body = lv_obj_create(page);
 	lv_obj_set_width(body, width);

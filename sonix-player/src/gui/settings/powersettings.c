@@ -38,10 +38,6 @@ static const struct {
 };
 #define STANDBY_AFTER_COUNT ((int)(sizeof(STANDBY_AFTER) / sizeof(STANDBY_AFTER[0])))
 
-// The standby card while standby is off: as low as a toggle with pills under
-// it when they are folded away ("Split artists" in the music settings), the
-// switch and the card's padding and nothing else.
-#define STANDBY_CLOSED_H 76
 
 static lv_obj_t *charge_value, *charge_slider;
 static lv_obj_t *auto_off_switch, *auto_off_value, *auto_off_slider, *auto_off_card;
@@ -137,7 +133,7 @@ static void refresh_labels(void) {
 		set_checked(axp_limit_switch, config_get_bool("power", "charge_limit_80", false));
 		set_checked(axp_current_switch, config_get_bool("power", "charge_500ma", false));
 	}
-	lv_label_set_text(auto_off_value, tr(AUTO_OFF[auto_off_index()].label));
+	settingsrow_set_name(auto_off_value, AUTO_OFF[auto_off_index()].label);
 
 	// The LED master switch, and the standby option that hangs off it: with the
 	// LED switched off entirely there is nothing left for the standby option to
@@ -172,11 +168,8 @@ static void refresh_labels(void) {
 	} else {
 		lv_obj_remove_state(standby_switch, LV_STATE_CHECKED);
 	}
-	lv_label_set_text(standby_value, tr(STANDBY_AFTER[standby_after_index()].label));
+	settingsrow_set_name(standby_value, STANDBY_AFTER[standby_after_index()].label);
 	settingsrow_toggle_slider_expanded(standby_card, standby);
-	if (!standby) {
-		lv_obj_set_height(standby_card, STANDBY_CLOSED_H);
-	}
 
 	// One card: the slider is only on it while the toggle is on.
 	bool auto_off = config_get_bool("power", "auto_off", false);
@@ -290,7 +283,7 @@ void powersettings_init(gui_config_t *cfg) {
 	lv_label_set_long_mode(standby_note, LV_LABEL_LONG_WRAP);
 	lv_obj_set_width(standby_note, lv_pct(100));
 	lv_obj_add_style(standby_note, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(standby_note, &font_ui_22, 0);
+	lv_obj_set_style_text_font(standby_note, fonts_metro_line(), 0);
 	lv_label_set_text(standby_note, tr("power_standby_mem_note"));
 
 	// The R1 charges through its PMIC, which takes a lower target voltage and a
@@ -303,7 +296,7 @@ void powersettings_init(gui_config_t *cfg) {
 		lv_label_set_long_mode(limit_note, LV_LABEL_LONG_WRAP);
 		lv_obj_set_width(limit_note, lv_pct(100));
 		lv_obj_add_style(limit_note, &theme_style_text_dim, 0);
-		lv_obj_set_style_text_font(limit_note, &font_ui_22, 0);
+		lv_obj_set_style_text_font(limit_note, fonts_metro_line(), 0);
 		lv_label_set_text(limit_note, tr("power_charge_limit_80_note"));
 		settingsrow_toggle(container, "power_charge_500ma", &axp_current_switch, axp_current_toggled_cb);
 	} else {
@@ -325,7 +318,7 @@ void powersettings_init(gui_config_t *cfg) {
 	lv_label_set_long_mode(key_lock_note, LV_LABEL_LONG_WRAP);
 	lv_obj_set_width(key_lock_note, lv_pct(100));
 	lv_obj_add_style(key_lock_note, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(key_lock_note, &font_ui_22, 0);
+	lv_obj_set_style_text_font(key_lock_note, fonts_metro_line(), 0);
 	lv_label_set_text(key_lock_note, tr("power_lock_keys_screen_off_note"));
 
 	// Toggle and "after how long" on one card: the slider is only there while
@@ -342,7 +335,7 @@ void powersettings_init(gui_config_t *cfg) {
 	lv_label_set_long_mode(charge_note, LV_LABEL_LONG_WRAP);
 	lv_obj_set_width(charge_note, lv_pct(100));
 	lv_obj_add_style(charge_note, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(charge_note, &font_ui_22, 0);
+	lv_obj_set_style_text_font(charge_note, fonts_metro_line(), 0);
 	lv_label_set_text(charge_note, pmic || power_charge_limit_supported() ? tr("power_auto_off_note")
 																	   : tr("power_charge_limit_unavailable"));
 

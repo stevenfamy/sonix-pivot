@@ -32,7 +32,6 @@ lv_obj_t *bootlogopage_screen;
 #define NAME_MAX_LEN 256
 
 // The same green the language page marks its choice with.
-#define CHECK_GREEN lv_color_make(46, 194, 126)
 
 static int logo_w, logo_h;
 static const char *card_root;
@@ -167,22 +166,12 @@ static void default_cb(lv_event_t *e) {
 	paint_checks();
 }
 
-static lv_obj_t *add_check(lv_obj_t *row) {
-	lv_obj_t *mark = lv_image_create(row);
-	lv_image_set_src(mark, &icon_check);
-	lv_obj_set_style_image_recolor(mark, CHECK_GREEN, 0);
-	lv_obj_set_style_image_recolor_opa(mark, LV_OPA_COVER, 0);
-	lv_obj_align(mark, LV_ALIGN_RIGHT_MID, 0, 0);
-	lv_obj_set_hidden(mark, true);
-	return mark;
-}
-
 static lv_obj_t *add_note(lv_obj_t *parent, const char *tag) {
 	lv_obj_t *note = lv_label_create(parent);
 	lv_label_set_long_mode(note, LV_LABEL_LONG_WRAP);
 	lv_obj_set_width(note, lv_pct(100));
 	lv_obj_add_style(note, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(note, &font_ui_22, 0);
+	lv_obj_set_style_text_font(note, fonts_metro_line(), 0);
 	lv_label_set_text(note, tr(tag));
 	return note;
 }
@@ -203,12 +192,12 @@ void bootlogopage_init(gui_config_t *cfg) {
 	lv_obj_t *container = settingsrow_page(bootlogopage_screen, cfg, "bootlogo");
 
 	lv_obj_t *default_row = settingsrow_action(container, "bootlogo_default", default_cb, NULL);
-	default_check = add_check(default_row);
+	default_check = settingsrow_check(default_row);
 	add_note(container, "bootlogo_note");
 
 	for (int i = 0; i < MAX_PICTURES; i++) {
 		rows[i] = settingsrow_action(container, "", pick_cb, (void *)(intptr_t)i);
-		checks[i] = add_check(rows[i]);
+		checks[i] = settingsrow_check(rows[i]);
 		settingsrow_name_lines(rows[i], 1);
 		lv_obj_set_hidden(rows[i], true);
 	}

@@ -9,6 +9,7 @@
 #include "src/gui/shell/icons.h"
 #include "src/gui/audio/peqsettings.h"
 #include "src/gui/audio/peqautoeq.h"
+#include "src/gui/shell/metrotext.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/switcher.h"
 #include "src/gui/shell/theme.h"
@@ -57,18 +58,18 @@ static void q_text(int cent, char *out, size_t size) { snprintf(out, size, "%d,%
 // filters, naming them is presentation. Each tr() call is spelled out
 // literally because that is how the translation extractor finds the keys; a
 // key built at runtime would be invisible to it.
-static const char *type_label(int type) {
+static const char *type_tag(int type) {
 	switch (type) {
 	case PEQ_TYPE_PEAK:
-		return tr("peq_peak");
+		return "peq_peak";
 	case PEQ_TYPE_LOWSHELF:
-		return tr("peq_low_shelf");
+		return "peq_low_shelf";
 	case PEQ_TYPE_HIGHSHELF:
-		return tr("peq_high_shelf");
+		return "peq_high_shelf";
 	case PEQ_TYPE_LOWPASS:
-		return tr("peq_low_pass");
+		return "peq_low_pass";
 	case PEQ_TYPE_HIGHPASS:
-		return tr("peq_high_pass");
+		return "peq_high_pass";
 	default:
 		return "?";
 	}
@@ -180,8 +181,7 @@ static void build_graph(lv_obj_t *parent) {
 	lv_obj_t *card = lv_obj_create(parent);
 	lv_obj_set_width(card, lv_pct(100));
 	lv_obj_set_height(card, 236);
-	lv_obj_add_style(card, &theme_style_card, 0);
-	lv_obj_set_style_radius(card, 12, 0);
+	lv_obj_set_style_bg_opa(card, 0, 0);
 	lv_obj_set_style_border_width(card, 0, 0);
 	lv_obj_set_style_shadow_width(card, 0, 0);
 	lv_obj_set_style_pad_all(card, 14, 0);
@@ -256,12 +256,11 @@ static bool type_has_gain(int type) {
 	return type == PEQ_TYPE_PEAK || type == PEQ_TYPE_LOWSHELF || type == PEQ_TYPE_HIGHSHELF;
 }
 
-static void paint_pill(lv_obj_t *btn, bool on) {
-	if (!btn) {
-		return;
-	}
-	lv_obj_set_style_bg_color(btn, on ? theme()->accent : theme()->surface_pressed, 0);
-	lv_obj_set_style_text_color(lv_obj_get_child(btn, 0), on ? lv_color_white() : theme()->text_primary, 0);
+static void show_band_name(lv_obj_t *label, int band) {
+	char text[64], lower[64];
+	snprintf(text, sizeof(text), tr("peq_band"), band + 1);
+	metro_lower(text, lower, sizeof(lower));
+	lv_label_set_text(label, lower);
 }
 
 static void band_page_refresh(void) {
@@ -272,7 +271,7 @@ static void band_page_refresh(void) {
 	peq_band_t b;
 	peq_get_band(editing, &b);
 
-	lv_label_set_text_fmt(band_title, tr("peq_band"), editing + 1);
+	show_band_name(band_title, editing);
 
 	if (b.on) {
 		lv_obj_add_state(band_on_switch, LV_STATE_CHECKED);
@@ -281,7 +280,7 @@ static void band_page_refresh(void) {
 	}
 
 	for (int t = 0; t < PEQ_TYPE_COUNT; t++) {
-		paint_pill(type_pills[t], t == b.type);
+		settingsrow_pill_active(type_pills[t], t == b.type);
 	}
 
 	char text[32];
@@ -665,32 +664,14 @@ static void build_entry_layer(gui_config_t *cfg) {
 	lv_obj_set_style_text_color(lv_obj_get_child(entry_ok_btn, 0), lv_color_white(), 0);
 }
 
-// The number over a slider becomes the way into the keypad: set on a rounded
-// box of the pressed-card colour, with a margin round it a finger can find.
+// The number over a slider becomes the way into the keypad: in the accent
+// colour, with a margin round it a finger can find.
 static void entry_attach(lv_obj_t *value_label, entry_kind_t kind) {
-	lv_obj_add_style(value_label, &theme_style_card_pressed, 0);
-	lv_obj_set_style_radius(value_label, 10, 0);
-	lv_obj_set_style_pad_hor(value_label, 12, 0);
-	lv_obj_set_style_pad_ver(value_label, 4, 0);
+	lv_obj_add_style(value_label, &theme_style_accent_text, 0);
+	lv_obj_set_width(value_label, LV_SIZE_CONTENT);
 	lv_obj_set_clickable(value_label, true);
 	lv_obj_set_ext_click_area(value_label, 20);
 	lv_obj_add_event_cb(value_label, entry_open_cb, LV_EVENT_CLICKED, (void *)(intptr_t)kind);
-}
-
-static lv_obj_t *make_pill(lv_obj_t *parent, const char *text, int value) {
-	lv_obj_t *btn = lv_btn_create(parent);
-	lv_obj_set_size(btn, LV_SIZE_CONTENT, 52);
-	lv_obj_set_style_pad_hor(btn, 20, 0);
-	lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0);
-	lv_obj_set_style_shadow_width(btn, 0, 0);
-	lv_obj_set_style_border_width(btn, 0, 0);
-	lv_obj_add_event_cb(btn, type_cb, LV_EVENT_CLICKED, (void *)(intptr_t)value);
-
-	lv_obj_t *label = lv_label_create(btn);
-	lv_label_set_text(label, text); // already translated by the caller
-	lv_obj_set_style_text_font(label, &font_ui_20, 0);
-	lv_obj_center(label);
-	return btn;
 }
 
 // The round top-right buttons shared with the Music, graphic EQ and MSEB
@@ -750,36 +731,10 @@ static void build_band_page(gui_config_t *cfg) {
 
 	// Shapes as pills rather than a list: only five, mutually exclusive, and
 	// seeing the alternatives is half of making the choice.
-	lv_obj_t *shape_card = lv_obj_create(container);
-	lv_obj_set_width(shape_card, lv_pct(100));
-	lv_obj_set_height(shape_card, LV_SIZE_CONTENT);
-	lv_obj_add_style(shape_card, &theme_style_card, 0);
-	lv_obj_set_style_radius(shape_card, 12, 0);
-	lv_obj_set_style_border_width(shape_card, 0, 0);
-	lv_obj_set_style_shadow_width(shape_card, 0, 0);
-	lv_obj_set_style_pad_all(shape_card, 18, 0);
-	lv_obj_set_style_pad_row(shape_card, 14, 0);
-	lv_obj_set_scrollable(shape_card, false);
-	lv_obj_set_flex_flow(shape_card, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_flex_align(shape_card, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-
-	lv_obj_t *shape_name = lv_label_create(shape_card);
-	lv_label_set_text(shape_name, tr("peq_shape"));
-	lv_obj_add_style(shape_name, &theme_style_text, 0);
-	lv_obj_set_style_text_font(shape_name, &font_ui_24, 0);
-
-	lv_obj_t *pills = lv_obj_create(shape_card);
-	lv_obj_set_size(pills, lv_pct(100), LV_SIZE_CONTENT);
-	lv_obj_set_style_bg_opa(pills, 0, 0);
-	lv_obj_set_style_border_width(pills, 0, 0);
-	lv_obj_set_style_pad_all(pills, 0, 0);
-	lv_obj_set_style_pad_gap(pills, 10, 0);
-	lv_obj_set_scrollable(pills, false);
-	lv_obj_set_flex_flow(pills, LV_FLEX_FLOW_ROW_WRAP);
-	lv_obj_set_flex_align(pills, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START);
-
+	lv_obj_t *pills;
+	settingsrow_pills(container, "peq_shape", &pills);
 	for (int t = 0; t < PEQ_TYPE_COUNT; t++) {
-		type_pills[t] = make_pill(pills, type_label(t), t);
+		type_pills[t] = settingsrow_pill(pills, type_tag(t), t, type_cb);
 	}
 
 	settingsrow_slider(container, "peq_frequency", FREQ_STEPS, &freq_value, &freq_slider, freq_cb);
@@ -811,7 +766,7 @@ static lv_obj_t *band_values[PEQ_BANDS];
 // there would look like a reading rather than an absence.
 static void band_summary(const peq_band_t *b, char *out, size_t size) {
 	if (!b->on) {
-		snprintf(out, size, "%s", tr("peq_off"));
+		metro_lower(tr("peq_off"), out, size);
 		return;
 	}
 
@@ -819,7 +774,9 @@ static void band_summary(const peq_band_t *b, char *out, size_t size) {
 	freq_text(b->freq, freq, sizeof(freq));
 
 	if (!type_has_gain(b->type)) {
-		snprintf(out, size, "%s  %s", type_label(b->type), freq);
+		char shape[32];
+		metro_lower(tr(type_tag(b->type)), shape, sizeof(shape));
+		snprintf(out, size, "%s  %s", shape, freq);
 		return;
 	}
 
@@ -841,7 +798,7 @@ static void refresh_main_rows(void) {
 		// is not a key the language switch can retranslate on its own.
 		lv_obj_t *name = lv_obj_get_child(band_rows[i], 0);
 		if (name) {
-			lv_label_set_text_fmt(name, tr("peq_band"), i + 1);
+			show_band_name(name, i);
 		}
 
 		char text[64];
@@ -1033,11 +990,11 @@ static void refresh_theme(void) {
 		peq_band_t b;
 		peq_get_band(editing, &b);
 		for (int t = 0; t < PEQ_TYPE_COUNT; t++) {
-			paint_pill(type_pills[t], t == b.type);
+			settingsrow_pill_active(type_pills[t], t == b.type);
 		}
 	} else {
 		for (int t = 0; t < PEQ_TYPE_COUNT; t++) {
-			paint_pill(type_pills[t], false);
+			settingsrow_pill_active(type_pills[t], false);
 		}
 	}
 }

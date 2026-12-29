@@ -111,7 +111,7 @@ static void sd_refresh(void) {
 
 	sysinfo_storage_t usage;
 	if (!sysinfo_sd_usage(&usage) || !usage.present) {
-		lv_label_set_text(sd_value, tr("system_no_card"));
+		settingsrow_set_name(sd_value, "system_no_card");
 		lv_obj_set_hidden(sd_bar, true);
 		return;
 	}
@@ -235,41 +235,15 @@ static void build_sysinfo_page(gui_config_t *cfg) {
 	const char *sn = sysinfo_serial_number();
 	lv_label_set_text(serial_value, sn[0] ? sn : "\xE2\x80\x94");
 
-	// --- microSD card: value on the right, bar underneath ---
-	lv_obj_t *sd_card = lv_obj_create(container);
-	lv_obj_set_width(sd_card, lv_pct(100));
-	lv_obj_set_height(sd_card, 116);
-	lv_obj_add_style(sd_card, &theme_style_card, 0);
-	lv_obj_set_style_radius(sd_card, 12, 0);
-	lv_obj_set_style_border_width(sd_card, 0, 0);
-	lv_obj_set_style_shadow_width(sd_card, 0, 0);
-	lv_obj_set_style_pad_hor(sd_card, 20, 0);
-	lv_obj_set_style_pad_ver(sd_card, 16, 0);
-	lv_obj_set_scrollable(sd_card, false);
-	lv_obj_set_clickable(sd_card, false);
-
-	lv_obj_t *sd_name = lv_label_create(sd_card);
-	lv_label_set_text(sd_name, tr("system_sd_card"));
-	lv_obj_add_style(sd_name, &theme_style_text, 0);
-	lv_obj_set_style_text_font(sd_name, &font_ui_24, 0);
-	lv_obj_align(sd_name, LV_ALIGN_TOP_LEFT, 0, 0);
-
-	sd_value = lv_label_create(sd_card);
-	lv_obj_add_style(sd_value, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(sd_value, &font_ui_20, 0);
-	lv_obj_align(sd_value, LV_ALIGN_TOP_RIGHT, 0, 0);
-	lv_label_set_text(sd_value, "");
-
-	sd_bar = lv_bar_create(sd_card);
-	lv_obj_set_width(sd_bar, lv_pct(100));
-	lv_obj_set_height(sd_bar, 10);
-	lv_obj_align(sd_bar, LV_ALIGN_BOTTOM_MID, 0, 0);
+	// --- microSD card: a bar under the value ---
+	lv_obj_t *sd_row = info_row(container, "system_sd_card", &sd_value);
+	sd_bar = lv_bar_create(sd_row);
+	lv_obj_remove_style_all(sd_bar);
+	lv_obj_set_size(sd_bar, lv_pct(100), 6);
+	lv_obj_set_style_margin_top(sd_bar, 10, 0);
 	lv_bar_set_range(sd_bar, 0, 100);
-	lv_obj_set_style_radius(sd_bar, LV_RADIUS_CIRCLE, LV_PART_MAIN);
-	lv_obj_set_style_bg_color(sd_bar, theme()->text_secondary, LV_PART_MAIN);
-	lv_obj_set_style_bg_opa(sd_bar, LV_OPA_40, LV_PART_MAIN);
-	lv_obj_set_style_radius(sd_bar, LV_RADIUS_CIRCLE, LV_PART_INDICATOR);
-	lv_obj_set_style_bg_color(sd_bar, theme()->accent, LV_PART_INDICATOR);
+	lv_obj_add_style(sd_bar, &theme_style_slider_track, LV_PART_MAIN);
+	lv_obj_set_style_bg_opa(sd_bar, LV_OPA_COVER, LV_PART_INDICATOR);
 
 	// --- the two versions ---
 	// The system version carries the thank-you (see easteregg.c), so it stays

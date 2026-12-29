@@ -14,6 +14,8 @@ int main(void) {
 	assert(!strcmp(b, "album-interpreten"));
 	metro_lower("音乐", b, sizeof b); // non-ASCII bytes pass through untouched
 	assert(!strcmp(b, "音乐"));
+	metro_lower("Limit to 500mA", b, sizeof b); // a unit is not a word
+	assert(!strcmp(b, "limit to 500mA"));
 	metro_upper("Wi-Fi", b, sizeof b);
 	assert(!strcmp(b, "WI-FI"));
 
@@ -22,6 +24,18 @@ int main(void) {
 	assert(!strcmp(b, "édith àþ"));
 	metro_upper("Café àþ", b, sizeof b);
 	assert(!strcmp(b, "CAFÉ ÀÞ"));
+	// Czech, Polish and Russian: a letter of one parity is the capital, which
+	// way round changes along the alphabet, and Cyrillic has two rows.
+	metro_lower("Čas ŚWIATŁO Źródło Ňou ŽIVĚ", b, sizeof b);
+	assert(!strcmp(b, "čas światło źródło ňou živě"));
+	metro_lower("Включить ЁЖ Размер", b, sizeof b);
+	assert(!strcmp(b, "включить ёж размер"));
+	metro_upper("čas światło źródło ёж размер", b, sizeof b);
+	assert(!strcmp(b, "ČAS ŚWIATŁO ŹRÓDŁO ЁЖ РАЗМЕР"));
+	metro_lower("ŁaĿ ŉ İ", b, sizeof b); // and the odd ones out stay
+	assert(!strcmp(b, "łaŀ ŉ İ"));
+	metro_lower("\xC3" "AB", b, sizeof b); // half a letter takes nothing with it
+	assert(!strcmp(b, "\xC3" "Ab") || !strcmp(b, "\xC3" "ab"));
 	metro_lower("3×4", b, sizeof b); // not a letter, though it sits among them
 	assert(!strcmp(b, "3×4"));
 	metro_upper("8÷2 Straße ÿ", b, sizeof b); // ß and ÿ have no capital there

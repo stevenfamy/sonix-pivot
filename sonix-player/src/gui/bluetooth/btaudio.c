@@ -218,7 +218,7 @@ static void rebuild_codec_list(void) {
 		lv_obj_t *value = NULL;
 		settingsrow_add(codec_list, row->label, &value, codec_chosen_cb, row);
 
-		lv_label_set_text(value, in_force ? tr("in_use") : "");
+		settingsrow_set_name(value, in_force ? "in_use" : "");
 		lv_obj_set_style_text_color(value, theme()->accent, 0);
 	}
 }
@@ -287,13 +287,9 @@ static void refresh_page(void) {
 
 	char selected[BT_CODEC_MAX];
 	char codecs[BT_MAX_CODECS][BT_CODEC_MAX];
-	int count = bluetooth_get_codecs(codecs, BT_MAX_CODECS, selected, sizeof(selected));
+	bluetooth_get_codecs(codecs, BT_MAX_CODECS, selected, sizeof(selected));
 
 	lv_label_set_text(codec_value, connected && selected[0] ? selected : "--");
-
-	// Only while something is connected: the list is what the other end offers,
-	// so with nothing on the other end there is nothing behind the row.
-	settingsrow_chevron_active(codec_row, connected && count > 0);
 
 	refresh_airpods_row();
 

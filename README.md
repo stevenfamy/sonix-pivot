@@ -13,7 +13,7 @@ here, see **[FEATURES.md](FEATURES.md)**.
 > have run on a real R1. Flash at your own risk: nobody here is responsible if
 > it breaks your device.
 
-<p align="center"><img src="docs/screenshots/metro-home.png" width="200" alt="Metro home screen"> <img src="docs/screenshots/metro-lists.png" width="200" alt="Metro music lists"> <img src="docs/screenshots/metro-stats.png" width="200" alt="Metro stats"> <img src="docs/screenshots/metro-now-playing.png" width="200" alt="Metro Now Playing"> <img src="docs/screenshots/metro-now-playing-controls.png" width="200" alt="Metro Now Playing controls"> <img src="docs/screenshots/metro-quick-panel.png" width="200" alt="Metro quick panel"> <img src="docs/screenshots/metro-lock-screen.png" width="200" alt="Metro lock screen"></p>
+<p align="center"><img src="docs/screenshots/metro-home.png" width="200" alt="Metro home screen"> <img src="docs/screenshots/metro-lists.png" width="200" alt="Metro music lists"> <img src="docs/screenshots/metro-stats.png" width="200" alt="Metro stats"> <img src="docs/screenshots/metro-settings.png" width="200" alt="Metro settings"> <img src="docs/screenshots/metro-now-playing.png" width="200" alt="Metro Now Playing"> <img src="docs/screenshots/metro-now-playing-controls.png" width="200" alt="Metro Now Playing controls"> <img src="docs/screenshots/metro-quick-panel.png" width="200" alt="Metro quick panel"> <img src="docs/screenshots/metro-lock-screen.png" width="200" alt="Metro lock screen"></p>
 
 ## Credits
 
@@ -53,6 +53,12 @@ with Microsoft or HiBy.
   them. Each is one page to scroll: the listening time, a chart (a square for
   every day in **year**), and your top artists, albums and tracks. Tap a section's
   title for its top 50, or a row to open it.
+- **settings** is one page with two words, **system** and **music**: tap one or
+  swipe between them. Settings on Home opens *system*; the last word in Music and
+  the player's menu open *music*. Every option page is drawn the same way: no
+  cards or arrows, the value in grey under its name, square switches and sliders,
+  and choices as words with the chosen one lit. Date and time has one
+  **automatic** switch instead of two tabs.
 - **Page motion**, after funeOS: pages and Now Playing turn on their
   left edge, "music" and "stats" grow from their place on Home into the heading of
   their page and shrink back, and any other Home word grows and fades into its page.
@@ -115,7 +121,8 @@ and [plan](docs/superpowers/plans/2026-12-17-metro-home.md), Metro lists
 [spec](docs/superpowers/specs/2026-12-28-metro-now-playing-design.md) and
 [plan](docs/superpowers/plans/2026-12-28-metro-now-playing.md), quick panel
 and page motion [spec](docs/superpowers/specs/2026-12-29-metro-motion-design.md),
-stats [spec](docs/superpowers/specs/2026-12-29-metro-stats-design.md).
+stats [spec](docs/superpowers/specs/2026-12-29-metro-stats-design.md),
+settings [spec](docs/superpowers/specs/2026-12-29-metro-settings-design.md).
 
 ## Install
 

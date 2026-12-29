@@ -438,7 +438,6 @@ static void refresh_theme(void) {
 		lv_obj_set_style_text_color(pill_labels[i], t->text_primary, 0);
 	}
 	lv_obj_set_style_bg_color(play_btn, t->accent, 0);
-	theme_apply_slider_knob(slider);
 	paint_dots();
 	lv_obj_invalidate(drawing);
 }
@@ -544,21 +543,9 @@ void metronomepage_init(gui_config_t *cfg) {
 	lv_obj_set_style_text_font(tempo_label, &font_ui_22, 0);
 
 	slider = lv_slider_create(page);
+	settingsrow_flat_slider(slider);
 	lv_obj_set_width(slider, lv_pct(92));
-	lv_obj_set_height(slider, 8);
-	lv_obj_set_style_margin_top(slider, 22, 0);
 	lv_slider_set_range(slider, METRONOME_BPM_MIN, METRONOME_BPM_MAX);
-	lv_obj_add_style(slider, &theme_style_slider_track, LV_PART_MAIN);
-	lv_obj_set_style_radius(slider, LV_RADIUS_CIRCLE, LV_PART_INDICATOR);
-	lv_obj_add_style(slider, &theme_style_accent_bg, LV_PART_INDICATOR);
-	lv_obj_set_style_radius(slider, LV_RADIUS_CIRCLE, LV_PART_KNOB);
-	lv_obj_set_style_bg_color(slider, lv_color_white(), LV_PART_KNOB);
-	lv_obj_set_style_pad_all(slider, 8, LV_PART_KNOB);
-	lv_obj_set_style_shadow_width(slider, 8, LV_PART_KNOB);
-	lv_obj_set_style_shadow_opa(slider, LV_OPA_30, LV_PART_KNOB);
-	lv_obj_set_style_shadow_color(slider, lv_color_black(), LV_PART_KNOB);
-	lv_obj_set_style_shadow_offset_y(slider, 1, LV_PART_KNOB);
-	lv_obj_set_ext_click_area(slider, 20);
 	lv_obj_add_event_cb(slider, slider_cb, LV_EVENT_VALUE_CHANGED, NULL);
 
 	// Tap, start and stop, the bar.

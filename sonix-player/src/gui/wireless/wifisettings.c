@@ -359,19 +359,12 @@ static void add_row(lv_obj_t *parent, const wifi_network_t *net, bool with_menu)
 	}
 
 	lv_obj_t *row = lv_btn_create(parent);
+	settingsrow_plain(row);
 	lv_obj_set_width(row, lv_pct(100));
 	lv_obj_set_height(row, WIFI_ROW_H);
-	lv_obj_add_style(row, &theme_style_card, 0);
-	lv_obj_add_style(row, &theme_style_card_pressed, LV_STATE_PRESSED);
-	lv_obj_set_style_radius(row, 12, 0);
-	lv_obj_set_style_border_width(row, 0, 0);
-	lv_obj_set_style_shadow_width(row, 0, 0);
-	lv_obj_set_style_pad_hor(row, 18, 0);
 	// The button default carries vertical padding of its own, which cuts the
 	// second line of text off along the bottom edge of the row.
 	lv_obj_set_style_pad_ver(row, 0, 0);
-	lv_obj_set_event_bubble(row, true);
-	lv_obj_set_scrollable(row, false);
 	lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
 	lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 	lv_obj_set_style_pad_column(row, 14, 0);
@@ -413,9 +406,9 @@ static void add_row(lv_obj_t *parent, const wifi_network_t *net, bool with_menu)
 	// Pinned to one line's worth of height. LV_LABEL_LONG_DOT wraps first and
 	// only puts the dots at the end of the last line that fits, so an unpinned
 	// long SSID takes two lines and pushes the row's second line out of shape.
-	lv_obj_set_height(name, lv_font_get_line_height(&font_ui_24));
+	lv_obj_set_height(name, lv_font_get_line_height(fonts_metro_line()));
 	lv_obj_add_style(name, &theme_style_text, 0);
-	lv_obj_set_style_text_font(name, &font_ui_24, 0);
+	lv_obj_set_style_text_font(name, fonts_metro_line(), 0);
 
 	const char *state = NULL;
 	if (net->current) {
@@ -844,7 +837,7 @@ void wifisettings_init(gui_config_t *cfg) {
 	status_label = lv_label_create(container);
 	lv_obj_set_width(status_label, lv_pct(100));
 	lv_obj_add_style(status_label, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(status_label, &font_ui_20, 0);
+	lv_obj_set_style_text_font(status_label, fonts_metro_line(), 0);
 	lv_obj_set_style_pad_hor(status_label, 4, 0);
 	lv_label_set_long_mode(status_label, LV_LABEL_LONG_WRAP);
 

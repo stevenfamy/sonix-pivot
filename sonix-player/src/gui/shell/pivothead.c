@@ -14,9 +14,12 @@
 #define STRIP_HEIGHT 86
 #define HEAD_LEFT 22
 #define HEAD_BASELINE 134 // the line the heading stands on; its top is under the status bar
-#define PIVOT_QUIET lv_color_hex(0x6e6e6e)
+#define SWIPE_START_PX 12
+#define SWIPE_FRACTION 4 // of the width, to change the word
+#define SLIDE_MS 180
+#define HEADS 5 // music, Stats and its top 50, and the two of the settings
 
-static pivothead_t *heads[3]; // music, Stats and its top 50
+static pivothead_t *heads[HEADS];
 
 static void heading_clicked_cb(lv_event_t *e) {
 	if (player_sheet_drag_active() || switcher_back_drag_active()) return;
@@ -24,7 +27,7 @@ static void heading_clicked_cb(lv_event_t *e) {
 }
 
 void pivothead_build(pivothead_t *head, lv_obj_t *screen, gui_config_t *cfg, const char *home, int right) {
-	for (int i = 0; i < 3; i++) {
+	for (int i = 0; i < HEADS; i++) {
 		if (!heads[i]) {
 			heads[i] = head;
 			break;
@@ -100,12 +103,15 @@ void pivothead_light(pivothead_t *head, const char *const *tags, int lit, bool s
 		char text[128];
 		metro_lower(tr(tags[i]), text, sizeof text);
 		lv_label_set_text(word, text);
-		lv_obj_set_style_text_color(word, i == lit ? theme()->text_primary : PIVOT_QUIET, 0);
+		lv_obj_set_style_text_color(word, i == lit ? theme()->text_primary : PIVOTHEAD_QUIET, 0);
 	}
-	// Room after the last word, so that it too can come to the left edge.
+	// Room after the last word, so that it too can come to the left edge. Words
+	// that all fit get none, and stand still.
 	lv_obj_update_layout(strip);
-	int32_t room = lv_obj_get_width(strip) - PIVOT_LEFT - lv_obj_get_width(lv_obj_get_child(strip, count - 1));
-	lv_obj_set_style_pad_right(strip, room > 0 ? room : 0, 0);
+	lv_obj_t *last = lv_obj_get_child(strip, count - 1);
+	int32_t room = lv_obj_get_width(strip) - PIVOT_LEFT - lv_obj_get_width(last);
+	bool fit = lv_obj_get_x(last) <= room;
+	lv_obj_set_style_pad_right(strip, fit || room < 0 ? 0 : room, 0);
 	lv_obj_update_layout(strip);
 	if (lit >= 0) {
 		int32_t x = lv_obj_get_x(lv_obj_get_child(strip, lit));
@@ -113,8 +119,85 @@ void pivothead_light(pivothead_t *head, const char *const *tags, int lit, bool s
 	}
 }
 
+static bool swiped;	  // the press that is ending was one, and no tap
+static bool tracking; // a press that may be one, or is
+
+bool pivothead_swiped(void) { return swiped; }
+
+static void slide_x(void *obj, int32_t x) { lv_obj_set_style_translate_x(obj, x, 0); }
+
+void pivothead_slide(lv_obj_t *body, int from) {
+	if (tracking && swiped && from) return; // a finger may have the page again
+	lv_anim_delete(body, slide_x);
+	slide_x(body, from);
+	if (!from) return;
+	lv_anim_t a;
+	lv_anim_init(&a);
+	lv_anim_set_var(&a, body);
+	lv_anim_set_exec_cb(&a, slide_x);
+	lv_anim_set_values(&a, from, 0);
+	lv_anim_set_duration(&a, SLIDE_MS);
+	lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+	lv_anim_start(&a);
+}
+
+static void swipe_cb(lv_event_t *e) {
+	static lv_point_t start;
+	lv_indev_t *indev = lv_indev_active();
+	if (!indev) return;
+	lv_event_code_t code = lv_event_get_code(e);
+	lv_obj_t *body = lv_event_get_current_target(e);
+	pivothead_turn_t turn = (pivothead_turn_t)lv_event_get_user_data(e);
+	lv_point_t at;
+	lv_indev_get_point(indev, &at);
+	if (code == LV_EVENT_PRESSED) {
+		start = at;
+		tracking = true;
+		swiped = false;
+		if (turn(-1, false)) switcher_back_drag_drop();
+		if (turn(1, false)) player_sheet_drag_drop();
+		return;
+	}
+	if (!tracking) return;
+	int dx = at.x - start.x, dy = at.y - start.y;
+	int step = dx < 0 ? 1 : -1;
+	bool there = turn(step, false);
+	if (code == LV_EVENT_PRESSING) {
+		if (!swiped) {
+			if (lv_indev_get_scroll_obj(indev) || (LV_ABS(dy) >= SWIPE_START_PX && LV_ABS(dy) > LV_ABS(dx))) {
+				tracking = false; // a scroll
+				return;
+			}
+			if (LV_ABS(dx) < SWIPE_START_PX || LV_ABS(dx) < 2 * LV_ABS(dy)) return;
+			if (!there) {
+				tracking = false;
+				return;
+			}
+			swiped = true;
+			pageflip_finish(); // the finger has the page now
+			lv_anim_delete(body, slide_x);
+		}
+		slide_x(body, there ? dx : 0);
+		return;
+	}
+	tracking = false;
+	if (!swiped) return;
+	if (there && LV_ABS(dx) > lv_obj_get_width(body) / SWIPE_FRACTION) {
+		slide_x(body, 0);
+		turn(step, true);
+	} else {
+		pivothead_slide(body, there ? dx : 0);
+	}
+}
+
+void pivothead_swipe(lv_obj_t *body, pivothead_turn_t turn) {
+	static const lv_event_code_t codes[] = {LV_EVENT_PRESSED, LV_EVENT_PRESSING, LV_EVENT_RELEASED,
+											LV_EVENT_PRESS_LOST};
+	for (int i = 0; i < 4; i++) lv_obj_add_event_cb(body, swipe_cb, codes[i], (void *)turn);
+}
+
 static pivothead_t *on_screen(lv_obj_t *screen) {
-	for (int i = 0; screen && i < 3 && heads[i]; i++) {
+	for (int i = 0; screen && i < HEADS && heads[i]; i++) {
 		if (lv_obj_get_parent(heads[i]->strip) == screen && !lv_obj_is_hidden(heads[i]->strip)) return heads[i];
 	}
 	return NULL;

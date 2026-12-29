@@ -4,6 +4,7 @@
 // re-setting the options needs the mode the roller already has.
 #include "lvgl/src/widgets/roller/lv_roller_private.h"
 
+#include "src/gui/shell/metrotext.h"
 #include "src/system/core/config.h"
 
 #include "lvgl/lvgl.h"
@@ -254,6 +255,26 @@ static const char *convert_text(const char *shown) {
 	return now ? now : key;
 }
 
+const char LANG_LOWERCASE[] = "lowercase";
+
+// The same for a label in lowercase. The by-value index knows the texts as they
+// are written, so this walks the table; the lengths rule most of it out.
+static const char *convert_lower(const char *shown, char *out, size_t size) {
+	size_t length = strlen(shown);
+	for (int i = 0; i < from_table->count; i++) {
+		if (strlen(entry_value(from_table, i)) != length) {
+			continue;
+		}
+		metro_lower(entry_value(from_table, i), out, size);
+		const char *now = strcmp(out, shown) == 0 ? table_find(to_table, entry_key(from_table, i)) : NULL;
+		if (now) {
+			metro_lower(now, out, size);
+			return out;
+		}
+	}
+	return shown;
+}
+
 static void relabel_tree(lv_obj_t *obj) {
 	if (!obj) {
 		return;
@@ -323,9 +344,13 @@ static void relabel_tree(lv_obj_t *obj) {
 
 		const char *text = lv_label_get_text(obj);
 		if (text && text[0]) {
-			const char *now = convert_text(text);
+			char lower[1024];
+			const char *now = lv_obj_get_user_data(obj) == LANG_LOWERCASE ? convert_lower(text, lower, sizeof(lower))
+																		  : convert_text(text);
 			if (strcmp(now, text) != 0) {
 				lv_label_set_text(obj, now);
+				// For whoever chose its size by the words that were there.
+				lv_obj_send_event(obj, LV_EVENT_REFRESH, NULL);
 			}
 		}
 	}

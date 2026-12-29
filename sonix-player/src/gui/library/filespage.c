@@ -696,7 +696,11 @@ static void pick_rebuild(void) {
 	lv_obj_clean(pick_list);
 
 	const char *slash = strrchr(pick_path, '/');
-	lv_label_set_text(pick_title, strcmp(pick_path, root_path) == 0 ? tr("file_explorer") : (slash ? slash + 1 : pick_path));
+	if (strcmp(pick_path, root_path) == 0) {
+		settingsrow_set_name(pick_title, "file_explorer");
+	} else {
+		lv_label_set_text(pick_title, slash ? slash + 1 : pick_path);
+	}
 	lv_label_set_text(pick_here_label, tr(pending_op == OP_MOVE ? "files_move_here" : "files_copy_here"));
 
 	DIR *dir = opendir(pick_path);
@@ -1093,7 +1097,7 @@ static void list_scrolled_cb(lv_event_t *e) {
 // rather than the last piece of a mount point nobody chose.
 static void title_refresh(void) {
 	if (strcmp(path, root_path) == 0) {
-		lv_label_set_text(title_label, tr("file_explorer"));
+		settingsrow_set_name(title_label, "file_explorer");
 		return;
 	}
 	const char *slash = strrchr(path, '/');
@@ -1282,7 +1286,7 @@ void filespage_init(gui_config_t *cfg) {
 	lv_obj_set_hidden(pick_layer, true);
 
 	pick_title = lv_label_create(pick_layer);
-	lv_label_set_text(pick_title, tr("file_explorer"));
+	settingsrow_set_name(pick_title, "file_explorer");
 	lv_obj_add_style(pick_title, &theme_style_text, 0);
 	lv_obj_set_style_text_font(pick_title, &font_ui_24, 0);
 	lv_obj_align(pick_title, LV_ALIGN_TOP_LEFT, BACK_TITLE_X, cfg->padding + cfg->top_bar_height + 10);

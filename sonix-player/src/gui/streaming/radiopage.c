@@ -1169,7 +1169,7 @@ static void open_browse(radio_browse_t kind, const char *title) {
 	page_loading = false;
 	page_append = false;
 
-	lv_label_set_text(list_title, tr(title));
+	settingsrow_set_name(list_title, title);
 	sort_button_update();
 	list_rebuild();
 	set_message("loading");
@@ -1198,7 +1198,7 @@ static void open_stored(list_mode_t mode, const char *title) {
 	page_more = false;
 	page_loading = false;
 	page_append = false;
-	lv_label_set_text(list_title, tr(title));
+	settingsrow_set_name(list_title, title);
 	sort_button_update();
 	list_reload_stored();
 	list_rebuild();

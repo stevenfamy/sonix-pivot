@@ -268,10 +268,10 @@ static void loaded_cb(lv_event_t *e) {
 
 static lv_obj_t *make_heading(lv_obj_t *parent, const char *tag, int y) {
 	lv_obj_t *label = lv_label_create(parent);
-	lv_label_set_text(label, tr(tag));
-	lv_obj_add_style(label, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(label, &font_ui_22, 0);
-	lv_obj_set_pos(label, 4, y + 10);
+	settingsrow_set_name(label, tag);
+	lv_obj_add_style(label, &theme_style_accent_text, 0);
+	lv_obj_set_style_text_font(label, fonts_metro_line(), 0);
+	lv_obj_set_pos(label, 0, y + 10);
 	return label;
 }
 
@@ -282,7 +282,7 @@ void kblayoutpage_init(gui_config_t *cfg) {
 	lv_obj_t *container = settingsrow_page(kblayoutpage_screen, cfg, "keyboard_layout");
 	page = container;
 
-	int width = cfg->screen_width - 2 * cfg->padding;
+	int width = cfg->screen_width - 2 * SETTINGSROW_LEFT;
 
 	body = lv_obj_create(container);
 	lv_obj_set_width(body, width);
@@ -297,20 +297,15 @@ void kblayoutpage_init(gui_config_t *cfg) {
 
 	for (int i = 0; i < KB_LAYOUT_COUNT; i++) {
 		lv_obj_t *row = lv_obj_create(body);
+		settingsrow_plain(row);
 		lv_obj_set_size(row, width, ROW_HEIGHT);
 		lv_obj_set_x(row, 0);
-		lv_obj_add_style(row, &theme_style_card, 0);
-		lv_obj_set_style_radius(row, ROW_RADIUS, 0);
-		lv_obj_set_style_border_width(row, 0, 0);
-		lv_obj_set_style_shadow_width(row, 0, 0);
-		lv_obj_set_style_pad_hor(row, 20, 0);
-		lv_obj_set_scrollable(row, false);
 
 		entries[i].row = row;
 
 		entries[i].name = lv_label_create(row);
 		lv_obj_add_style(entries[i].name, &theme_style_text, 0);
-		lv_obj_set_style_text_font(entries[i].name, &font_ui_24, 0);
+		lv_obj_set_style_text_font(entries[i].name, fonts_metro_line(), 0);
 		lv_obj_align(entries[i].name, LV_ALIGN_LEFT_MID, 0, 0);
 
 		// The handle. Not a button and does nothing when tapped: it is the part

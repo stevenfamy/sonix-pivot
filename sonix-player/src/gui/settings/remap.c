@@ -12,6 +12,7 @@
 #include "lvgl/lvgl.h"
 
 #include "src/gui/fonts/fonts.h"
+#include "src/gui/shell/metrotext.h"
 #include "src/gui/shell/popover.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/switcher.h"
@@ -241,10 +242,10 @@ static keymap_button_t choosing = KEYMAP_BTN_COUNT;
 // The rows' size: the largest of row_font and the two sizes under it at which
 // every row's action fits across, all rows alike so the column reads as one
 // list. The column is as narrow as the photo leaves it: "Abbassa il volume"
-// fills an R1 row at 22 px, and with large text, or in a longer language, it
+// fills an R1 row at 24 px, and with large text, or in a longer language, it
 // would not fit at all. A name that fits at none of them is cut with dots.
 static void refresh_values(void) {
-	static const lv_font_t *const STEPS[] = {&font_ui_22, &font_ui_20, &font_ui_18};
+	const lv_font_t *const STEPS[] = {fonts_metro_line(), &font_ui_20, &font_ui_18};
 	const size_t count = sizeof(STEPS) / sizeof(STEPS[0]);
 
 	size_t step = 0;
@@ -271,7 +272,7 @@ static void refresh_values(void) {
 		if (value_labels[i]) {
 			lv_obj_set_style_text_font(value_labels[i], STEPS[step], 0);
 			lv_obj_set_height(value_labels[i], lv_font_get_line_height(STEPS[step]));
-			lv_label_set_text(value_labels[i], tr(keymap_action_name(keymap_get((keymap_button_t)i))));
+			settingsrow_set_name(value_labels[i], keymap_action_name(keymap_get((keymap_button_t)i)));
 		}
 	}
 }
@@ -286,10 +287,13 @@ static void refresh_double(void) {
 		return;
 	}
 	if (!keymap_double_enabled()) {
-		lv_label_set_text(double_value, tr("keymap_nothing"));
+		settingsrow_set_name(double_value, "keymap_nothing");
 	} else {
-		lv_label_set_text_fmt(double_value, "%s \xE2\x86\x92 %s", tr(BUTTON_NAMES[keymap_double_button()]),
-							  tr(keymap_action_name(keymap_double_action())));
+		char text[256], lower[256];
+		snprintf(text, sizeof(text), "%s \xE2\x86\x92 %s", tr(BUTTON_NAMES[keymap_double_button()]),
+				 tr(keymap_action_name(keymap_double_action())));
+		metro_lower(text, lower, sizeof(lower));
+		lv_label_set_text(double_value, lower);
 	}
 
 	if (double_done) {
@@ -358,7 +362,6 @@ static lv_obj_t *dialog_heading(lv_obj_t *parent, const char *text) {
 static lv_obj_t *dialog_pill(lv_obj_t *parent, const char *text, int value, lv_event_cb_t cb) {
 	lv_obj_t *pill = settingsrow_pill(parent, text, value, cb);
 	lv_obj_set_height(pill, 46);
-	lv_obj_set_style_pad_hor(pill, 18, 0);
 	lv_obj_set_style_text_font(lv_obj_get_child(pill, 0), &font_ui_20, 0);
 	return pill;
 }
@@ -367,7 +370,7 @@ static lv_obj_t *dialog_pills(lv_obj_t *parent) {
 	lv_obj_t *pills = lv_obj_create(parent);
 	lv_obj_remove_style_all(pills);
 	lv_obj_set_size(pills, lv_pct(100), LV_SIZE_CONTENT);
-	lv_obj_set_style_pad_gap(pills, 8, 0);
+	lv_obj_set_style_pad_column(pills, 20, 0);
 	lv_obj_set_scrollable(pills, false);
 	lv_obj_set_flex_flow(pills, LV_FLEX_FLOW_ROW_WRAP);
 	return pills;
@@ -449,32 +452,26 @@ static void build_double_dialog(gui_config_t *cfg, const hit_t *hits, int hit_co
 // The row, in the free space under the last button's row.
 static void build_double_row(gui_config_t *cfg, int x, int y, int w) {
 	lv_obj_t *row = lv_btn_create(remap_screen);
+	settingsrow_plain(row);
 	lv_obj_set_pos(row, x, y);
-	lv_obj_set_size(row, w, LV_SIZE_CONTENT);
-	lv_obj_add_style(row, &theme_style_card, 0);
-	lv_obj_add_style(row, &theme_style_card_pressed, LV_STATE_PRESSED);
-	lv_obj_set_style_radius(row, 10, 0);
-	lv_obj_set_style_border_width(row, 0, 0);
-	lv_obj_set_style_shadow_width(row, 0, 0);
+	lv_obj_set_width(row, w);
 	lv_obj_set_style_pad_hor(row, 14, 0);
-	lv_obj_set_style_pad_ver(row, 10, 0);
 	lv_obj_set_style_pad_row(row, 2, 0);
-	lv_obj_set_scrollable(row, false);
 	lv_obj_set_flex_flow(row, LV_FLEX_FLOW_COLUMN);
 	lv_obj_add_event_cb(row, double_open_cb, LV_EVENT_CLICKED, NULL);
 
 	lv_obj_t *name = lv_label_create(row);
-	lv_label_set_text(name, tr("remap_double_click"));
+	settingsrow_set_name(name, "remap_double_click");
 	lv_label_set_long_mode(name, LV_LABEL_LONG_DOT);
 	lv_obj_set_width(name, lv_pct(100));
 	lv_obj_add_style(name, &theme_style_text, 0);
-	lv_obj_set_style_text_font(name, &font_ui_22, 0);
+	lv_obj_set_style_text_font(name, fonts_metro_line(), 0);
 
 	double_value = lv_label_create(row);
 	lv_label_set_long_mode(double_value, LV_LABEL_LONG_WRAP);
 	lv_obj_set_width(double_value, lv_pct(100));
 	lv_obj_add_style(double_value, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(double_value, &font_ui_18, 0);
+	lv_obj_set_style_text_font(double_value, fonts_metro_line(), 0);
 	(void)cfg;
 }
 
@@ -575,15 +572,11 @@ static void build_side(side_t *side, gui_config_t *cfg) {
 		// 260-pixel target is easier to hit than an 86-pixel one.
 		lv_obj_t *row = lv_btn_create(remap_screen);
 		rows[hit->button] = row;
+		settingsrow_plain(row);
 		lv_obj_set_pos(row, col_x, centre - row_h / 2);
 		lv_obj_set_size(row, col_w, row_h);
-		lv_obj_add_style(row, &theme_style_card, 0);
-		lv_obj_add_style(row, &theme_style_card_pressed, LV_STATE_PRESSED);
-		lv_obj_set_style_radius(row, 10, 0);
-		lv_obj_set_style_border_width(row, 0, 0);
-		lv_obj_set_style_shadow_width(row, 0, 0);
+		lv_obj_set_style_pad_ver(row, 0, 0);
 		lv_obj_set_style_pad_hor(row, 14, 0);
-		lv_obj_set_scrollable(row, false);
 		lv_obj_add_event_cb(row, pick_clicked_cb, LV_EVENT_CLICKED, (void *)(intptr_t)hit->button);
 
 		lv_obj_t *value = lv_label_create(row);
@@ -638,7 +631,7 @@ void remap_init(gui_config_t *cfg) {
 	settingsrow_title_corner_slots(title, cfg, 0);
 
 	row_h = one_flank ? R1_ROW_H : ROW_H;
-	row_font = one_flank ? &font_ui_22 : &font_ui_20;
+	row_font = one_flank ? fonts_metro_line() : &font_ui_20;
 	// The size refresh_values() settles on depends on the text size.
 	fonts_register_change(refresh_values);
 

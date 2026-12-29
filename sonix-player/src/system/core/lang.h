@@ -59,6 +59,10 @@ void lang_init(const char *dir);
 // pointer stays valid until the language changes.
 const char *tr(const char *text);
 
+// A label showing a translation in lowercase carries this as its user data, for
+// lang_set() to recognise the text and to write the new one the same way.
+extern const char LANG_LOWERCASE[];
+
 // Which language is loaded ("Italiano", "English", ...).
 const char *lang_current(void);
 

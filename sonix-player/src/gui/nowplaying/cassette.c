@@ -642,8 +642,7 @@ static void option_changed(lv_event_t *e) {
 
 static void add_option_toggle(lv_obj_t *panel, cassette_option_t *option) {
 	lv_obj_t *toggle;
-	lv_obj_t *card = settingsrow_toggle(panel, option->label, &toggle, NULL);
-	lv_obj_set_height(card, 76);
+	settingsrow_toggle(panel, option->label, &toggle, NULL);
 	option->enabled = config_get_bool("visualiser", option->key, option->enabled);
 	if (option->enabled) {
 		lv_obj_add_state(toggle, LV_STATE_CHECKED);

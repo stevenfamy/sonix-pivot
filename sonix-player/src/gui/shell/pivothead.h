@@ -10,7 +10,10 @@
 
 // The top of a Metro page with sections: its name in very large type, which is
 // also the way back in place of the ring, and under it the words of the
-// sections, one of them lit. The music page and Stats have one.
+// sections, one of them lit. The music page, Stats and the settings have one.
+
+// The words that are not lit.
+#define PIVOTHEAD_QUIET lv_color_hex(0x6e6e6e)
 
 // Down to where the page's own content starts, from settingsrow_content_top().
 #define PIVOTHEAD_HEIGHT 104
@@ -36,6 +39,20 @@ void pivothead_add_word(pivothead_t *head, lv_event_cb_t clicked, void *user);
 
 // Writes the words, from their language tags, and brings `lit` to the left edge.
 void pivothead_light(pivothead_t *head, const char *const *tags, int lit, bool slide);
+
+// Lets a sideways drag on `body`, the scrolling part of a page, change the word.
+// Called after the body has its other gestures. The body follows the finger;
+// turn(1) and turn(-1) change to the next word or the one before when `now`, and
+// say in either case whether there is one. Where there is none the swipes of
+// every other page are left alone: back, and the player.
+typedef bool (*pivothead_turn_t)(int step, bool now);
+void pivothead_swipe(lv_obj_t *body, pivothead_turn_t turn);
+
+// Whether the press that is ending was such a drag, and no tap.
+bool pivothead_swiped(void);
+
+// Moves a body in from `from` pixels to the side; 0 puts it where it belongs.
+void pivothead_slide(lv_obj_t *body, int from);
 
 // Whether `screen` has a heading on show, and where that and the rows of the
 // words are, for the motion between it and Home (pageflip.h). Each may be NULL.

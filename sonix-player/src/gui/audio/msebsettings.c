@@ -53,10 +53,7 @@ static void refresh_range_buttons(void) {
 		if (!range_buttons[i]) {
 			continue;
 		}
-		bool on = RANGE_VALUES[i] == active;
-		lv_obj_set_style_bg_color(range_buttons[i], on ? theme()->accent : theme()->surface_pressed, 0);
-		lv_obj_set_style_text_color(lv_obj_get_child(range_buttons[i], 0),
-									on ? lv_color_white() : theme()->text_primary, 0);
+		settingsrow_pill_active(range_buttons[i], RANGE_VALUES[i] == active);
 	}
 }
 
@@ -67,25 +64,6 @@ static void range_pick_cb(lv_event_t *e) {
 	if (reload_cb) {
 		reload_cb(); // the sliders' ends just moved
 	}
-}
-
-static lv_obj_t *make_range_pill(lv_obj_t *parent, const char *text, int range) {
-	lv_obj_t *btn = lv_btn_create(parent);
-	lv_obj_set_size(btn, LV_SIZE_CONTENT, 64);
-	// Tight, because "-100 +100" is a wide label and all three have to fit
-	// the card without the last one running off its right edge.
-	lv_obj_set_style_pad_hor(btn, 10, 0);
-	lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0); // the Adwaita pill, like the clock position
-	lv_obj_set_style_shadow_width(btn, 0, 0);
-	lv_obj_set_style_border_width(btn, 0, 0);
-	lv_obj_add_event_cb(btn, range_pick_cb, LV_EVENT_CLICKED, (void *)(intptr_t)range);
-
-	lv_obj_t *label = lv_label_create(btn);
-	lv_label_set_text(label, text);
-	lv_obj_set_style_text_font(label, &font_ui_22, 0);
-	lv_obj_center(label);
-
-	return btn;
 }
 
 // ---------------------------------------------------------------------------
@@ -159,13 +137,8 @@ static bool add_preset_row(const char *name, void *user) {
 	}
 
 	lv_obj_t *row = lv_btn_create(list_container);
+	settingsrow_plain(row);
 	lv_obj_set_size(row, lv_pct(100), 84);
-	lv_obj_add_style(row, &theme_style_card, 0);
-	lv_obj_add_style(row, &theme_style_card_pressed, LV_STATE_PRESSED);
-	lv_obj_set_style_radius(row, 12, 0);
-	lv_obj_set_style_border_width(row, 0, 0);
-	lv_obj_set_style_shadow_width(row, 0, 0);
-	lv_obj_set_style_pad_hor(row, 16, 0);
 	lv_obj_set_style_pad_column(row, 14, 0);
 	lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
 	lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
@@ -182,10 +155,10 @@ static bool add_preset_row(const char *name, void *user) {
 	lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
 	lv_obj_set_flex_grow(label, 1);
 	lv_obj_add_style(label, &theme_style_text, 0);
-	lv_obj_set_style_text_font(label, &font_ui_24, 0);
+	lv_obj_set_style_text_font(label, fonts_metro_line(), 0);
 	// Two lines at most, the second ending in an ellipsis.
 	lv_obj_set_style_max_height(label,
-								2 * lv_font_get_line_height(&font_ui_24) +
+								2 * lv_font_get_line_height(fonts_metro_line()) +
 									lv_obj_get_style_text_line_space(label, LV_PART_MAIN),
 								0);
 
@@ -340,7 +313,7 @@ static void build_list_page(gui_config_t *cfg) {
 	lv_label_set_text(list_empty, tr("no_saved_presets"));
 	lv_obj_set_style_text_align(list_empty, LV_TEXT_ALIGN_CENTER, 0);
 	lv_obj_add_style(list_empty, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(list_empty, &font_ui_24, 0);
+	lv_obj_set_style_text_font(list_empty, fonts_metro_line(), 0);
 	lv_obj_align(list_empty, LV_ALIGN_TOP_MID, 0, settingsrow_content_top(cfg) + 100);
 	lv_obj_set_hidden(list_empty, true);
 
@@ -356,39 +329,11 @@ void msebsettings_init(gui_config_t *cfg) {
 	settingsrow_action(container, "save_preset", open_name_dialog_cb, NULL);
 	settingsrow_add(container, "load_preset", NULL, open_preset_list_cb, NULL);
 
-	// The slider travel, as pills: the same shape the clock position uses.
-	lv_obj_t *card = lv_obj_create(container);
-	lv_obj_set_width(card, lv_pct(100));
-	lv_obj_set_height(card, LV_SIZE_CONTENT);
-	lv_obj_add_style(card, &theme_style_card, 0);
-	lv_obj_set_style_radius(card, 12, 0);
-	lv_obj_set_style_border_width(card, 0, 0);
-	lv_obj_set_style_shadow_width(card, 0, 0);
-	lv_obj_set_style_pad_all(card, 16, 0);
-	lv_obj_set_style_pad_row(card, 12, 0);
-	lv_obj_set_scrollable(card, false);
-	lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_flex_align(card, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-
-	lv_obj_t *title = lv_label_create(card);
-	lv_label_set_text(title, tr("mseb_change_range"));
-	lv_obj_add_style(title, &theme_style_text, 0);
-	lv_obj_set_style_text_font(title, &font_ui_24, 0);
-
-	lv_obj_t *pills = lv_obj_create(card);
-	lv_obj_set_width(pills, lv_pct(100));
-	lv_obj_set_height(pills, LV_SIZE_CONTENT);
-	lv_obj_set_style_bg_opa(pills, 0, 0);
-	lv_obj_set_style_border_width(pills, 0, 0);
-	lv_obj_set_style_pad_all(pills, 0, 0);
-	lv_obj_set_style_pad_column(pills, 8, 0);
-	lv_obj_set_scrollable(pills, false);
-	lv_obj_set_flex_flow(pills, LV_FLEX_FLOW_ROW);
-	lv_obj_set_flex_align(pills, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-
-	range_buttons[0] = make_range_pill(pills, "-20 +20", 20);
-	range_buttons[1] = make_range_pill(pills, "-40 +40", 40);
-	range_buttons[2] = make_range_pill(pills, "-100 +100", 100);
+	lv_obj_t *pills;
+	settingsrow_pills(container, "mseb_change_range", &pills);
+	range_buttons[0] = settingsrow_pill_text(pills, "-20 +20", 20, range_pick_cb);
+	range_buttons[1] = settingsrow_pill_text(pills, "-40 +40", 40, range_pick_cb);
+	range_buttons[2] = settingsrow_pill_text(pills, "-100 +100", 100, range_pick_cb);
 	refresh_range_buttons();
 
 	build_list_page(cfg);

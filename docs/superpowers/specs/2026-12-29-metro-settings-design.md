@@ -1,0 +1,68 @@
+# Metro settings
+
+Status: approved (design B, chosen from three drawings)
+
+## Why
+
+Settings is the last big part of the player that still looks like the old
+one: rounded grey cards, chevrons, round switches and sliders, a small title.
+Home, music, Stats, Now Playing, the lock screen and the panel are all flat
+black pages with light type.
+
+## What it is
+
+**One settings page, two words.** The heading "settings" is the way back, as
+on the music page and Stats. Under it stand *system* and *music*; a swipe or a
+tap changes between them. Settings on Home opens *system*; the word at the end
+of the music strip, and the player's menu, open *music*. Going back leads to
+wherever the page was opened from, whichever word is showing.
+
+- **system**: plain names, each with a small grey line saying what is inside
+  or how it is set. No groups.
+- **music**: one scrolling list in its six groups, the group names in the
+  accent colour. A row that leads to something that can be off says "on" or
+  "off" under its name (it was a green chevron).
+
+**Flat rows everywhere.** `settingsrow.c` draws the rows of some 77 pages, so
+the look changes there once:
+
+- no card, no chevron; the name in 32 px light type, 24 px when it is too long
+  for one line, wrapping if it still is;
+- the value under the name in grey, not beside it; values and notes in 24 px
+  light type, 26 px with large text;
+- a square outlined switch with a bar for a knob, filled with the accent when
+  on, and "on" or "off" under the name;
+- a thin square slider with a bar for a knob;
+- choices are words, the chosen one lit, instead of pills;
+- in a list of choices, a white tick on the one in use;
+- names and titles in lowercase. Names that are somebody's own (a preset, a
+  network, a file) are left as they are.
+
+Option pages keep the back ring and get their title in the same light type.
+Pages under Settings that drew a card of their own use the shared row shell.
+
+## Approaches
+
+- A, groups as words (*personal, controls, device*): short lists, but two
+  separate settings pages and six words to swipe through for music.
+- **B, system and music as the two words: chosen.** One place for both.
+- C, only the rows change: least work, but the pages keep the small title.
+
+## Calls made while building
+
+- The two words stay two screens. Every place that opens, refreshes or guards
+  one of them keeps working, and changing the word swaps the screen without
+  touching the history.
+- The swipe is the one from Stats, moved to `pivothead.c` for both.
+- Lowercase and languages: a language change finds a label's tag from its
+  text. Labels lowered here carry a mark, and `lang.c` matches those without
+  regard to case.
+- The lines under the system names are built from words that are already
+  translated; no new tags.
+- Lowercase covers the alphabets of every language on the player: Latin with
+  its accents, Czech and Polish letters, and Cyrillic. The capital of a unit
+  (500mA) stays.
+- Date and time: the two tabs became one switch, *automatic*, with the wheels
+  under it, dimmed while it is on.
+- Lists outside settings that draw their own cards (podcasts, audiobooks,
+  files, the pop-ups) are not part of this.

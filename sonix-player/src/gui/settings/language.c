@@ -4,6 +4,7 @@
 #include "src/gui/shell/icons.h"
 #include "src/gui/shell/keyboard.h"
 #include "src/gui/shell/setupwifi.h"
+#include "src/gui/shell/metrotext.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/switcher.h"
 #include "src/gui/shell/theme.h"
@@ -22,7 +23,6 @@ lv_obj_t *language_screen;
 #define MAX_LANGUAGES 16
 
 // The same green the settings rows use to mark a page whose feature is on.
-#define CHECK_GREEN lv_color_make(46, 194, 126)
 
 // One entry, drawn twice: once in the settings page and once in the first-boot
 // panel. Both lists exist from startup, so both have to be repainted when the
@@ -62,11 +62,13 @@ static void refresh_titles(void) {
 	char text[128];
 	language_label(text, sizeof(text));
 
+	char lower[128];
+	metro_lower(text, lower, sizeof(lower));
 	if (menu_label) {
-		lv_label_set_text(menu_label, text);
+		lv_label_set_text(menu_label, lower);
 	}
 	if (page_title) {
-		lv_label_set_text(page_title, text);
+		lv_label_set_text(page_title, lower);
 	}
 	if (panel_title) {
 		lv_label_set_text(panel_title, text);
@@ -77,8 +79,7 @@ void language_bind_menu_row(lv_obj_t *row) {
 	if (!row) {
 		return;
 	}
-	// The row's name is the first label in it; the value and the chevron come
-	// after, and this row has neither.
+	// The row's name is the first label in it.
 	uint32_t count = lv_obj_get_child_count(row);
 	for (uint32_t i = 0; i < count; i++) {
 		lv_obj_t *child = lv_obj_get_child(row, (int32_t)i);
@@ -127,20 +128,9 @@ static void pick_cb(lv_event_t *e) {
 	refresh_titles();
 }
 
-// A row that marks itself instead of leading somewhere. settingsrow_action
-// gives the row without the chevron (a chevron would promise a page that does
-// not exist), and the tick goes where the chevron would have been, so a
-// language that is chosen and one that is not sit on the same grid.
+// A row that marks itself instead of leading somewhere.
 static lv_obj_t *make_row(lv_obj_t *parent, const char *name, int index) {
-	lv_obj_t *row = settingsrow_action(parent, name, pick_cb, (void *)(intptr_t)index);
-
-	lv_obj_t *mark = lv_image_create(row);
-	lv_image_set_src(mark, &icon_check);
-	lv_obj_set_style_image_recolor(mark, CHECK_GREEN, 0);
-	lv_obj_set_style_image_recolor_opa(mark, LV_OPA_COVER, 0);
-	lv_obj_align(mark, LV_ALIGN_RIGHT_MID, 0, 0);
-	lv_obj_set_hidden(mark, true);
-	return mark;
+	return settingsrow_check(settingsrow_action(parent, name, pick_cb, (void *)(intptr_t)index));
 }
 
 // ---------------------------------------------------------------------------

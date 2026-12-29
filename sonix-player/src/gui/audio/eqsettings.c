@@ -122,13 +122,8 @@ static bool add_preset_row(const char *name, void *user) {
 	}
 
 	lv_obj_t *row = lv_btn_create(list_container);
+	settingsrow_plain(row);
 	lv_obj_set_size(row, lv_pct(100), 84);
-	lv_obj_add_style(row, &theme_style_card, 0);
-	lv_obj_add_style(row, &theme_style_card_pressed, LV_STATE_PRESSED);
-	lv_obj_set_style_radius(row, 12, 0);
-	lv_obj_set_style_border_width(row, 0, 0);
-	lv_obj_set_style_shadow_width(row, 0, 0);
-	lv_obj_set_style_pad_hor(row, 16, 0);
 	lv_obj_set_style_pad_column(row, 14, 0);
 	lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
 	lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
@@ -145,10 +140,10 @@ static bool add_preset_row(const char *name, void *user) {
 	lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
 	lv_obj_set_flex_grow(label, 1);
 	lv_obj_add_style(label, &theme_style_text, 0);
-	lv_obj_set_style_text_font(label, &font_ui_24, 0);
+	lv_obj_set_style_text_font(label, fonts_metro_line(), 0);
 	// Two lines at most, the second ending in an ellipsis.
 	lv_obj_set_style_max_height(label,
-								2 * lv_font_get_line_height(&font_ui_24) +
+								2 * lv_font_get_line_height(fonts_metro_line()) +
 									lv_obj_get_style_text_line_space(label, LV_PART_MAIN),
 								0);
 
@@ -187,7 +182,7 @@ static void rebuild(void) {
 		lv_label_set_long_mode(empty, LV_LABEL_LONG_WRAP);
 		lv_obj_set_width(empty, lv_pct(100));
 		lv_obj_add_style(empty, &theme_style_text_dim, 0);
-		lv_obj_set_style_text_font(empty, &font_ui_22, 0);
+		lv_obj_set_style_text_font(empty, fonts_metro_line(), 0);
 	}
 
 	settingsrow_heading(list_container, "eq_default_presets");

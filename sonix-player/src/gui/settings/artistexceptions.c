@@ -57,16 +57,9 @@ static void rebuild(void) {
 	lv_obj_clean(list);
 	for (int i = 0; i < name_count; i++) {
 		lv_obj_t *row = lv_obj_create(list);
+		settingsrow_plain(row);
 		lv_obj_set_size(row, lv_pct(100), 84);
-		lv_obj_add_style(row, &theme_style_card, 0);
-		lv_obj_set_style_radius(row, 12, 0);
-		lv_obj_set_style_border_width(row, 0, 0);
-		lv_obj_set_style_shadow_width(row, 0, 0);
-		lv_obj_set_style_pad_left(row, 20, 0);
-		lv_obj_set_style_pad_right(row, 8, 0);
 		lv_obj_set_style_pad_ver(row, 0, 0);
-		lv_obj_set_scrollable(row, false);
-		lv_obj_set_event_bubble(row, true);
 		lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
 		lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
@@ -75,7 +68,7 @@ static void rebuild(void) {
 		lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
 		lv_obj_set_flex_grow(label, 1);
 		lv_obj_add_style(label, &theme_style_text, 0);
-		lv_obj_set_style_text_font(label, &font_ui_24, 0);
+		lv_obj_set_style_text_font(label, fonts_metro_line(), 0);
 
 		lv_obj_t *del = lv_btn_create(row);
 		lv_obj_set_size(del, 64, 64);
@@ -195,7 +188,7 @@ void artistexceptions_init(gui_config_t *cfg, void (*changed)(void)) {
 	lv_label_set_long_mode(note, LV_LABEL_LONG_WRAP);
 	lv_obj_set_width(note, lv_pct(100));
 	lv_obj_add_style(note, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(note, &font_ui_22, 0);
+	lv_obj_set_style_text_font(note, fonts_metro_line(), 0);
 	lv_label_set_text(note, tr("artistexceptions_note"));
 
 	list = lv_obj_create(container);
@@ -210,7 +203,7 @@ void artistexceptions_init(gui_config_t *cfg, void (*changed)(void)) {
 	lv_obj_set_width(empty_label, lv_pct(100));
 	lv_obj_set_style_text_align(empty_label, LV_TEXT_ALIGN_CENTER, 0);
 	lv_obj_add_style(empty_label, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(empty_label, &font_ui_24, 0);
+	lv_obj_set_style_text_font(empty_label, fonts_metro_line(), 0);
 	lv_obj_set_style_pad_top(empty_label, 40, 0);
 	lv_label_set_text(empty_label, tr("artistexceptions_empty"));
 

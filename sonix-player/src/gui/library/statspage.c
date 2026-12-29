@@ -45,9 +45,6 @@ lv_obj_t *statspage_screen, *statslist_screen;
 #define YEAR_CELL_SIZE 13
 #define YEAR_LABEL_HEIGHT 24
 #define YEAR_HALF_HEIGHT (YEAR_LABEL_HEIGHT + 7 * YEAR_CELL_PITCH + 10)
-#define SWIPE_START_PX 12
-#define SWIPE_FRACTION 4 // of the width, to change the period
-#define SLIDE_MS 180
 #define LOADING_AFTER_MS 400 // a quick read shows no word about it
 
 static pivothead_t heads[2];
@@ -63,8 +60,6 @@ static bool busy, dirty;
 static bool changing_period = true; // the page is blank until it has been read
 static uint32_t changed_at;
 static int slide_from; // the side the new period comes in from, -1, 0 or 1
-static bool swiped;	   // the press that is ending was one, and no tap
-static bool tracking;  // a press that may be one, or is
 static uint32_t last_refresh, session_checked, art_checked;
 static const char *const period_tags[] = {"stats_week", "stats_month", "stats_year", "stats_all"};
 static const char *const kind_tags[] = {"artists", "albums", "search_tracks_2"};
@@ -185,7 +180,7 @@ static lv_obj_t *box(lv_obj_t *parent, int x, int y, int w, int h) {
 	return obj;
 }
 // A tap on something in the page, and not the end of a swipe.
-static bool tapped(void) { return !swiped && !player_sheet_drag_active() && !switcher_back_drag_active(); }
+static bool tapped(void) { return !pivothead_swiped() && !player_sheet_drag_active() && !switcher_back_drag_active(); }
 static void release_row(int i) {
 	stats_row_t *r = &rows[i];
 	coverloader_release(COVERLOADER_STATS_BASE + i);
@@ -471,22 +466,6 @@ static void layout_overview(void) {
 	lv_obj_set_y(extents[0], y - SECTION_GAP + edge_padding - 1);
 }
 
-static void slide_x(void *obj, int32_t x) { lv_obj_set_style_translate_x(obj, x, 0); }
-static void slide(lv_obj_t *body, int from) {
-	lv_anim_delete(body, slide_x);
-	slide_x(body, from);
-	if (!from)
-		return;
-	lv_anim_t a;
-	lv_anim_init(&a);
-	lv_anim_set_var(&a, body);
-	lv_anim_set_exec_cb(&a, slide_x);
-	lv_anim_set_values(&a, from, 0);
-	lv_anim_set_duration(&a, SLIDE_MS);
-	lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
-	lv_anim_start(&a);
-}
-
 static void paint(void) {
 	if (!data || data->period != period)
 		return;
@@ -532,8 +511,8 @@ static void paint(void) {
 		lv_obj_readjust_scroll(bodies[p], LV_ANIM_OFF);
 		lv_obj_set_scrollbar_mode(bodies[p], LV_SCROLLBAR_MODE_AUTO);
 	}
-	if (was_changing && slide_from && !(tracking && swiped)) // a finger may have the page again
-		slide(bodies[page()], slide_from * page_width / 3);
+	if (was_changing && slide_from)
+		pivothead_slide(bodies[page()], slide_from * page_width / 3);
 	slide_from = 0;
 }
 static int local_day(time_t now) {
@@ -619,7 +598,7 @@ static void tick(lv_timer_t *timer) {
 		}
 	}
 	if (changing_period && lv_tick_elaps(changed_at) > LOADING_AFTER_MS && lv_obj_is_hidden(empty[page()])) {
-		slide_x(bodies[page()], 0);
+		pivothead_slide(bodies[page()], 0);
 		lv_label_set_text(empty[page()], tr("stats_loading"));
 		lv_obj_set_y(empty[page()], page() ? LIST_TOP : 0);
 		lv_obj_set_hidden(empty[page()], false);
@@ -677,59 +656,12 @@ static void word_clicked(lv_event_t *e) {
 		return;
 	choose((stats_period_t)(intptr_t)lv_event_get_user_data(e));
 }
-// Sideways on the page is the next period or the one before. At the ends the
-// swipes of every other page are left alone: back, and the player.
-static void swiped_cb(lv_event_t *e) {
-	static lv_point_t start;
-	lv_indev_t *indev = lv_indev_active();
-	if (!indev)
-		return;
-	lv_event_code_t code = lv_event_get_code(e);
-	lv_obj_t *body = lv_event_get_current_target(e);
-	lv_point_t at;
-	lv_indev_get_point(indev, &at);
-	if (code == LV_EVENT_PRESSED) {
-		start = at;
-		tracking = true;
-		swiped = false;
-		if (period != STATS_WEEK)
-			switcher_back_drag_drop();
-		if (period != STATS_ALL)
-			player_sheet_drag_drop();
-		return;
-	}
-	if (!tracking)
-		return;
-	int dx = at.x - start.x, dy = at.y - start.y;
-	int to = (int)period + (dx < 0 ? 1 : -1);
+static bool turn(int step, bool now) {
+	int to = (int)period + step;
 	bool there = to >= STATS_WEEK && to <= STATS_ALL;
-	if (code == LV_EVENT_PRESSING) {
-		if (!swiped) {
-			if (lv_indev_get_scroll_obj(indev) || (LV_ABS(dy) >= SWIPE_START_PX && LV_ABS(dy) > LV_ABS(dx))) {
-				tracking = false; // a scroll
-				return;
-			}
-			if (LV_ABS(dx) < SWIPE_START_PX || LV_ABS(dx) < 2 * LV_ABS(dy))
-				return;
-			if (!there) {
-				tracking = false;
-				return;
-			}
-			swiped = true;
-			pageflip_finish(); // the finger has the page now
-			lv_anim_delete(body, slide_x);
-		}
-		slide_x(body, there ? dx : 0);
-		return;
-	}
-	tracking = false;
-	if (!swiped)
-		return;
-	if (there && LV_ABS(dx) > page_width / SWIPE_FRACTION) {
+	if (there && now)
 		choose((stats_period_t)to);
-		slide_x(body, 0);
-	} else
-		slide(body, there ? dx : 0);
+	return there;
 }
 static void see_all(lv_event_t *e) {
 	if (!tapped())
@@ -778,7 +710,7 @@ static void unload_start(lv_event_t *e) {
 	for (int i = 0; i < STATS_ROWS; i++)
 		release_row(i);
 	for (int p = 0; p < 2; p++)
-		slide(bodies[p], 0);
+		pivothead_slide(bodies[p], 0);
 }
 // From Home or More it starts at the top; back from a list, where it was left.
 static void unloaded(lv_event_t *e) {
@@ -817,10 +749,7 @@ void statspage_init(gui_config_t *cfg) {
 		// Last, as it takes back what the first two have begun.
 		switcher_attach_back_gesture(body);
 		player_sheet_attach_drag(body, true);
-		lv_obj_add_event_cb(body, swiped_cb, LV_EVENT_PRESSED, NULL);
-		lv_obj_add_event_cb(body, swiped_cb, LV_EVENT_PRESSING, NULL);
-		lv_obj_add_event_cb(body, swiped_cb, LV_EVENT_RELEASED, NULL);
-		lv_obj_add_event_cb(body, swiped_cb, LV_EVENT_PRESS_LOST, NULL);
+		pivothead_swipe(body, turn);
 		lv_obj_add_event_cb(screens[p], loaded, LV_EVENT_SCREEN_LOADED, NULL);
 		lv_obj_add_event_cb(screens[p], unload_start, LV_EVENT_SCREEN_UNLOAD_START, NULL);
 		lv_obj_add_event_cb(screens[p], unloaded, LV_EVENT_SCREEN_UNLOADED, NULL);

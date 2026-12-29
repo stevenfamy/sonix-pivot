@@ -89,7 +89,7 @@ static char *readable_text(const char *text) {
 
 static void show_list(void) {
 	previewing = -1;
-	lv_label_set_text(title_label, tr("lyrics_results"));
+	settingsrow_set_name(title_label, "lyrics_results");
 	lv_obj_set_hidden(preview, true);
 	lv_obj_set_hidden(apply_bar, true);
 	lv_obj_set_hidden(list, false);

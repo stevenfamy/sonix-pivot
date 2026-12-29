@@ -10,6 +10,7 @@
 #include "src/gui/shell/confirm.h"
 #include "src/gui/settings/devoptions.h"
 #include "src/gui/settings/language.h"
+#include "src/gui/settings/musicsettings.h"
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/settings/kblayoutpage.h"
 #include "src/gui/shell/keyboard.h"
@@ -17,6 +18,9 @@
 #include "src/gui/settings/powersettings.h"
 #include "src/gui/settings/remap.h"
 #include "src/gui/settings/screensaver.h"
+#include "src/gui/shell/metrotext.h"
+#include "src/gui/shell/pivothead.h"
+#include "src/gui/shell/quickpanel.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/switcher.h"
 #include "src/gui/settings/systempage.h"
@@ -179,7 +183,7 @@ static void screen_off_changed_cb(lv_event_t *e) {
 	config_set_int("power", "screen_off_seconds", SCREEN_OFF[index].seconds);
 	config_save();
 	settings_apply_screen_off();
-	lv_label_set_text(screen_off_value, tr(SCREEN_OFF[index].label));
+	settingsrow_set_name(screen_off_value, SCREEN_OFF[index].label);
 }
 
 // The dimmest backlight level on the slider: 0 would put the backlight out.
@@ -223,71 +227,12 @@ static void screensettings_loaded_cb(lv_event_t *e) {
 	brightness_show_value(value, max);
 }
 
-// The slider's fill re-reads the palette after a theme/accent change.
-static void refresh_brightness_slider(void) {
-	if (brightness_slider) {
-		lv_obj_set_style_bg_color(brightness_slider, theme()->accent, LV_PART_INDICATOR);
-		lv_obj_set_style_bg_color(brightness_slider, theme()->text_secondary, LV_PART_MAIN);
-	}
-}
-
 static void build_screen_page(gui_config_t *cfg) {
 	screensettings_screen = lv_obj_create(NULL);
 	lv_obj_t *container = settingsrow_page(screensettings_screen, cfg, "settings_screen");
 
-	// The brightness card: name up top, the current percent on the right, a
-	// full-width slider underneath.
-	lv_obj_t *card = lv_obj_create(container);
-	lv_obj_set_width(card, lv_pct(100));
-	lv_obj_set_height(card, 140);
-	lv_obj_add_style(card, &theme_style_card, 0);
-	lv_obj_set_style_radius(card, 12, 0);
-	lv_obj_set_style_border_width(card, 0, 0);
-	lv_obj_set_style_shadow_width(card, 0, 0);
-	lv_obj_set_style_pad_hor(card, 20, 0);
-	lv_obj_set_style_pad_ver(card, 14, 0);
-	lv_obj_set_scrollable(card, false);
-
-	lv_obj_t *label = lv_label_create(card);
-	lv_label_set_text(label, tr("brightness"));
-	lv_obj_add_style(label, &theme_style_text, 0);
-	lv_obj_set_style_text_font(label, &font_ui_24, 0);
-	lv_obj_align(label, LV_ALIGN_TOP_LEFT, 0, 0);
-
-	brightness_value = lv_label_create(card);
-	lv_obj_add_style(brightness_value, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(brightness_value, &font_ui_24, 0);
-	lv_obj_align(brightness_value, LV_ALIGN_TOP_RIGHT, 0, 0);
-	lv_label_set_text(brightness_value, "");
-
-	// The Adwaita slider: thin round trough, accent fill, white knob.
-	brightness_slider = lv_slider_create(card);
-	lv_obj_set_width(brightness_slider, lv_pct(100));
-	lv_obj_set_height(brightness_slider, 10);
-	lv_obj_align(brightness_slider, LV_ALIGN_BOTTOM_MID, 0, -14);
+	settingsrow_slider(container, "brightness", 0, &brightness_value, &brightness_slider, brightness_changed_cb);
 	lv_slider_set_range(brightness_slider, BRIGHTNESS_FLOOR, 100);
-
-	lv_obj_set_style_radius(brightness_slider, LV_RADIUS_CIRCLE, LV_PART_MAIN);
-	lv_obj_set_style_bg_color(brightness_slider, theme()->text_secondary, LV_PART_MAIN);
-	lv_obj_set_style_bg_opa(brightness_slider, LV_OPA_40, LV_PART_MAIN);
-
-	lv_obj_set_style_radius(brightness_slider, LV_RADIUS_CIRCLE, LV_PART_INDICATOR);
-	lv_obj_set_style_bg_color(brightness_slider, theme()->accent, LV_PART_INDICATOR);
-
-	lv_obj_set_style_radius(brightness_slider, LV_RADIUS_CIRCLE, LV_PART_KNOB);
-	lv_obj_set_style_bg_color(brightness_slider, lv_color_white(), LV_PART_KNOB);
-	theme_apply_slider_knob(brightness_slider);
-	lv_obj_set_style_pad_all(brightness_slider, 8, LV_PART_KNOB);
-	lv_obj_set_style_shadow_width(brightness_slider, 8, LV_PART_KNOB);
-	lv_obj_set_style_shadow_opa(brightness_slider, LV_OPA_30, LV_PART_KNOB);
-	lv_obj_set_style_shadow_color(brightness_slider, lv_color_black(), LV_PART_KNOB);
-	lv_obj_set_style_shadow_offset_y(brightness_slider, 1, LV_PART_KNOB);
-
-	// A slim trough is a hard touch target; let the finger land anywhere in
-	// the card's lower half.
-	lv_obj_set_ext_click_area(brightness_slider, 24);
-
-	lv_obj_add_event_cb(brightness_slider, brightness_changed_cb, LV_EVENT_VALUE_CHANGED, NULL);
 	lv_obj_add_event_cb(brightness_slider, brightness_released_cb, LV_EVENT_RELEASED, NULL);
 
 	// How long the panel waits before it goes dark. Straight under the
@@ -296,7 +241,7 @@ static void build_screen_page(gui_config_t *cfg) {
 	settingsrow_slider(container, "power_screen_off", SCREEN_OFF_COUNT, &screen_off_value, &screen_off_slider,
 					   screen_off_changed_cb);
 	lv_slider_set_value(screen_off_slider, screen_off_index(), LV_ANIM_OFF);
-	lv_label_set_text(screen_off_value, tr(SCREEN_OFF[screen_off_index()].label));
+	settingsrow_set_name(screen_off_value, SCREEN_OFF[screen_off_index()].label);
 
 	// Double-tap to wake: the touch controller's gesture mode. With the
 	// screen off, two taps light it back up -- the way the stock player's
@@ -329,7 +274,6 @@ static void build_screen_page(gui_config_t *cfg) {
 
 	lv_obj_add_event_cb(screensettings_screen, screensettings_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
 	switcher_attach_back_gesture(screensettings_screen);
-	theme_register_refresh(refresh_brightness_slider);
 	// The pills carry hand-set colours, so a theme change has to repaint them.
 	theme_register_refresh(screensaver_refresh);
 }
@@ -367,10 +311,7 @@ static void refresh_kbtype_buttons(void) {
 		if (!kbtype_buttons[i]) {
 			continue;
 		}
-		bool on = i == active;
-		lv_obj_set_style_bg_color(kbtype_buttons[i], on ? theme()->accent : theme()->surface_pressed, 0);
-		lv_obj_set_style_text_color(lv_obj_get_child(kbtype_buttons[i], 0),
-									on ? lv_color_white() : theme()->text_primary, 0);
+		settingsrow_pill_active(kbtype_buttons[i], i == active);
 	}
 }
 
@@ -380,22 +321,6 @@ static void kbtype_pick_cb(lv_event_t *e) {
 	config_save();
 	keyboard_refresh_type();
 	refresh_kbtype_buttons();
-}
-
-static lv_obj_t *make_kbtype_pill(lv_obj_t *parent, const char *text, int t9) {
-	lv_obj_t *btn = lv_btn_create(parent);
-	lv_obj_set_size(btn, LV_SIZE_CONTENT, 64);
-	lv_obj_set_style_pad_hor(btn, 22, 0);
-	lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0); // the Adwaita pill
-	lv_obj_set_style_shadow_width(btn, 0, 0);
-	lv_obj_set_style_border_width(btn, 0, 0);
-	lv_obj_add_event_cb(btn, kbtype_pick_cb, LV_EVENT_CLICKED, (void *)(intptr_t)t9);
-
-	lv_obj_t *label = lv_label_create(btn);
-	lv_label_set_text(label, text);
-	lv_obj_set_style_text_font(label, &font_ui_22, 0);
-	lv_obj_center(label);
-	return btn;
 }
 
 // Screenshots, on the keys shown under the switch.
@@ -468,38 +393,10 @@ static void build_keyboard_page(gui_config_t *cfg) {
 	// three to a key.
 	settingsrow_add(container, "keyboard_layout", NULL, switch_screen_cb, kblayoutpage_screen);
 
-	// Keyboard type: the two pills on a card, like the MSEB radius control.
-	lv_obj_t *kb_card = lv_obj_create(container);
-	lv_obj_set_width(kb_card, lv_pct(100));
-	lv_obj_set_height(kb_card, LV_SIZE_CONTENT);
-	lv_obj_add_style(kb_card, &theme_style_card, 0);
-	lv_obj_set_style_radius(kb_card, 12, 0);
-	lv_obj_set_style_border_width(kb_card, 0, 0);
-	lv_obj_set_style_shadow_width(kb_card, 0, 0);
-	lv_obj_set_style_pad_all(kb_card, 16, 0);
-	lv_obj_set_style_pad_row(kb_card, 12, 0);
-	lv_obj_set_scrollable(kb_card, false);
-	lv_obj_set_flex_flow(kb_card, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_flex_align(kb_card, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-
-	lv_obj_t *kb_title = lv_label_create(kb_card);
-	lv_label_set_text(kb_title, tr("settings_keyboard_type"));
-	lv_obj_add_style(kb_title, &theme_style_text, 0);
-	lv_obj_set_style_text_font(kb_title, &font_ui_24, 0);
-
-	lv_obj_t *kb_pills = lv_obj_create(kb_card);
-	lv_obj_set_width(kb_pills, lv_pct(100));
-	lv_obj_set_height(kb_pills, LV_SIZE_CONTENT);
-	lv_obj_set_style_bg_opa(kb_pills, 0, 0);
-	lv_obj_set_style_border_width(kb_pills, 0, 0);
-	lv_obj_set_style_pad_all(kb_pills, 0, 0);
-	lv_obj_set_style_pad_column(kb_pills, 8, 0);
-	lv_obj_set_scrollable(kb_pills, false);
-	lv_obj_set_flex_flow(kb_pills, LV_FLEX_FLOW_ROW);
-	lv_obj_set_flex_align(kb_pills, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-
-	kbtype_buttons[0] = make_kbtype_pill(kb_pills, "QWERTY", 0);
-	kbtype_buttons[1] = make_kbtype_pill(kb_pills, "T9", 1);
+	lv_obj_t *kb_pills;
+	settingsrow_pills(container, "settings_keyboard_type", &kb_pills);
+	kbtype_buttons[0] = settingsrow_pill_text(kb_pills, "QWERTY", 0, kbtype_pick_cb);
+	kbtype_buttons[1] = settingsrow_pill_text(kb_pills, "T9", 1, kbtype_pick_cb);
 	refresh_kbtype_buttons();
 	theme_register_refresh(refresh_kbtype_buttons);
 
@@ -508,55 +405,129 @@ static void build_keyboard_page(gui_config_t *cfg) {
 
 static void build_screenshot_card(lv_obj_t *container) {
 	lv_obj_t *shot_card = settingsrow_toggle(container, "devoptions_enable_screenshots", &screenshot_switch, screenshot_toggled_cb);
-	lv_obj_t *shot_name = lv_obj_get_child(shot_card, 0);
-	lv_obj_t *shot_toggle = lv_obj_get_child(shot_card, 1);
-
-	lv_obj_t *shot_hint = lv_label_create(shot_card);
-	lv_label_set_text(shot_hint, tr("devoptions_screenshot_keys"));
-	lv_obj_set_width(shot_hint, lv_pct(100));
-	lv_obj_set_style_pad_right(shot_hint, lv_obj_get_style_pad_right(shot_name, LV_PART_MAIN), 0);
-	lv_obj_add_style(shot_hint, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(shot_hint, &font_ui_18, 0);
-
-	// Name on top, keys at the bottom, in a column the card grows around: the
-	// keys take two lines in a long language or with large text, and a row of
-	// fixed height would draw them over the name. The row's own height stays
-	// the least it is, and the switch keeps to the middle of it.
-	int32_t row_height = lv_obj_get_style_height(shot_card, LV_PART_MAIN);
-	lv_obj_set_height(shot_card, LV_SIZE_CONTENT);
-	lv_obj_set_style_min_height(shot_card, row_height, 0);
-	lv_obj_set_flex_flow(shot_card, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_flex_align(shot_card, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-	lv_obj_set_style_pad_row(shot_card, 2, 0);
-	lv_obj_set_ignore_layout(shot_toggle, true);
+	settingsrow_line(shot_card, "devoptions_screenshot_keys");
 
 	if (screenshot_enabled()) {
 		lv_obj_add_state(screenshot_switch, LV_STATE_CHECKED);
 	}
 }
 
+// ---------------------------------------------------------------------------
+// The page: "settings", and under it the words system and music
+//
+// Each word keeps a screen of its own, which the rest of the player opens,
+// refreshes and guards by name. Going from one to the other swaps them under
+// the same heading, and leaves the way back as it was.
+// ---------------------------------------------------------------------------
+
+enum { WORD_SYSTEM, WORD_MUSIC, WORD_COUNT };
+static const char *const word_tags[WORD_COUNT] = {"system", "music"};
+static pivothead_t heads[WORD_COUNT];
+static lv_obj_t *bodies[WORD_COUNT];
+
+static lv_obj_t *word_screen(int word) { return word == WORD_MUSIC ? musicsettings_screen : settings_screen; }
+static int word_shown(void) { return lv_screen_active() == musicsettings_screen ? WORD_MUSIC : WORD_SYSTEM; }
+
+static void show_word(int to) {
+	int from = word_shown();
+	if (to == from) {
+		return;
+	}
+	switch_screen_beside(word_screen(to));
+	pivothead_light(&heads[to], word_tags, from, false); // the strip as it was,
+	pivothead_light(&heads[to], word_tags, to, true);	  // to move on from there
+	pivothead_slide(bodies[to], (to > from ? 1 : -1) * lv_obj_get_width(bodies[to]) / 3);
+}
+
+static bool turn(int step, bool now) {
+	int to = word_shown() + step;
+	bool there = to >= 0 && to < WORD_COUNT;
+	if (there && now) {
+		show_word(to);
+	}
+	return there;
+}
+
+static void word_clicked_cb(lv_event_t *e) {
+	if (player_sheet_drag_active() || switcher_back_drag_active()) {
+		return;
+	}
+	show_word((int)(intptr_t)lv_event_get_user_data(e));
+}
+
+static void words_loaded_cb(lv_event_t *e) {
+	int word = (int)(intptr_t)lv_event_get_user_data(e);
+	pivothead_set_heading(&heads[word], "settings");
+	pivothead_light(&heads[word], word_tags, word, false);
+}
+
+lv_obj_t *settings_body(gui_config_t *cfg, bool music) {
+	int word = music ? WORD_MUSIC : WORD_SYSTEM;
+	lv_obj_t *screen = word_screen(word);
+	lv_obj_set_scrollable(screen, false); // or a page swiped right takes its heading along
+	pivothead_build(&heads[word], screen, cfg, "settings", cfg->screen_width - cfg->padding);
+	for (int i = 0; i < WORD_COUNT; i++) {
+		pivothead_add_word(&heads[word], word_clicked_cb, (void *)(intptr_t)i);
+	}
+	bodies[word] = settingsrow_body(screen, cfg, settingsrow_content_top(cfg) + PIVOTHEAD_HEIGHT);
+	pivothead_swipe(bodies[word], turn);
+	lv_obj_add_event_cb(screen, words_loaded_cb, LV_EVENT_SCREEN_LOADED, (void *)(intptr_t)word);
+	return bodies[word];
+}
+
+// The line under each name on the system word: what is in there, or how it is
+// set. Written on every visit, from words the pages themselves use.
+static struct {
+	lv_obj_t *appearance, *screen, *language, *keys, *control, *keyboard, *clock, *power, *system;
+} lines;
+
+static void name_two(lv_obj_t *line, const char *first, const char *second) {
+	char text[256], lower[256];
+	snprintf(text, sizeof(text), "%s, %s", tr(first), tr(second));
+	metro_lower(text, lower, sizeof(lower));
+	lv_label_set_text(line, lower);
+}
+
+static void settings_loaded_cb(lv_event_t *e) {
+	(void)e;
+	char text[256], lower[256];
+	name_two(lines.appearance, "appearance_accent_colour", "appearance_text_size");
+	screensettings_loaded_cb(NULL); // reads the brightness the panel has now
+	snprintf(text, sizeof(text), "%s %s, %s %s", tr("brightness"), lv_label_get_text(brightness_value),
+			 tr("power_screen_off"), tr(SCREEN_OFF[screen_off_index()].label));
+	metro_lower(text, lower, sizeof(lower));
+	lv_label_set_text(lines.screen, lower);
+	lang_display_name(lang_current(), text, sizeof(text));
+	lv_label_set_text(lines.language, text);
+	name_two(lines.keys, "remap_buttons", "settings_volume_steps");
+	snprintf(text, sizeof(text), "%s %d/%d", tr("in_use"), quickpanel_in_use_count(), QP_SLOT_COUNT);
+	metro_lower(text, lower, sizeof(lower));
+	lv_label_set_text(lines.control, lower);
+	lv_label_set_text(lines.keyboard, config_get_int("other", "keyboard_t9", 0) ? "T9" : "QWERTY");
+	name_two(lines.clock, "timeset_time_zone", "timeset_24_hour_clock");
+	name_two(lines.power, "power_standby_mem", "power_auto_power_off");
+	name_two(lines.system, "system_about", "system_update_firmware");
+}
+
 void settings_init(gui_config_t *cfg) {
-	lv_obj_t *container = settingsrow_page(settings_screen, cfg, "settings");
+	lv_obj_t *container = settings_body(cfg, false);
 
 	build_screen_page(cfg);
 	build_other_page(cfg);
 	build_keyboard_page(cfg);
 
-	// In groups, like Music: how it looks, how it is driven, the device.
-	settingsrow_heading(container, "settings_section_personal");
-	settingsrow_add(container, "appearance", NULL, switch_screen_cb, appearance_screen);
-	settingsrow_add(container, "settings_screen", NULL, switch_screen_cb, screensettings_screen);
-	language_bind_menu_row(settingsrow_add(container, "language", NULL, switch_screen_cb, language_screen));
+	settingsrow_add(container, "appearance", &lines.appearance, switch_screen_cb, appearance_screen);
+	settingsrow_add(container, "settings_screen", &lines.screen, switch_screen_cb, screensettings_screen);
+	language_bind_menu_row(
+		settingsrow_add(container, "language", &lines.language, switch_screen_cb, language_screen));
+	settingsrow_add(container, "settings_keys", &lines.keys, switch_screen_cb, othersettings_screen);
+	settingsrow_add(container, "control_centre", &lines.control, switch_screen_cb, ccsettings_screen);
+	settingsrow_add(container, "settings_keyboard", &lines.keyboard, switch_screen_cb, keyboard_screen);
+	settingsrow_add(container, "date_and_time", &lines.clock, clock_clicked_cb, NULL);
+	settingsrow_add(container, "power", &lines.power, switch_screen_cb, powersettings_screen);
+	settingsrow_add(container, "system", &lines.system, switch_screen_cb, systempage_screen);
+	lv_obj_add_event_cb(settings_screen, settings_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
 
-	settingsrow_heading(container, "settings_section_controls");
-	settingsrow_add(container, "settings_keys", NULL, switch_screen_cb, othersettings_screen);
-	settingsrow_add(container, "control_centre", NULL, switch_screen_cb, ccsettings_screen);
-	settingsrow_add(container, "settings_keyboard", NULL, switch_screen_cb, keyboard_screen);
-
-	settingsrow_heading(container, "settings_section_device");
-	settingsrow_add(container, "date_and_time", NULL, clock_clicked_cb, NULL);
-	settingsrow_add(container, "power", NULL, switch_screen_cb, powersettings_screen);
-	settingsrow_add(container, "system", NULL, switch_screen_cb, systempage_screen);
 	// Hidden until the build number in System > Info is tapped five times.
 	// Built regardless, so unlocking is a visibility change rather than a
 	// rebuild of the page.

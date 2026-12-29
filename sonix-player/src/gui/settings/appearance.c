@@ -69,10 +69,10 @@ static void accent_pick_cb(lv_event_t *e) {
 	refresh_accent_buttons();
 }
 
-static lv_obj_t *make_accent_circle(lv_obj_t *parent, int index) {
+static lv_obj_t *make_accent_square(lv_obj_t *parent, int index) {
 	lv_obj_t *btn = lv_btn_create(parent);
 	lv_obj_set_size(btn, 48, 48);
-	lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_radius(btn, 0, 0);
 	lv_obj_set_style_shadow_width(btn, 0, 0);
 	lv_obj_set_style_bg_color(btn, theme_accent_preset(index), 0);
 	lv_obj_set_style_bg_opa(btn, LV_OPA_COVER, 0);
@@ -83,38 +83,11 @@ static lv_obj_t *make_accent_circle(lv_obj_t *parent, int index) {
 void appearance_init(gui_config_t *cfg) {
 	lv_obj_t *container = settingsrow_page(appearance_screen, cfg, "appearance");
 
-	// The accent colour, as a row of coloured circles.
-	lv_obj_t *accent_card = lv_obj_create(container);
-	lv_obj_set_width(accent_card, lv_pct(100));
-	lv_obj_set_height(accent_card, LV_SIZE_CONTENT);
-	lv_obj_add_style(accent_card, &theme_style_card, 0);
-	lv_obj_set_style_radius(accent_card, 12, 0);
-	lv_obj_set_style_border_width(accent_card, 0, 0);
-	lv_obj_set_style_shadow_width(accent_card, 0, 0);
-	lv_obj_set_style_pad_all(accent_card, 20, 0);
-	lv_obj_set_style_pad_gap(accent_card, 18, 0);
-	lv_obj_set_scrollable(accent_card, false);
-	lv_obj_set_event_bubble(accent_card, true);
-	lv_obj_set_flex_flow(accent_card, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_flex_align(accent_card, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-
-	lv_obj_t *accent_name = lv_label_create(accent_card);
-	lv_label_set_text(accent_name, tr("appearance_accent_colour"));
-	lv_obj_add_style(accent_name, &theme_style_text, 0);
-	lv_obj_set_style_text_font(accent_name, &font_ui_24, 0);
-
-	lv_obj_t *accent_row = lv_obj_create(accent_card);
-	lv_obj_set_size(accent_row, lv_pct(100), LV_SIZE_CONTENT);
-	lv_obj_set_style_bg_opa(accent_row, 0, 0);
-	lv_obj_set_style_border_width(accent_row, 0, 0);
-	lv_obj_set_style_pad_all(accent_row, 0, 0);
-	lv_obj_set_style_pad_gap(accent_row, 14, 0);
-	lv_obj_set_scrollable(accent_row, false);
-	lv_obj_set_flex_flow(accent_row, LV_FLEX_FLOW_ROW);
-	lv_obj_set_flex_align(accent_row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-
+	lv_obj_t *accent_row;
+	settingsrow_pills(container, "appearance_accent_colour", &accent_row);
+	lv_obj_set_style_margin_top(accent_row, 10, 0);
 	for (int i = 0; i < THEME_ACCENT_COUNT; i++) {
-		btn_accent[i] = make_accent_circle(accent_row, i);
+		btn_accent[i] = make_accent_square(accent_row, i);
 	}
 
 	// The picture shown while the player boots, which follows the accent

@@ -215,7 +215,6 @@ static void refresh_page_state(void);
 static bool refresh_notes(void);
 static void refresh_corner_buttons(void);
 static bool network_up(void);
-static void paint_pill(lv_obj_t *btn, bool on);
 static void refresh_section_tabs(void);
 static void row_clicked_cb(lv_event_t *e);
 static bool job_is_list(job_kind_t kind);
@@ -1164,7 +1163,11 @@ static void fill_list(int from) {
 	refresh_corner_buttons();
 	refresh_section_tabs();
 	if (list_title) {
-		lv_label_set_text(list_title, home_view ? tr("podcasts") : result_title);
+		if (home_view) {
+			settingsrow_set_name(list_title, "podcasts");
+		} else {
+			lv_label_set_text(list_title, result_title);
+		}
 	}
 
 	if (list_count == 0 && list_kind != JOB_CARD) {
@@ -2475,15 +2478,6 @@ static void refresh_section_tabs(void) {
 	tabbar_set_active(&section_tabs, active);
 }
 
-static void paint_pill(lv_obj_t *btn, bool on) {
-	if (!btn) {
-		return;
-	}
-	lv_obj_set_style_bg_color(btn, on ? theme()->accent : theme()->surface_pressed, 0);
-	lv_obj_set_style_text_color(lv_obj_get_child(btn, 0), on ? lv_color_white() : theme()->text_primary, 0);
-	lv_obj_set_style_opa(btn, lv_obj_has_state(btn, LV_STATE_DISABLED) ? LV_OPA_40 : LV_OPA_COVER, 0);
-}
-
 // The corner buttons' visibility has a single owner, because two owners of one
 // flag means whichever runs last wins. Search needs a network and a home view. The gear needs none of that and stays up
 // over the notices too: the podcast settings apply to the episodes on the card
@@ -3569,8 +3563,8 @@ static void refresh_skip_buttons(void) {
 	int back = podcast_skip_back();
 	int forward = podcast_skip_forward();
 	for (int i = 0; i < SKIP_CHOICES; i++) {
-		paint_pill(skip_back_choice[i], SKIP_VALUES[i] == back);
-		paint_pill(skip_forward_choice[i], SKIP_VALUES[i] == forward);
+		settingsrow_pill_active(skip_back_choice[i], SKIP_VALUES[i] == back);
+		settingsrow_pill_active(skip_forward_choice[i], SKIP_VALUES[i] == forward);
 	}
 }
 
@@ -3592,56 +3586,10 @@ static void pick_skip_forward_cb(lv_event_t *e) {
 	player_refresh_now_playing();
 }
 
-static lv_obj_t *make_skip_choice(lv_obj_t *parent, const char *text, int seconds, lv_event_cb_t cb) {
-	lv_obj_t *btn = lv_btn_create(parent);
-	lv_obj_set_size(btn, LV_SIZE_CONTENT, 64);
-	lv_obj_set_style_pad_hor(btn, 22, 0);
-	lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0);
-	lv_obj_set_style_shadow_width(btn, 0, 0);
-	lv_obj_set_style_border_width(btn, 0, 0);
-	lv_obj_add_event_cb(btn, cb, LV_EVENT_CLICKED, (void *)(intptr_t)seconds);
-
-	lv_obj_t *label = lv_label_create(btn);
-	lv_label_set_text(label, tr(text));
-	lv_obj_set_style_text_font(label, &font_ui_24, 0);
-	lv_obj_center(label);
-	return btn;
-}
-
-// One card per button: its name, then its three pills. The same shape as the
-// audiobooks' "Change controls" page, because it is the same choice.
-static lv_obj_t *make_skip_card(lv_obj_t *parent, const char *title) {
-	lv_obj_t *card = lv_obj_create(parent);
-	lv_obj_set_width(card, lv_pct(100));
-	lv_obj_set_height(card, LV_SIZE_CONTENT);
-	lv_obj_add_style(card, &theme_style_card, 0);
-	lv_obj_set_style_radius(card, 12, 0);
-	lv_obj_set_style_border_width(card, 0, 0);
-	lv_obj_set_style_shadow_width(card, 0, 0);
-	lv_obj_set_style_pad_all(card, 20, 0);
-	lv_obj_set_style_pad_gap(card, 18, 0);
-	lv_obj_set_scrollable(card, false);
-	lv_obj_set_event_bubble(card, true);
-	lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_flex_align(card, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-
-	lv_obj_t *name = lv_label_create(card);
-	lv_label_set_text(name, tr(title));
-	lv_obj_add_style(name, &theme_style_text, 0);
-	lv_obj_set_style_text_font(name, &font_ui_24, 0);
-
-	lv_obj_t *row = lv_obj_create(card);
-	lv_obj_set_size(row, lv_pct(100), LV_SIZE_CONTENT);
-	lv_obj_set_style_bg_opa(row, 0, 0);
-	lv_obj_set_style_border_width(row, 0, 0);
-	lv_obj_set_style_pad_all(row, 0, 0);
-	lv_obj_set_style_pad_gap(row, 14, 0);
-	lv_obj_set_scrollable(row, false);
-	lv_obj_set_event_bubble(row, true);
-	lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
-	lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-
-	return row;
+static lv_obj_t *make_skip_row(lv_obj_t *parent, const char *title) {
+	lv_obj_t *choices;
+	settingsrow_pills(parent, title, &choices);
+	return choices;
 }
 
 static void settings_loaded_cb(lv_event_t *e) {
@@ -3659,15 +3607,15 @@ static void build_controls_page(gui_config_t *cfg) {
 	controls_screen = lv_obj_create(NULL);
 	lv_obj_t *container = settingsrow_page(controls_screen, cfg, "change_controls");
 
-	lv_obj_t *back_row = make_skip_card(container, "back_button");
-	skip_back_choice[0] = make_skip_choice(back_row, "-10", PODCAST_SKIP_SHORT, pick_skip_back_cb);
-	skip_back_choice[1] = make_skip_choice(back_row, "-30", PODCAST_SKIP_LONG, pick_skip_back_cb);
-	skip_back_choice[2] = make_skip_choice(back_row, "-60", PODCAST_SKIP_HUGE, pick_skip_back_cb);
+	lv_obj_t *back_row = make_skip_row(container, "back_button");
+	skip_back_choice[0] = settingsrow_pill(back_row, "-10", PODCAST_SKIP_SHORT, pick_skip_back_cb);
+	skip_back_choice[1] = settingsrow_pill(back_row, "-30", PODCAST_SKIP_LONG, pick_skip_back_cb);
+	skip_back_choice[2] = settingsrow_pill(back_row, "-60", PODCAST_SKIP_HUGE, pick_skip_back_cb);
 
-	lv_obj_t *forward_row = make_skip_card(container, "forward_button");
-	skip_forward_choice[0] = make_skip_choice(forward_row, "+10", PODCAST_SKIP_SHORT, pick_skip_forward_cb);
-	skip_forward_choice[1] = make_skip_choice(forward_row, "+30", PODCAST_SKIP_LONG, pick_skip_forward_cb);
-	skip_forward_choice[2] = make_skip_choice(forward_row, "+60", PODCAST_SKIP_HUGE, pick_skip_forward_cb);
+	lv_obj_t *forward_row = make_skip_row(container, "forward_button");
+	skip_forward_choice[0] = settingsrow_pill(forward_row, "+10", PODCAST_SKIP_SHORT, pick_skip_forward_cb);
+	skip_forward_choice[1] = settingsrow_pill(forward_row, "+30", PODCAST_SKIP_LONG, pick_skip_forward_cb);
+	skip_forward_choice[2] = settingsrow_pill(forward_row, "+60", PODCAST_SKIP_HUGE, pick_skip_forward_cb);
 
 	refresh_skip_buttons();
 	theme_register_refresh(refresh_skip_buttons);

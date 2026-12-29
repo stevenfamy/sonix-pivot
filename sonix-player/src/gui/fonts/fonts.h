@@ -70,8 +70,10 @@ const lv_font_t *fonts_metro_heading(void);
 // The lock screen's clock.
 #define FONTS_METRO_CLOCK_PX 110
 const lv_font_t *fonts_metro_clock(void);
-// The names in the Metro music lists, 32px.
+// The names in the Metro music lists and the settings, 32px.
 const lv_font_t *fonts_metro_row(void);
+// The line under a setting's name, and a name too long for the size above, 24px.
+const lv_font_t *fonts_metro_line(void);
 // The Metro now-playing page: the artist in bold, or the album and the title,
 // at 44px; the small bold words over it; and the volume, at 150px.
 const lv_font_t *fonts_metro_name(bool artist);

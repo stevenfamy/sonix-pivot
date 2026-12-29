@@ -7,6 +7,10 @@
 
 extern lv_obj_t *settings_screen;
 
+// The scrolling part of one of the two words of the settings page, on the word's
+// own screen: music, which musicsettings.c fills in, or system.
+lv_obj_t *settings_body(gui_config_t *cfg, bool music);
+
 void settings_init(gui_config_t *cfg);
 
 // Hands power.c the screen timeout as it was last left ([power]

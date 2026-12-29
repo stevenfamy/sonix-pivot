@@ -89,6 +89,8 @@ static void load_previous(lv_obj_t *previous);
 static void chevron_apply_color(void);
 static void ring_ink(lv_obj_t *ring, lv_color_t ink);
 
+static lv_obj_t *player_return_screen; // see switcher_set_player_return()
+
 // Forgets the whole back-stack: the next chevron press lands on the main
 // menu. For pages that end a one-way flow (a finished scan) where walking
 // back through the flow's screens would make no sense.
@@ -100,6 +102,18 @@ void screen_history_reset(void) {
 // Loads a screen without touching the back-stack. For restoring a page that
 // was never really left -- the player sheet putting its opener back.
 void switch_screen_no_history(lv_obj_t *target_screen) { load_screen(target_screen); }
+
+// Puts a screen in the place of the one on show: another word of the same page.
+// The way back is the one the page was opened with, into the player included.
+void switch_screen_beside(lv_obj_t *target_screen) {
+	if (player_return_screen == lv_screen_active()) {
+		player_return_screen = target_screen;
+	}
+	if (screen_history_len > 0 && screen_history[screen_history_len - 1] == target_screen) {
+		screen_history_len--; // or going back would stay on this page
+	}
+	load_screen(target_screen);
+}
 
 // Return to a visited screen, dropping it and newer pages from history so its
 // next back action reaches the page that originally opened it.
@@ -117,7 +131,6 @@ void switch_screen_return_to(lv_obj_t *target_screen) {
 // player's own menu: leaving it goes back INTO the player, not to the page
 // the sheet originally slid over. Set by the opener, consumed by the back
 // navigation, dropped by anything that makes it stale.
-static lv_obj_t *player_return_screen;
 
 void switcher_set_player_return(lv_obj_t *screen) { player_return_screen = screen; }
 

@@ -107,6 +107,7 @@ lv_font_t font_ui_22;
 lv_font_t font_ui_22_bold;
 lv_font_t font_ui_24;
 lv_font_t font_ui_24_bold;
+static lv_font_t font_ui_24_light; // fonts_metro_line()
 lv_font_t font_ui_26;
 lv_font_t font_ui_28;
 lv_font_t font_ui_32;
@@ -126,7 +127,7 @@ static const ui_font_t ui_fonts[] = {
 	{&font_ui_20, 20, false}, {&font_ui_22, 22, false}, {&font_ui_24, 24, false},
 	{&font_ui_26, 26, false}, {&font_ui_28, 28, false}, {&font_ui_32, 32, false},
 	{&font_ui_72, 72, false}, {&font_ui_20_bold, 20, true}, {&font_ui_22_bold, 22, true}, {&font_ui_24_bold, 24, true}, {&font_ui_36_bold, 36, true},
-	{&font_ui_48, 48, false}, {&font_ui_64_bold, 64, true},
+	{&font_ui_48, 48, false}, {&font_ui_64_bold, 64, true}, {&font_ui_24_light, 24, false},
 };
 
 #define UI_FONT_COUNT (sizeof(ui_fonts) / sizeof(ui_fonts[0]))
@@ -275,6 +276,10 @@ const lv_font_t *fonts_metro_name(bool artist) {
 	static lv_font_t *name, *bold;
 	return artist ? metro_face(&bold, METRO_BOLD_FILES, 44, &font_ui_48)
 				  : metro_face(&name, METRO_REGULAR_FILES, 44, &font_ui_48);
+}
+
+const lv_font_t *fonts_metro_line(void) {
+	return &font_ui_24_light;
 }
 
 const lv_font_t *fonts_metro_caption(void) {
@@ -440,7 +445,14 @@ static bool build_set(bool large) {
 			sets[large][i] = sets[!large][i];
 			continue;
 		}
-		lv_font_t *head = open_chain(ui, size);
+		lv_font_t *head = NULL;
+		if (ui->font == &font_ui_24_light) {
+			// The Metro face, which leaves what it lacks to the size beside it.
+			metro_face(&head, METRO_FONT_FILES, size, &font_ui_24);
+		}
+		if (!head) {
+			head = open_chain(ui, size);
+		}
 		if (!head) {
 			return false;
 		}

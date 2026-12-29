@@ -194,7 +194,7 @@ void ebooksettings_init(gui_config_t *cfg) {
 	lv_obj_set_style_bg_opa(option_list, 0, 0);
 	lv_obj_set_style_border_width(option_list, 0, 0);
 	lv_obj_set_style_radius(option_list, 0, 0);
-	lv_obj_set_style_pad_hor(option_list, cfg->padding, 0);
+	lv_obj_set_style_pad_hor(option_list, SETTINGSROW_LEFT, 0);
 	lv_obj_set_style_pad_top(option_list, 12, 0);
 	lv_obj_set_flex_flow(option_list, LV_FLEX_FLOW_COLUMN);
 	lv_obj_set_flex_align(option_list, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);

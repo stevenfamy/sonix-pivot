@@ -16,6 +16,7 @@ lv_style_t theme_style_icon;
 lv_style_t theme_style_switch;		   // switch track, off state
 lv_style_t theme_style_switch_checked; // switch indicator, on state
 lv_style_t theme_style_accent_bg;	   // anything that must follow the accent
+lv_style_t theme_style_accent_text;	   // the names of groups of settings
 lv_style_t theme_style_slider_track;   // a slider's unfilled part
 
 // Metro: the Zune's black, on every page. The cards that remain -- settings
@@ -81,6 +82,7 @@ static void apply_palette(void) {
 	lv_style_set_bg_color(&theme_style_switch_checked, palette.accent);
 
 	lv_style_set_bg_color(&theme_style_accent_bg, palette.accent);
+	lv_style_set_text_color(&theme_style_accent_text, palette.accent);
 	lv_style_set_bg_color(&theme_style_slider_track, palette.text_secondary);
 }
 
@@ -114,9 +116,9 @@ void theme_init(void) {
 
 	lv_style_init(&theme_style_accent_bg);
 	lv_style_set_bg_opa(&theme_style_accent_bg, LV_OPA_COVER);
+	lv_style_init(&theme_style_accent_text);
 	lv_style_init(&theme_style_slider_track);
 	lv_style_set_bg_opa(&theme_style_slider_track, LV_OPA_40);
-	lv_style_set_radius(&theme_style_slider_track, LV_RADIUS_CIRCLE);
 
 	// The accent as it was left.
 	accent_index = (int)config_get_int("ui", "accent", 0);

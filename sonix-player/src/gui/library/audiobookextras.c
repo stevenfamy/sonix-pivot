@@ -227,7 +227,11 @@ static void build_marks(void) {
 	mark_count = 0;
 	menu_mark = -1;
 	if (marks_title) {
-		lv_label_set_text(marks_title, open_title[0] ? open_title : tr("bookmarks"));
+		if (open_title[0]) {
+			lv_label_set_text(marks_title, open_title);
+		} else {
+			settingsrow_set_name(marks_title, "bookmarks");
+		}
 	}
 	if (!marks) {
 		marks = calloc(MARKS_MAX, sizeof(*marks));
