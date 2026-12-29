@@ -253,6 +253,7 @@ void settingsrow_plain(lv_obj_t *row) {
 	lv_obj_remove_style_all(row);
 	lv_obj_set_size(row, lv_pct(100), LV_SIZE_CONTENT);
 	lv_obj_set_style_pad_ver(row, ROW_PAD, 0);
+	lv_obj_add_style(row, &theme_style_text, 0); // for labels without a colour of their own
 	lv_obj_set_scrollable(row, false);
 	// Presses on the row reach the page container, so the swipe-back drag can
 	// start on it; a control inside keeps its own presses.

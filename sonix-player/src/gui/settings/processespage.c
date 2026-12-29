@@ -125,7 +125,7 @@ static void add_proc_row(const char *name, long rss_kb) {
 	lv_obj_t *mem_lbl = lv_label_create(card);
 	lv_label_set_text(mem_lbl, mem);
 	lv_obj_add_style(mem_lbl, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(mem_lbl, &font_ui_20, 0);
+	lv_obj_set_style_text_font(mem_lbl, fonts_metro_line(), 0);
 	lv_obj_align(mem_lbl, LV_ALIGN_RIGHT_MID, 0, 0);
 }
 
@@ -262,11 +262,7 @@ void processespage_init(gui_config_t *cfg) {
 	lv_label_set_text(ram_label, "");
 
 	// The list heading, then the list itself: a column refilled on every open.
-	lv_obj_t *list_title = lv_label_create(page_container);
-	settingsrow_set_name(list_title, "processes_running_processes");
-	lv_obj_add_style(list_title, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(list_title, &font_ui_18, 0);
-	lv_obj_set_style_pad_top(list_title, 6, 0);
+	settingsrow_heading(page_container, "processes_running_processes");
 
 	proc_list = lv_obj_create(page_container);
 	lv_obj_set_width(proc_list, lv_pct(100));
