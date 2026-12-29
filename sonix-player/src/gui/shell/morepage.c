@@ -33,6 +33,7 @@ static const tile_choice_t tiles[] = {
 	{"streaming", {"streaming", &icon_menu_streaming, &streaming_screen, NULL}},
 	{"dac", {"dac", &icon_menu_dac, &dacpage_screen, NULL}},
 	{"books", {"books", &icon_menu_books, NULL, ebookpage_open}},
+	{"audiobooks", {"audiobooks", &icon_menu_audiobooks, &audiobooks_screen, NULL}},
 #if GB_CORE
 	{"gearboy", {"gearboy", &icon_menu_gearboy, &gearboypage_screen, NULL}},
 #endif
@@ -43,7 +44,6 @@ static const tile_choice_t tiles[] = {
 	{"music", {"music", &icon_menu_music, NULL, music_open}},
 	{"stats", {"stats", &icon_menu_stats, &statspage_screen, NULL}},
 	{"wireless", {"wireless", &icon_menu_wireless, &wireless_screen, NULL}},
-	{"audiobooks", {"audiobooks", &icon_menu_audiobooks, &audiobooks_screen, NULL}},
 	{"radio", {"radio", &icon_menu_radio, &radiopage_screen, NULL}, false, true},
 	{"podcasts", {"podcasts", &icon_menu_podcast, &podcast_screen, NULL}, false, true},
 };
@@ -52,7 +52,7 @@ static void rebuild(void);
 
 tile_order_t app_tile_order = {
 	.section = "more", .choices = tiles, .count = sizeof(tiles) / sizeof(tiles[0]),
-	.default_home = "music,stats,wireless,audiobooks", .streaming_container = "streaming", .changed = rebuild,
+	.default_home = "music,stats,wireless", .streaming_container = "streaming", .changed = rebuild,
 };
 
 static void rebuild(void) {
@@ -95,6 +95,7 @@ void morepage_init(gui_config_t *cfg) {
 	grid_cfg = cfg;
 	tile_grid = gridpage_build(morepage_screen, cfg, NULL, 0, 2, 3);
 	gridpage_set_scrolling(tile_grid);
+	tile_order_leave_home_once(&app_tile_order, "audiobooks", 3);
 	rebuild();
 	lv_obj_add_event_cb(morepage_screen, show_scroll_hint, LV_EVENT_SCREEN_LOADED, tile_grid);
 

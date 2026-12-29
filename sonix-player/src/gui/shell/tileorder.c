@@ -124,3 +124,18 @@ changed:
 	order->changed();
 	return true;
 }
+
+void tile_order_leave_home_once(tile_order_t *order, const char *id, int position) {
+	char key[40];
+	snprintf(key, sizeof key, "%s_left", id);
+	if (config_get_bool("home", key, false)) return;
+	config_set_bool("home", key, true);
+	for (int i = 0; i < tile_order_count(order, TILE_HOME); i++) {
+		int tile = tile_order_at(order, TILE_HOME, i);
+		if (strcmp(order->choices[tile].id, id) == 0) {
+			tile_order_move(order, tile, TILE_VISIBLE, position);
+			return;
+		}
+	}
+	config_save();
+}

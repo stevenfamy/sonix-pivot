@@ -37,4 +37,8 @@ int tile_order_count(tile_order_t *order, tile_group_t group);
 int tile_order_at(tile_order_t *order, tile_group_t group, int position);
 bool tile_order_move(tile_order_t *order, int tile, tile_group_t group, int position);
 
+// Moves the tile `id` from Home to `position` among the others, for an order
+// saved when it stood there by default. Once: back on Home by hand, it stays.
+void tile_order_leave_home_once(tile_order_t *order, const char *id, int position);
+
 #endif

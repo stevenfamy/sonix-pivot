@@ -38,7 +38,8 @@ with Microsoft or HiBy.
   subtitle:
   - **music**: its first sections
   - **stats**: this week's listening time
-  - **more**: its first apps
+  - **more**: its first apps, audiobooks among them. Which words stand on Home is
+    set with the arrows button in More
 - The playing album's art sits in a strip on the left of Home; tap it to open
   Now Playing.
 - **music** opens straight into the list you used last, with the
