@@ -13,7 +13,7 @@ here, see **[FEATURES.md](FEATURES.md)**.
 > have run on a real R1. Flash at your own risk: nobody here is responsible if
 > it breaks your device.
 
-<p align="center"><img src="docs/screenshots/metro-home.png" width="200" alt="Metro home screen"> <img src="docs/screenshots/metro-lists.png" width="200" alt="Metro music lists"> <img src="docs/screenshots/metro-now-playing.png" width="200" alt="Metro Now Playing"> <img src="docs/screenshots/metro-now-playing-controls.png" width="200" alt="Metro Now Playing controls"> <img src="docs/screenshots/metro-quick-panel.png" width="200" alt="Metro quick panel"></p>
+<p align="center"><img src="docs/screenshots/metro-home.png" width="200" alt="Metro home screen"> <img src="docs/screenshots/metro-lists.png" width="200" alt="Metro music lists"> <img src="docs/screenshots/metro-now-playing.png" width="200" alt="Metro Now Playing"> <img src="docs/screenshots/metro-now-playing-controls.png" width="200" alt="Metro Now Playing controls"> <img src="docs/screenshots/metro-quick-panel.png" width="200" alt="Metro quick panel"> <img src="docs/screenshots/metro-lock-screen.png" width="200" alt="Metro lock screen"></p>
 
 ## Credits
 
