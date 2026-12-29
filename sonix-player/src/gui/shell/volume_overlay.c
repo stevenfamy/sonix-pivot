@@ -140,6 +140,10 @@ void volume_overlay_show(int percent) {
 	set_icon_for(percent);
 	shown_percent = percent;
 
+	if (!over_saver && player_shows_volume(percent)) {
+		return;
+	}
+
 	// Re-read the palette each time, so a theme or accent change shows up
 	// without a restart.
 	apply_theme();

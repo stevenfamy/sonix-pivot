@@ -54,6 +54,9 @@ static int8_t back_btn_top_bar_height;
 // Whether the status bar stays up over the player too (back_btn_player_below_bar).
 static bool player_bar_shown;
 
+// Whether the player has its own way back on it (back_btn_player_draws_own).
+static bool player_draws_own;
+
 // How far down the chevron sits on the player.
 static int player_top(void) { return player_bar_shown ? back_btn_top_bar_height : BACK_BTN_PLAYER_TOP; }
 
@@ -194,7 +197,14 @@ static void back_btn_set_drag_offset(int32_t x) {
 
 // Public flavour of the same, for the player sheet: its chevron rides the
 // sheet while it is dragged or animated in and out.
-void back_btn_translate(int32_t x) { back_btn_set_drag_offset(x); }
+void back_btn_translate(int32_t x) {
+	back_btn_set_drag_offset(x);
+	// The sheet is on its way in or out with its own ring on it. Once it is
+	// away, back_btn_sync_visibility() gives the page its chevron back.
+	if (x != 0 && player_draws_own && back_btn) {
+		lv_obj_set_hidden(back_btn, true);
+	}
+}
 
 int back_btn_centre_y(void) {
 	if (!back_btn) {
@@ -521,7 +531,7 @@ static void load_screen(lv_obj_t *target_screen) {
 	if (back_btn) {
 		// The scan pages have their own way out (cancel / OK) and must not be
 		// left halfway through by the chevron.
-		if (page_has_no_chevron(target_screen)) {
+		if (page_has_no_chevron(target_screen) || (player_draws_own && player_sheet_is_open())) {
 			lv_obj_set_hidden(back_btn, true);
 		} else {
 			lv_obj_set_hidden(back_btn, false);
@@ -777,7 +787,7 @@ void back_btn_sync_visibility(void) {
 		return;
 	}
 	if (player_sheet_is_open()) {
-		lv_obj_set_hidden(back_btn, false);
+		lv_obj_set_hidden(back_btn, player_draws_own);
 		return;
 	}
 	if (page_has_no_chevron(lv_screen_active())) {
@@ -801,13 +811,18 @@ void back_btn_player_mode(bool in_player) {
 	if (chevron_forced_hidden) {
 		lv_obj_set_hidden(back_btn, true);
 	} else if (in_player) {
-		lv_obj_set_hidden(back_btn, false);
+		lv_obj_set_hidden(back_btn, player_draws_own);
 	} else if (page_has_no_chevron(lv_screen_active())) {
 		lv_obj_set_hidden(back_btn, true);
 	}
 	chevron_in_player = in_player;
 	chevron_apply_color();
 	place_back_btn(!in_player);
+}
+
+void back_btn_player_draws_own(bool own) {
+	player_draws_own = own;
+	back_btn_sync_visibility();
 }
 
 // The chevron lives on the top layer, so one button serves every page.

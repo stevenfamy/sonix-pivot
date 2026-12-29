@@ -245,4 +245,36 @@ playback_mode_t playlist_get_mode(void);
 // NORMAL) and returns the new mode.
 playback_mode_t playlist_cycle_mode(void);
 
+// The same five modes behind two buttons. Shuffling on or off, repeating left
+// as it is -- but there is no shuffling with one track repeated, so from there
+// it is the whole queue.
+static inline playback_mode_t playlist_mode_shuffle_toggled(playback_mode_t mode) {
+	switch (mode) {
+	case PLAYBACK_MODE_SHUFFLE:
+		return PLAYBACK_MODE_NORMAL;
+	case PLAYBACK_MODE_SHUFFLE_REPEAT:
+		return PLAYBACK_MODE_REPEAT_ALL;
+	case PLAYBACK_MODE_NORMAL:
+		return PLAYBACK_MODE_SHUFFLE;
+	default:
+		return PLAYBACK_MODE_SHUFFLE_REPEAT;
+	}
+}
+
+// Repeating off, the queue, the track; off and the queue while shuffling.
+static inline playback_mode_t playlist_mode_repeat_next(playback_mode_t mode) {
+	switch (mode) {
+	case PLAYBACK_MODE_NORMAL:
+		return PLAYBACK_MODE_REPEAT_ALL;
+	case PLAYBACK_MODE_REPEAT_ALL:
+		return PLAYBACK_MODE_REPEAT_ONE;
+	case PLAYBACK_MODE_SHUFFLE:
+		return PLAYBACK_MODE_SHUFFLE_REPEAT;
+	case PLAYBACK_MODE_SHUFFLE_REPEAT:
+		return PLAYBACK_MODE_SHUFFLE;
+	default:
+		return PLAYBACK_MODE_NORMAL;
+	}
+}
+
 #endif // PLAYLIST_H

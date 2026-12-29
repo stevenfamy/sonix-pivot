@@ -1277,6 +1277,8 @@ static void apply_volume_step(int code) {
 	gui_notify_volume(device_state_get_volume_percent());
 }
 
+void input_volume_step(bool up) { apply_volume_step(up ? KEY_VOLUMEUP : KEY_VOLUMEDOWN); }
+
 // ---------------------------------------------------------------------------
 // Key lock: volume down + power, with the screen off
 //

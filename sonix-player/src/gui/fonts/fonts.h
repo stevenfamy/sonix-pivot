@@ -67,6 +67,11 @@ const lv_font_t *fonts_metro(bool title);
 const lv_font_t *fonts_metro_fit(void);
 // The names in the Metro music lists, 32px.
 const lv_font_t *fonts_metro_row(void);
+// The Metro now-playing page: the artist in bold, or the album and the title,
+// at 44px; the small bold words over it; and the volume, at 150px.
+const lv_font_t *fonts_metro_name(bool artist);
+const lv_font_t *fonts_metro_caption(void);
+const lv_font_t *fonts_metro_number(void);
 
 // Loads the faces and fills the objects above. Must run after lv_init() (it
 // uses LVGL's FreeType binding) and before the first widget is created.

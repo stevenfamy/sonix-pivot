@@ -42,6 +42,10 @@ void switcher_set_back_guard_peek(lv_obj_t *screen, bool (*peek)(void));
 // artwork's corner, instead of on the (hidden) title row.
 void back_btn_player_mode(bool in_player);
 
+// The player draws a way back of its own (the Metro page's ring), and this
+// button stays out of sight for as long as the player is on the screen.
+void back_btn_player_draws_own(bool own);
+
 // True while the status bar stays up over the player as well: the chevron
 // there goes under the bar, as on every other page, and back_btn_centre_y()
 // says so to whatever lines up with it.

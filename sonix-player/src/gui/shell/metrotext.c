@@ -3,15 +3,29 @@
 #include <stdio.h>
 #include <string.h>
 
-// ponytail: ASCII-only case mapping, accented and Cyrillic capitals stay as
-// they are; good enough for words drawn this big, use a Unicode table if a
-// language needs it.
+// ponytail: ASCII and the accented Latin-1 letters only, other capitals stay as
+// they are; use a Unicode table if a language needs it.
 static void map_case(const char *in, char *out, size_t size, char from, char to) {
 	if (!size) return;
 	size_t i = 0;
-	for (; in[i] && i < size - 1; i++) {
-		char c = in[i];
-		out[i] = c >= from && c <= from + 25 ? (char)(c - from + to) : c;
+	while (in[i] && i < size - 1) {
+		unsigned char c = (unsigned char)in[i];
+		size_t len = c < 0xC0 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
+		if (i + len > size - 1) break; // a letter that does not fit whole
+		if (c >= from && c <= from + 25) {
+			out[i++] = (char)(c - from + to);
+			continue;
+		}
+		// U+00C0..U+00DE and U+00E0..U+00FE, 0x20 apart like A and a. The two
+		// signs in the middle of them, x and division, are not letters.
+		unsigned char base = from == 'A' ? 0x80 : 0xA0;
+		for (size_t k = 0; k < len && in[i]; k++, i++) {
+			unsigned char d = (unsigned char)in[i];
+			if (c == 0xC3 && k == 1 && d >= base && d <= base + 0x1E && d != base + 0x17) {
+				d = (unsigned char)(d + to - from);
+			}
+			out[i] = (char)d;
+		}
 	}
 	out[i] = '\0';
 }

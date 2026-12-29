@@ -42,4 +42,8 @@ void scrolltext_apply(lv_obj_t *label);
 // Setting it only on a real change also saves the layout pass.
 void scrolltext_set(lv_obj_t *label, const char *text);
 
+// Measures the text again after the label was given another font, so the scroll
+// keeps its speed. The fade follows on its own once the new size is laid out.
+void scrolltext_remeasure(lv_obj_t *label);
+
 #endif /* SCROLLTEXT_H */

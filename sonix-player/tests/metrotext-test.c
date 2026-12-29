@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "src/gui/shell/metrotext.c"
+#include "src/system/playback/playlist.h"
 
 int main(void) {
 	char b[64];
@@ -15,6 +16,19 @@ int main(void) {
 	assert(!strcmp(b, "音乐"));
 	metro_upper("Wi-Fi", b, sizeof b);
 	assert(!strcmp(b, "WI-FI"));
+
+	// The accented Latin letters too: an artist's name is drawn this way.
+	metro_lower("Édith ÀÞ", b, sizeof b);
+	assert(!strcmp(b, "édith àþ"));
+	metro_upper("Café àþ", b, sizeof b);
+	assert(!strcmp(b, "CAFÉ ÀÞ"));
+	metro_lower("3×4", b, sizeof b); // not a letter, though it sits among them
+	assert(!strcmp(b, "3×4"));
+	metro_upper("8÷2 Straße ÿ", b, sizeof b); // ß and ÿ have no capital there
+	assert(!strcmp(b, "8÷2 STRAßE ÿ"));
+	char cut[5];
+	metro_lower("ABCÉ", cut, sizeof cut); // no half letter where it is cut
+	assert(!strcmp(cut, "abc"));
 
 	const char *w[] = {"All tracks", "Albums", "Artists"};
 	metro_join_upper(w, 3, b, sizeof b);
@@ -52,6 +66,16 @@ int main(void) {
 	assert(metro_pick_section("genres", ids, 3) == 0); // hidden since
 	assert(metro_pick_section(NULL, ids, 3) == 0);
 	assert(metro_pick_section("albums", ids, 0) == -1);
+
+	// The two rings on Now Playing, over the player's five modes.
+	const playback_mode_t off = PLAYBACK_MODE_NORMAL, all = PLAYBACK_MODE_REPEAT_ALL, one = PLAYBACK_MODE_REPEAT_ONE;
+	const playback_mode_t shuffle = PLAYBACK_MODE_SHUFFLE, both = PLAYBACK_MODE_SHUFFLE_REPEAT;
+	assert(playlist_mode_shuffle_toggled(off) == shuffle && playlist_mode_shuffle_toggled(shuffle) == off);
+	assert(playlist_mode_shuffle_toggled(all) == both && playlist_mode_shuffle_toggled(both) == all);
+	assert(playlist_mode_shuffle_toggled(one) == both); // repeating stays on
+	assert(playlist_mode_repeat_next(off) == all && playlist_mode_repeat_next(all) == one);
+	assert(playlist_mode_repeat_next(one) == off);
+	assert(playlist_mode_repeat_next(shuffle) == both && playlist_mode_repeat_next(both) == shuffle);
 
 	puts("metrotext ok");
 	return 0;

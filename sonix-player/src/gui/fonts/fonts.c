@@ -45,6 +45,8 @@ static const char *const FONT_DEFAULT_FILES[] = FACE_FILES("default");
 static const char *const FONT_BOLD_FILES[] = FACE_FILES("bold");
 static const char *const CASSETTE_FONT_FILES[] = FACE_FILES("caveat");
 static const char *const METRO_FONT_FILES[] = FACE_FILES("selawik-light");
+static const char *const METRO_REGULAR_FILES[] = FACE_FILES("selawik-regular");
+static const char *const METRO_BOLD_FILES[] = FACE_FILES("selawik-bold");
 
 // The scripts MiSans has no letters for, one face each, chained behind the
 // main face so they only answer for what it lacks. The bold file is optional:
@@ -253,6 +255,36 @@ const lv_font_t *fonts_metro(bool title) {
 const lv_font_t *fonts_metro_fit(void) {
 	open_metro_faces();
 	return metro_fit_face ? metro_fit_face : &font_ui_48;
+}
+
+// The now-playing page has weights of its own, opened by the first page that
+// needs them.
+static const lv_font_t *metro_face(lv_font_t **face, const char *const *files, int size, lv_font_t *fallback) {
+	if (!*face) {
+		const char *file = first_present(files);
+		*face = file ? open_face(file, size) : NULL;
+		if (!*face) {
+			return fallback;
+		}
+		(*face)->fallback = fallback;
+	}
+	return *face;
+}
+
+const lv_font_t *fonts_metro_name(bool artist) {
+	static lv_font_t *name, *bold;
+	return artist ? metro_face(&bold, METRO_BOLD_FILES, 44, &font_ui_48)
+				  : metro_face(&name, METRO_REGULAR_FILES, 44, &font_ui_48);
+}
+
+const lv_font_t *fonts_metro_caption(void) {
+	static lv_font_t *face;
+	return metro_face(&face, METRO_BOLD_FILES, 22, &font_ui_22_bold);
+}
+
+const lv_font_t *fonts_metro_number(void) {
+	static lv_font_t *face;
+	return metro_face(&face, METRO_FONT_FILES, 150, &font_ui_72);
 }
 
 const lv_font_t *fonts_metro_row(void) {

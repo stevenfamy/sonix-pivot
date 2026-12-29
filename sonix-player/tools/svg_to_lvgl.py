@@ -383,6 +383,17 @@ ICONS = [
     # The heart that jumps out when the coffee QR code is closed. 160 px
     # because the animation grows it to 1:1 and no further.
     ("heart.svg", "heart", 160),
+    # The Metro now-playing page: inside its rings.
+    ("arrow-left.svg", "ring_back", 72),
+    ("heart.svg", "ring_heart", 28),
+    ("podcast-list.svg", "ring_lyrics", 30),
+    # and the controls that come up over it.
+    ("play.svg", "ring_play", 72),
+    ("pause.svg", "ring_pause", 72),
+    ("skip-double-back.svg", "ring_prev", 84),
+    ("skip-double-forward.svg", "ring_next", 84),
+    ("plus-thick.svg", "ring_plus", 64),
+    ("minus-thick.svg", "ring_minus", 64),
 ]
 
 # Main menu and section tiles, which keep their own colours and are therefore

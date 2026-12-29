@@ -15,9 +15,11 @@
 #include "src/gui/nowplaying/lyricsearch.h"
 #include "src/gui/library/medialist.h"
 #include "src/gui/fonts/fonts.h"
+#include "src/gui/shell/clocklabel.h"
 #include "src/gui/shell/confirm.h"
 #include "src/gui/shell/gui.h"
 #include "src/gui/shell/icons.h"
+#include "src/gui/shell/metrotext.h"
 #include "src/gui/shell/popover.h"
 #include "src/gui/shell/quickpanel.h"
 #include "src/gui/shell/scrolltext.h"
@@ -27,6 +29,7 @@
 #include "src/gui/shell/toast.h"
 #include "src/gui/shell/topbar.h"
 #include "src/system/device/power.h"
+#include "src/system/device/system.h"
 #include "src/system/playback/sleeptimer.h"
 #include "src/system/gearboy/gearboy.h"
 #include "src/system/streaming/radio.h"
@@ -74,11 +77,18 @@ static bool radio_favicon_pending;
 #define RADIO_FAVICON_SIZE 52
 
 static lv_obj_t *fav_btn_icon; // the star above it
+static lv_obj_t *zune_shuffle; // the Metro page's: shuffling has a button of its own there
 
 static void update_fav_button(void);
 static void update_speed_button(void);
 static void update_format_label(const device_state_t *state);
 static void update_repeat_button(void);
+static void zune_ring_light(lv_obj_t *btn, bool on);
+static void more_open(void);
+static void update_progress(void);
+static void zune_ctl_show(bool on);
+static bool zune_on_sleeve(void);
+static void zune_next_sync(void);
 
 // The colour the chrome on this page is drawn in: the theme's accent normally,
 // and the sleeve's own while the alternative layout is up. Everything else on
@@ -86,6 +96,7 @@ static void update_repeat_button(void);
 // the shape of the track -- and a blue play button in the middle of it was the
 // one thing that still belonged to some other page.
 static lv_color_t chrome_accent(void);
+static lv_color_t play_glyph_color(void);
 static lv_obj_t *progress_slider;
 static lv_obj_t *elapsed_label; // start of the track, under the left end of the bar
 static lv_obj_t *remaining_label; // end of the track, under the right end
@@ -277,6 +288,7 @@ static int cover_box_w, cover_box_h;   // the artwork spans the full screen widt
 #define PROGRESS_TRACK_HEIGHT 10 // as thick as every other slider
 #define PROGRESS_KNOB_GROW 9	 // how far the knob grows past the track
 #define PROGRESS_KNOB_RING 5
+#define PROGRESS_EXT_CLICK 16
 
 // How the shape of the track is drawn, and how much room it gets. The bars are
 // wide and well apart with rounded ends rather than a comb of hairlines: at
@@ -332,6 +344,11 @@ static int cover_box_w, cover_box_h;   // the artwork spans the full screen widt
 static player_layout_t layout_choice; // the setting, saved in the config
 static bool layout_alt_now;		// and whether the current source can use it
 static bool layout_studio_now;	// likewise for the third arrangement
+// The Metro theme's Standard: the Zune's page. It is Studio with other places
+// and other type -- layout_studio_now is true with it -- so the blurred sleeve
+// behind the screen, the cover decoded at the size it is drawn and the way the
+// words slide in are the same code.
+static bool layout_zune_now;
 // The shape of the track and the sleeve's colour: up with the alternative
 // layout, and kept when the words are shown over it.
 static bool layout_wave_now;
@@ -366,6 +383,7 @@ static int backdrop_w, backdrop_h;	   // size of the controls block it sits behi
 // coarse. `backdrop_is_studio` is the shape the picture on hand was made at.
 static int backdrop_studio_h;
 static bool backdrop_is_studio;
+static bool backdrop_is_zune; // and the sleeve with it: the two draw it at different sizes
 
 static double current_total_length = 0; // cached from the last device_state snapshot, so slider math works between polls
 static char progress_label_text[32];
@@ -527,13 +545,13 @@ static void apply_audiobook_mode(bool book, bool podcast) {
 	audiobook_mode_valid = true;
 
 	if (prev_icon) {
-		lv_image_set_src(prev_icon, !skips                            ? &icon_skip_back
+		lv_image_set_src(prev_icon, !skips ? (layout_zune_now ? &icon_ring_prev : &icon_skip_back)
 									: back == AUDIOBOOK_SKIP_HUGE ? &icon_prev_60
 									: back == AUDIOBOOK_SKIP_LONG ? &icon_prev_30
 																  : &icon_prev_10);
 	}
 	if (next_icon) {
-		lv_image_set_src(next_icon, !skips                               ? &icon_skip_forward
+		lv_image_set_src(next_icon, !skips ? (layout_zune_now ? &icon_ring_next : &icon_skip_forward)
 									: forward == AUDIOBOOK_SKIP_HUGE ? &icon_next_60
 									: forward == AUDIOBOOK_SKIP_LONG ? &icon_next_30
 																	 : &icon_next_10);
@@ -565,6 +583,7 @@ static void apply_audiobook_mode(bool book, bool podcast) {
 		}
 	}
 	if (repeat_btn_obj) lv_obj_set_hidden(repeat_btn_obj, live_mode || book || podcast);
+	if (zune_shuffle) lv_obj_set_hidden(zune_shuffle, live_mode || book || podcast);
 
 	if (speed_btn_obj) {
 		if (book || podcast) {
@@ -704,8 +723,10 @@ static void apply_playback_status(audio_status_t status) {
 	// Stopped, it goes back to play: the station stays loaded, and pressing
 	// it opens a fresh connection to the same one.
 	lv_image_set_src(play_btn_icon,
-					 live_mode ? (playing ? &icon_stop : &icon_play) : (playing ? &icon_pause : &icon_play));
-	lv_obj_set_style_image_recolor(play_btn_icon, chrome_accent(), 0);
+					 live_mode			 ? (playing ? &icon_stop : &icon_play)
+					 : layout_zune_now ? (playing ? &icon_ring_pause : &icon_ring_play)
+									   : (playing ? &icon_pause : &icon_play));
+	lv_obj_set_style_image_recolor(play_btn_icon, play_glyph_color(), 0);
 	lv_obj_set_style_image_recolor_opa(play_btn_icon, LV_OPA_COVER, 0);
 
 	// Keep polling either way, just less often when nothing is playing. The
@@ -842,6 +863,17 @@ static int view_value(double position) {
 // The other way round: the second of the file that slider value `value` is.
 static double view_seconds(int value) { return view_start + view_length * value / 1000.0; }
 
+// The right clock with `shown` seconds played: the length, or on the Zune page
+// what is left of it.
+static void write_right_clock(double shown) {
+	bool left = layout_zune_now && view_length > 0;
+	progress_label_text[0] = '-';
+	// Of whole seconds, as the left clock counts them: the two add up.
+	double secs = left ? (double)((long)view_length - (long)shown) : view_length;
+	formatDoubleSeconds(secs < 0 ? 0 : secs, progress_label_text + left, sizeof(progress_label_text) - left);
+	lv_label_set_text(remaining_label, progress_label_text);
+}
+
 // Writes the two clocks that sit under the ends of the progress bar: elapsed
 // on the left, total length on the right -- both of the file, or both of the
 // chapter (see view_start).
@@ -858,9 +890,7 @@ static void set_progress_label(double current_secs, double total_secs) {
 
 	formatDoubleSeconds(shown, progress_label_text, sizeof(progress_label_text));
 	lv_label_set_text(elapsed_label, progress_label_text);
-
-	formatDoubleSeconds(view_length, progress_label_text, sizeof(progress_label_text));
-	lv_label_set_text(remaining_label, progress_label_text);
+	write_right_clock(shown);
 
 	// Written from here because this is the one place that runs on every poll
 	// and on every track change, which is exactly when the answer can move.
@@ -976,10 +1006,13 @@ static void set_over_cover(bool on) {
 	if (play_btn) {
 		bool white_disc = on || theme()->dark;
 		lv_obj_set_style_bg_color(play_btn, white_disc ? lv_color_white() : theme()->surface_pressed, 0);
-		lv_obj_set_style_bg_opa(play_btn, LV_OPA_COVER, 0);
+		lv_obj_set_style_bg_opa(play_btn, layout_zune_now ? LV_OPA_TRANSP : LV_OPA_COVER, 0);
+	}
+	if (layout_zune_now && song_artist_label) {
+		lv_obj_set_style_text_color(song_artist_label, lv_color_white(), 0); // the album under it is the dimmer one
 	}
 	if (play_btn_icon) {
-		lv_obj_set_style_image_recolor(play_btn_icon, chrome_accent(), 0);
+		lv_obj_set_style_image_recolor(play_btn_icon, play_glyph_color(), 0);
 		lv_obj_set_style_image_recolor_opa(play_btn_icon, LV_OPA_COVER, 0);
 	}
 
@@ -1085,6 +1118,14 @@ static lv_color_t chrome_accent(void) {
 	return theme()->accent;
 }
 
+// The play glyph wears the accent on its disc; the Zune page has a ring there,
+// and the glyph is white like it. The bar is white there as well, unless the
+// setting asks for the sleeve's colour.
+static lv_color_t play_glyph_color(void) { return layout_zune_now ? lv_color_white() : chrome_accent(); }
+static lv_color_t bar_color(void) {
+	return layout_zune_now && !(cover_accent && album_tone) ? lv_color_white() : chrome_accent();
+}
+
 // The type on that surface. Worked out rather than fixed so that a change to
 // ALT_SURFACE_LUMA cannot quietly leave the title unreadable.
 static lv_color_t alt_ink(void) {
@@ -1098,7 +1139,7 @@ static void lyrics_repaint_lit(void);
 // moment can have moved: the play/pause disc and the repeat/shuffle mode.
 static void paint_transport_tint(void) {
 	if (play_btn_icon) {
-		lv_obj_set_style_image_recolor(play_btn_icon, chrome_accent(), 0);
+		lv_obj_set_style_image_recolor(play_btn_icon, play_glyph_color(), 0);
 		lv_obj_set_style_image_recolor_opa(play_btn_icon, LV_OPA_COVER, 0);
 	}
 	if (repeat_btn_icon) {
@@ -1107,8 +1148,8 @@ static void paint_transport_tint(void) {
 	update_speed_button();
 	// The progress bar, which Waveform hides under the shape of the track.
 	if (progress_slider) {
-		lv_obj_set_style_bg_color(progress_slider, chrome_accent(), LV_PART_INDICATOR);
-		lv_obj_set_style_bg_color(progress_slider, chrome_accent(), LV_PART_KNOB);
+		lv_obj_set_style_bg_color(progress_slider, bar_color(), LV_PART_INDICATOR);
+		lv_obj_set_style_bg_color(progress_slider, bar_color(), LV_PART_KNOB);
 	}
 	lyrics_repaint_lit(); // the sung line wears it too
 }
@@ -1293,6 +1334,84 @@ static int studio_box_w, studio_box_h; // the panel this arrangement is laid out
 static int menu_pad_ver = PLAYER_MENU_PAD_VER; // the controls block's spacing, see PLAYER_MENU_REF_HEIGHT
 static int menu_gap = PLAYER_MENU_GAP;
 static int studio_cover_size;
+static int studio_box_h_own; // studio_box_h as Studio itself has it
+
+// ---------------------------------------------------------------------------
+// The Zune page's own places, after funeOS. It has the whole screen: the
+// controls block is put away, and what it held is on three layers here. The
+// page itself goes out to the left as the words come in; the foot stays; the
+// controls come up over both on a tap.
+// ---------------------------------------------------------------------------
+
+#define ZUNE_LEFT 29 // level with the rows of the Metro lists
+#define ZUNE_GAP 10
+#define ZUNE_NAME_STEP 50 // from the artist's line to the album's
+#define ZUNE_COVER_MAX 320
+#define ZUNE_BAR_H 4
+#define ZUNE_CLOCK_H 33 // the clocks' line at the larger text size, so that a change of it moves nothing
+#define ZUNE_BAR_CLICK 20 // a thinner bar, with the same room for a finger
+#define ZUNE_NEXT 3		  // how many of the songs to come
+#define ZUNE_NEXT_STEP 25
+#define ZUNE_NEXT_X 72
+#define ZUNE_RING 60
+#define ZUNE_RING_W 5
+#define ZUNE_FOOT 22 // under the rings
+#define ZUNE_PLAY 152
+#define ZUNE_CTL_OPA 170 // the dark the controls come up on, over 255
+#define ZUNE_CTL_MS 4000
+#define ZUNE_CTL_FADE_MS 200
+#define ZUNE_SLIDE_MS 160 // a sleeve out, and the next one in
+
+static lv_obj_t *zune_page; // names, bar, clocks, songs to come, the way to the words
+static lv_obj_t *zune_album;
+static lv_obj_t *zune_lyrics;
+static lv_obj_t *zune_next_box;
+static lv_obj_t *zune_next[ZUNE_NEXT];
+static lv_obj_t *zune_foot; // the three rings at the bottom and the line at the top
+static lv_obj_t *zune_status;
+static lv_obj_t *zune_clock;
+static lv_obj_t *zune_status_icon;
+static lv_obj_t *zune_battery;
+static lv_obj_t *zune_back;
+static lv_obj_t *zune_ctl; // the controls: play, skip, volume, the menu
+static lv_obj_t *zune_louder;
+static lv_obj_t *zune_softer;
+static lv_obj_t *zune_volume;
+static lv_obj_t *zune_volume_word;
+static lv_obj_t *zune_ctl_artist;
+static lv_obj_t *zune_ctl_title;
+static lv_timer_t *zune_ctl_timer;
+static bool zune_up;
+
+typedef struct {
+	int ring_x, ring_y, ring_size, ring_w;
+	int names_y, cover_y, cover_size, bar_y, title_y, next_y, foot_y;
+} zune_places_t;
+
+static zune_places_t zune_places(void) {
+	zune_places_t z;
+	// Cut by the corner of the screen, or small and whole under the status bar.
+	z.ring_size = bar_always ? 84 : 134;
+	z.ring_w = bar_always ? 7 : 11;
+	z.ring_x = bar_always ? 16 : -14;
+	z.ring_y = bar_always ? bar_height + 4 : -27;
+	z.names_y = z.ring_y + z.ring_size + ZUNE_GAP;
+
+	// The rest from the bottom up, and the sleeve gets what is left.
+	z.foot_y = backdrop_studio_h - ZUNE_FOOT - ZUNE_RING;
+	z.next_y = z.foot_y - ZUNE_GAP - ZUNE_NEXT * ZUNE_NEXT_STEP;
+	z.title_y = z.next_y - lv_font_get_line_height(fonts_metro_name(false));
+	z.bar_y = z.title_y - ZUNE_CLOCK_H - ZUNE_BAR_H;
+
+	int top = z.names_y + ZUNE_NAME_STEP + lv_font_get_line_height(fonts_metro_name(false)) + 2;
+	int room = z.bar_y - ZUNE_BAR_H - top;
+	z.cover_size = room > ZUNE_COVER_MAX ? ZUNE_COVER_MAX : room;
+	if (z.cover_size < 64) {
+		z.cover_size = 64;
+	}
+	z.cover_y = z.bar_y - ZUNE_BAR_H - z.cover_size;
+	return z;
+}
 
 // ---------------------------------------------------------------------------
 // Lyrics
@@ -1812,13 +1931,16 @@ static void lyrics_find_sync(bool full) {
 	}
 	int width = layout_studio_now ? studio_box_w : cover_box_w;
 	int beside = 0;
-	if (layout_studio_now && more_btn_obj) {
+	int middle = back_btn_centre_y();
+	if (layout_zune_now) {
+		middle = zune_places().names_y - 40; // under the clock
+	} else if (layout_studio_now && more_btn_obj) {
 		beside = lv_obj_get_width(more_btn_obj);
 	} else if (layout_alt_now && fav_btn_obj) {
 		beside = lv_obj_get_width(fav_btn_obj);
 	}
-	lv_obj_set_pos(lyrics_find_btn, width - STUDIO_MARGIN - beside - LYRICS_FIND_BTN, back_btn_centre_y() - LYRICS_FIND_BTN / 2);
-	lyrics_find_make_room(layout_studio_now ? studio_text_col : layout_alt_now ? lyrics_head_col : NULL);
+	lv_obj_set_pos(lyrics_find_btn, width - STUDIO_MARGIN - beside - LYRICS_FIND_BTN, middle - LYRICS_FIND_BTN / 2);
+	lyrics_find_make_room(layout_zune_now ? NULL : layout_studio_now ? studio_text_col : layout_alt_now ? lyrics_head_col : NULL);
 	// The ink of the names beside it: white over the blurred sleeve, the
 	// theme's own over the page's background.
 	lv_obj_set_style_image_recolor(lyrics_find_icon, lyrics_backdrop() ? lv_color_white() : theme()->text_primary, 0);
@@ -1860,6 +1982,9 @@ static void lyrics_progress_apply(int32_t progress) {
 		lyrics_shift(studio_preview_img, away);
 		lyrics_shift(studio_empty, away);
 		lyrics_shift(studio_quality, away);
+		if (layout_zune_now) {
+			lyrics_shift(zune_page, away);
+		}
 		return;
 	}
 	lyrics_shift(cover_img, away);
@@ -1948,6 +2073,11 @@ static void lyrics_layout(void) {
 		int bottom = studio_box_h - STUDIO_BOTTOM;
 		if (layout_wave_now && wave_canvas) {
 			bottom -= WAVE_HEIGHT - PROGRESS_TRACK_HEIGHT;
+		}
+		if (layout_zune_now) {
+			zune_places_t z = zune_places();
+			pane_y = top = z.names_y;
+			bottom = z.foot_y - ZUNE_GAP;
 		}
 		x = STUDIO_MARGIN;
 		w = studio_box_w - 2 * STUDIO_MARGIN;
@@ -2268,13 +2398,14 @@ static void artist_clicked_cb(lv_event_t *e) {
 	if (!sheet_open || player_sheet_drag_active() || lyrics_swiped) {
 		return;
 	}
-	const char *shown = lv_label_get_text(lv_event_get_target(e));
-	if (!shown[0]) {
-		return;
-	}
 	device_state_t state;
 	device_state_get(&state);
 	if (state.live || !state.current_file[0]) {
+		return;
+	}
+	// The Zune page writes the name in capitals, which is not the name.
+	const char *shown = layout_zune_now ? metadata_shown_artist(&state.metadata) : lv_label_get_text(lv_event_get_target(e));
+	if (!shown[0]) {
 		return;
 	}
 	if (!library_is_open()) {
@@ -2319,7 +2450,7 @@ static void lyrics_drag_cb(lv_event_t *e) {
 	}
 
 	if (code == LV_EVENT_PRESSED) {
-		tracking = opening ? !lyrics_now && lyrics_available() && lyrics_loaded : lyrics_now;
+		tracking = opening ? !lyrics_now && lyrics_available() && lyrics_loaded && !zune_on_sleeve() && lv_obj_is_hidden(zune_ctl) : lyrics_now;
 		asking = opening && !lyrics_has_words();
 		engaged = false;
 		lv_indev_get_point(indev, &start);
@@ -2396,6 +2527,10 @@ static void lyrics_drag_cb(lv_event_t *e) {
 // A tap on a timed line plays from where it is sung.
 static void lyrics_tap_cb(lv_event_t *e) {
 	(void)e;
+	if (layout_zune_now && !lyrics_swiped && !lyrics_cur.synced && !player_sheet_drag_active()) {
+		zune_ctl_show(true); // no line to go to
+		return;
+	}
 	if (lyrics_swiped || !lyrics_cur.synced || !lyrics_view) {
 		return;
 	}
@@ -2654,6 +2789,14 @@ static const lv_image_dsc_t *studio_quality_mark(const device_state_t *state) {
 // before the panel has been laid out -- which is where the artwork is ordered
 // at the size this arrangement will draw it.
 static int studio_cover_geometry(int *top_out) {
+	if (layout_zune_now) {
+		zune_places_t z = zune_places();
+		if (top_out) {
+			*top_out = z.cover_y;
+		}
+		return z.cover_size;
+	}
+
 	int head_top = back_btn_centre_y() - STUDIO_HEAD_H / 2;
 	if (head_top < 2) {
 		head_top = 2;
@@ -2697,9 +2840,78 @@ static void studio_badges_move(lv_obj_t *parent, int y) {
 	}
 }
 
+// The sleeve, the preview that stands in while it is decoded, and the square
+// for a track with no artwork, so that one keeps the arrangement rather than
+// leaving a bare screen.
+static void studio_sleeve_place(int x, int y, int size) {
+	studio_cover_size = size;
+	lv_obj_t *const squares[] = {studio_cover, studio_preview_img, studio_empty};
+	for (size_t i = 0; i < sizeof(squares) / sizeof(squares[0]); i++) {
+		lv_obj_set_size(squares[i], size, size);
+		lv_obj_set_pos(squares[i], x, y);
+	}
+}
+
+static void zune_place(void) {
+	zune_places_t z = zune_places();
+	studio_sleeve_place(ZUNE_LEFT, z.cover_y, z.cover_size);
+
+	int wide = studio_box_w - 2 * ZUNE_LEFT;
+	lv_obj_set_pos(song_artist_label, ZUNE_LEFT, z.names_y);
+	lv_obj_set_width(song_artist_label, wide);
+	lv_obj_set_pos(zune_album, ZUNE_LEFT, z.names_y + ZUNE_NAME_STEP);
+	lv_obj_set_width(zune_album, wide);
+	lv_obj_set_pos(song_title_label, ZUNE_LEFT, z.title_y);
+	lv_obj_set_width(song_title_label, wide);
+
+	lv_obj_set_pos(progress_slider, ZUNE_LEFT, z.bar_y);
+	lv_obj_set_size(progress_slider, z.cover_size, ZUNE_BAR_H);
+	lv_obj_set_pos(below_slider_obj, ZUNE_LEFT, z.bar_y + ZUNE_BAR_H + 3);
+	lv_obj_set_width(below_slider_obj, z.cover_size);
+	lv_obj_set_pos(zune_lyrics, ZUNE_LEFT + z.cover_size + 16, z.cover_y + z.cover_size - ZUNE_RING);
+	lv_obj_set_pos(zune_next_box, ZUNE_NEXT_X, z.next_y);
+	lv_obj_set_size(zune_next_box, studio_box_w - ZUNE_NEXT_X - ZUNE_LEFT, ZUNE_NEXT * ZUNE_NEXT_STEP);
+
+	lv_obj_t *const feet[] = {zune_shuffle, speed_btn_obj, repeat_btn_obj, fav_btn_obj};
+	const lv_align_t sides[] = {LV_ALIGN_TOP_LEFT, LV_ALIGN_TOP_LEFT, LV_ALIGN_TOP_MID, LV_ALIGN_TOP_RIGHT};
+	const int insets[] = {ZUNE_LEFT, ZUNE_LEFT, 0, -ZUNE_LEFT};
+	for (int i = 0; i < 4; i++) {
+		lv_obj_align(feet[i], sides[i], insets[i], z.foot_y);
+	}
+	lv_obj_set_hidden(zune_status, bar_always); // the bar says all of it
+
+	lv_obj_set_pos(zune_back, z.ring_x, z.ring_y);
+	lv_obj_set_size(zune_back, z.ring_size, z.ring_size);
+	lv_obj_set_style_border_width(zune_back, z.ring_w, 0);
+	lv_image_set_scale(lv_obj_get_child(zune_back, 0), LV_SCALE_NONE * z.ring_size / 134);
+
+	// The controls, across the whole screen.
+	int up = backdrop_studio_h * 3 / 10, out = studio_box_w * 7 / 20;
+	lv_obj_align(play_btn, LV_ALIGN_CENTER, 0, 0);
+	lv_obj_align(prev_btn_obj, LV_ALIGN_CENTER, -out, 0);
+	lv_obj_align(next_btn_obj, LV_ALIGN_CENTER, out, 0);
+	lv_obj_align(zune_louder, LV_ALIGN_CENTER, 0, -up);
+	lv_obj_align(zune_softer, LV_ALIGN_CENTER, 0, up);
+	lv_obj_align(zune_volume, LV_ALIGN_LEFT_MID, 20, -up);
+	lv_obj_align(zune_volume_word, LV_ALIGN_CENTER, 0, up + 30);
+	lv_obj_align(format_label, LV_ALIGN_LEFT_MID, ZUNE_LEFT, up + 30);
+	lv_obj_align(queue_position_label, LV_ALIGN_RIGHT_MID, -ZUNE_LEFT, up + 30);
+	lv_obj_align(zune_ctl_artist, LV_ALIGN_BOTTOM_LEFT, ZUNE_LEFT, -54);
+	lv_obj_align(zune_ctl_title, LV_ALIGN_BOTTOM_LEFT, ZUNE_LEFT, -14);
+	lv_obj_align(more_btn_obj, LV_ALIGN_BOTTOM_RIGHT, -ZUNE_LEFT, -ZUNE_FOOT);
+
+	lv_obj_align(podcast_badge, LV_ALIGN_TOP_LEFT, ZUNE_LEFT + z.cover_size - icon_podcast_badge.header.w - 8, z.cover_y + 8);
+
+	lyrics_layout();
+}
+
 // Where everything goes.
 static void studio_place(void) {
 	if (!studio_box) {
+		return;
+	}
+	if (layout_zune_now) {
+		zune_place();
 		return;
 	}
 
@@ -2711,7 +2923,6 @@ static void studio_place(void) {
 
 	int cover_y = 0;
 	int size = studio_cover_geometry(&cover_y);
-	studio_cover_size = size;
 
 	int cover_x = (screen_w - size) / 2;
 
@@ -2720,15 +2931,7 @@ static void studio_place(void) {
 
 	studio_badges_move(NULL, head_top + STUDIO_HEAD_H + STUDIO_BADGE_GAP);
 
-	lv_obj_set_size(studio_cover, size, size);
-	lv_obj_set_pos(studio_cover, cover_x, cover_y);
-	lv_obj_set_size(studio_preview_img, size, size);
-	lv_obj_set_pos(studio_preview_img, cover_x, cover_y);
-
-	// The same square, so a track with no artwork keeps the arrangement rather
-	// than leaving a bare screen.
-	lv_obj_set_size(studio_empty, size, size);
-	lv_obj_set_pos(studio_empty, cover_x, cover_y);
+	studio_sleeve_place(cover_x, cover_y, size);
 
 	lv_obj_set_size(studio_quality, size, STUDIO_QUALITY_H);
 	lv_obj_set_pos(studio_quality, cover_x, cover_y + size + STUDIO_QUALITY_GAP);
@@ -2834,6 +3037,191 @@ static void position_radio_station_row(void) {
 	if (shift != current) lv_obj_set_style_translate_y(song_info_row, shift, 0);
 }
 
+// A button as one of the page's rings, and back to a bare one.
+static void zune_ring_dress(lv_obj_t *btn, int size, int width) {
+	lv_obj_set_size(btn, size, size);
+	lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_bg_opa(btn, LV_OPA_TRANSP, 0);
+	lv_obj_set_style_shadow_width(btn, 0, 0);
+	lv_obj_set_style_pad_all(btn, 0, 0);
+	lv_obj_set_style_border_color(btn, lv_color_white(), 0);
+	lv_obj_set_style_border_width(btn, width, 0);
+}
+
+// A ring that is on, or one that is off. Only when it changes: a style set
+// again is drawn again.
+static void zune_ring_light(lv_obj_t *btn, bool on) {
+	lv_opa_t opa = on ? LV_OPA_COVER : LV_OPA_50;
+	if (lv_obj_get_style_opa(btn, 0) != opa) {
+		lv_obj_set_style_opa(btn, opa, 0);
+	}
+}
+
+static void zune_ctl_hide_now(void) {
+	lv_anim_delete(zune_ctl, NULL);
+	lv_timer_pause(zune_ctl_timer);
+	lv_obj_set_hidden(zune_ctl, true);
+	lv_obj_set_hidden(zune_next_box, false);
+	lv_obj_set_hidden(zune_foot, !layout_zune_now);
+	zune_ring_light(zune_back, true);
+}
+
+// The two skips. The other arrangements' are set with the rest of the row, by
+// apply_audiobook_mode().
+static void skip_icons_put(void) {
+	if (audiobook_mode || podcast_mode) {
+		return; // jumps in seconds, the same on every arrangement
+	}
+	lv_image_set_src(prev_icon, layout_zune_now ? &icon_ring_prev : &icon_skip_back);
+	lv_image_set_src(next_icon, layout_zune_now ? &icon_ring_next : &icon_skip_forward);
+}
+
+// The sleeve on its way aside, and whichever of its three pictures is up.
+static void zune_sleeve_exec(void *obj, int32_t x) {
+	(void)obj;
+	lyrics_shift(studio_cover, x);
+	lyrics_shift(studio_preview_img, x);
+	lyrics_shift(studio_empty, x);
+}
+
+// Moves the pieces to the Zune page's places. The ones the controls block lays
+// out in a row are on their own here.
+static void zune_put(void) {
+	zune_up = true;
+	lv_obj_t *const names[] = {song_artist_label, song_title_label};
+	for (int i = 0; i < 2; i++) {
+		lv_obj_set_parent(names[i], zune_page);
+		lv_obj_set_style_max_width(names[i], LV_COORD_MAX, 0);
+		lv_obj_set_style_text_font(names[i], fonts_metro_name(i == 0), 0);
+		scrolltext_remeasure(names[i]);
+	}
+	// Here and not where they are made, so that only Metro opens the fonts.
+	lv_obj_set_style_text_font(zune_album, fonts_metro_name(false), 0);
+	scrolltext_remeasure(zune_album);
+	lv_obj_set_style_text_font(zune_volume_word, fonts_metro_caption(), 0);
+	lv_obj_set_style_text_font(zune_ctl_artist, fonts_metro_caption(), 0);
+	lv_obj_set_style_text_font(zune_ctl_title, fonts_metro_row(), 0);
+	for (int i = 0; i < ZUNE_NEXT; i++) {
+		lv_obj_set_style_text_font(zune_next[i], fonts_metro(false), 0);
+	}
+
+	lv_obj_set_parent(progress_slider, zune_page);
+	lv_obj_set_parent(below_slider_obj, zune_page);
+	lv_obj_set_clickable(below_slider_obj, false); // the clocks are within the bar's reach
+	lv_obj_set_ext_click_area(progress_slider, ZUNE_BAR_CLICK);
+	// A line, with the knob only under a finger.
+	lv_obj_set_style_opa(progress_slider, LV_OPA_TRANSP, LV_PART_KNOB);
+	lv_obj_set_style_opa(progress_slider, LV_OPA_COVER, LV_PART_KNOB | LV_STATE_PRESSED);
+	lv_obj_set_style_text_font(elapsed_label, &font_ui_22_bold, 0);
+	lv_obj_set_style_text_font(remaining_label, &font_ui_22_bold, 0);
+
+	lv_obj_t *const feet[] = {speed_btn_obj, repeat_btn_obj, fav_btn_obj};
+	for (int i = 0; i < 3; i++) {
+		lv_obj_set_parent(feet[i], zune_foot);
+		lv_obj_set_ignore_layout(feet[i], true);
+		zune_ring_dress(feet[i], ZUNE_RING, ZUNE_RING_W);
+	}
+
+	// Onto the controls, whose timer hears of every press on them.
+	lv_obj_t *const controls[] = {prev_btn_obj, play_btn, next_btn_obj, more_btn_obj};
+	for (int i = 0; i < 4; i++) {
+		lv_obj_set_parent(controls[i], zune_ctl);
+		lv_obj_set_event_bubble(controls[i], true);
+	}
+	lv_obj_set_ignore_layout(more_btn_obj, true);
+	lv_obj_set_style_image_recolor(more_btn_icon, lv_color_white(), 0);
+	lv_obj_set_size(prev_btn_obj, 100, 100);
+	lv_obj_set_size(next_btn_obj, 100, 100);
+	skip_icons_put();
+	zune_ring_dress(play_btn, ZUNE_PLAY, 10);
+	lv_obj_set_parent(format_label, zune_ctl);
+	lv_obj_set_parent(queue_position_label, zune_ctl);
+	lv_obj_set_hidden(format_label, false);
+	lv_obj_set_width(format_label, LV_SIZE_CONTENT);
+
+	lv_obj_set_style_bg_color(studio_empty, theme()->surface, 0); // the panel colour is the page's black
+	lv_obj_set_style_radius(studio_empty, 0, 0);
+	lv_obj_set_hidden(studio_head, true);
+	lv_obj_set_hidden(studio_quality, true);
+	lv_obj_set_hidden(player_menu, true);
+	lv_obj_set_hidden(zune_page, false);
+	lv_obj_set_hidden(zune_foot, false);
+	lv_obj_set_hidden(zune_back, false);
+	zune_ctl_hide_now();
+	back_btn_player_draws_own(true);
+}
+
+// Undoes zune_put(), down to what the other arrangements never set for
+// themselves. Where the pieces go next is theirs to say.
+static void zune_take_back(void) {
+	if (!zune_up) {
+		return;
+	}
+	zune_up = false;
+	lv_obj_set_style_text_font(song_title_label, &font_ui_26, 0);
+	lv_obj_set_style_text_font(song_artist_label, &font_ui_24, 0);
+	lv_obj_set_pos(song_title_label, 0, 0);
+	lv_obj_set_pos(song_artist_label, 0, 0);
+	scrolltext_remeasure(song_title_label);
+	scrolltext_remeasure(song_artist_label);
+	lyrics_shift(zune_page, 0);
+
+	// The controls block again, in the order it was built in.
+	lv_obj_set_parent(progress_slider, player_menu);
+	lv_obj_move_to_index(progress_slider, lv_obj_get_index(wave_box) + 1);
+	lv_obj_set_pos(progress_slider, 0, 0);
+	lv_obj_set_ext_click_area(progress_slider, PROGRESS_EXT_CLICK);
+	lv_obj_remove_local_style_prop(progress_slider, LV_STYLE_OPA, LV_PART_KNOB | LV_STATE_PRESSED);
+	lv_obj_set_parent(below_slider_obj, player_menu);
+	lv_obj_move_to_index(below_slider_obj, lv_obj_get_index(progress_slider) + 1);
+	lv_obj_set_pos(below_slider_obj, 0, 0);
+	lv_obj_set_width(below_slider_obj, lv_pct(100));
+	lv_obj_set_clickable(below_slider_obj, true);
+	lv_obj_set_style_text_font(elapsed_label, &font_ui_22, 0);
+	lv_obj_set_style_text_font(remaining_label, &font_ui_22, 0);
+	lv_obj_set_parent(queue_position_label, below_slider_obj);
+	lv_obj_align(queue_position_label, LV_ALIGN_CENTER, 0, 0);
+
+	lv_obj_t *const transport[] = {prev_btn_obj, play_btn, next_btn_obj, more_btn_obj};
+	for (int i = 0; i < 4; i++) {
+		lv_obj_set_parent(transport[i], controls_row);
+		lv_obj_align(transport[i], LV_ALIGN_DEFAULT, 0, 0);
+		lv_obj_set_event_bubble(transport[i], false);
+		lv_obj_remove_local_style_prop(transport[i], LV_STYLE_TRANSLATE_X, 0);
+		lv_obj_remove_local_style_prop(transport[i], LV_STYLE_TRANSLATE_Y, 0);
+	}
+	lv_obj_set_style_image_recolor(more_btn_icon, lv_color_make(150, 150, 150), 0);
+	lv_obj_set_size(prev_btn_obj, 76, 76);
+	lv_obj_set_size(next_btn_obj, 76, 76);
+	skip_icons_put();
+	lv_anim_delete(studio_cover, zune_sleeve_exec);
+	zune_sleeve_exec(NULL, 0);
+	lv_obj_t *const rings[] = {play_btn, speed_btn_obj, repeat_btn_obj, fav_btn_obj};
+	const int sizes[] = {84, 56, 56, FAV_BTN_H};
+	for (int i = 0; i < 4; i++) {
+		zune_ring_dress(rings[i], sizes[i], 0);
+		lv_obj_remove_local_style_prop(rings[i], LV_STYLE_OPA, 0);
+	}
+	lv_obj_t *const corner[] = {repeat_btn_obj, speed_btn_obj};
+	for (int i = 0; i < 2; i++) {
+		lv_obj_set_parent(corner[i], controls_row);
+		lv_obj_align(corner[i], LV_ALIGN_LEFT_MID, 0, 0);
+	}
+	lv_obj_align(fav_btn_obj, LV_ALIGN_DEFAULT, 0, 0);
+	lv_obj_align(format_label, LV_ALIGN_DEFAULT, 0, 0);
+
+	lv_obj_remove_local_style_prop(studio_empty, LV_STYLE_BG_COLOR, 0);
+	lv_obj_set_style_radius(studio_empty, 8, 0);
+	lv_obj_set_hidden(studio_head, false);
+	lv_obj_set_hidden(studio_quality, false);
+	lv_obj_set_hidden(player_menu, false);
+	lv_obj_set_hidden(zune_page, true);
+	lv_obj_set_hidden(zune_back, true);
+	lv_obj_set_hidden(zune_status, true);
+	zune_ctl_hide_now();
+	back_btn_player_draws_own(false);
+}
+
 // Puts the ellipsis and the star back where every other arrangement keeps them,
 // and takes the panel down. Called before each arrangement is laid out, so the
 // two that know nothing about Studio find the page as they left it.
@@ -2841,6 +3229,7 @@ static void studio_take_back(void) {
 	if (!studio_box) {
 		return;
 	}
+	zune_take_back();
 	lv_obj_set_hidden(studio_box, true);
 	if (studio_bg) {
 		lv_obj_set_hidden(studio_bg, true);
@@ -2894,11 +3283,7 @@ static void studio_take_back(void) {
 	}
 }
 
-static void studio_put(void) {
-	if (!studio_box) {
-		return;
-	}
-
+static void studio_names_put(void) {
 	if (song_title_label) {
 		lv_obj_set_parent(song_title_label, studio_text_col);
 		lv_obj_move_to_index(song_title_label, 0);
@@ -2910,10 +3295,6 @@ static void studio_put(void) {
 		lv_obj_move_to_index(song_artist_label, 1);
 		lv_obj_set_width(song_artist_label, lv_pct(100));
 		lv_obj_set_style_max_width(song_artist_label, LV_COORD_MAX, 0);
-	}
-	lv_obj_set_hidden(song_text_obj, true);
-	if (song_side_obj) {
-		lv_obj_set_hidden(song_side_obj, true);
 	}
 
 	// The line under the sleeve is the same label the standard arrangement
@@ -2938,6 +3319,23 @@ static void studio_put(void) {
 		lv_obj_set_ignore_layout(fav_btn_obj, true);
 		lv_obj_align(fav_btn_obj, LV_ALIGN_RIGHT_MID, 0, 0);
 	}
+}
+
+static void studio_put(void) {
+	if (!studio_box) {
+		return;
+	}
+	lv_obj_set_hidden(song_text_obj, true);
+	if (song_side_obj) {
+		lv_obj_set_hidden(song_side_obj, true);
+	}
+	if (layout_zune_now) {
+		zune_put();
+	} else {
+		studio_names_put();
+	}
+	studio_box_h = layout_zune_now ? backdrop_studio_h : studio_box_h_own;
+	lv_obj_set_height(studio_box, studio_box_h);
 
 	// Onto the panel, so they draw over the sleeve rather than under it, and
 	// below the ellipsis. studio_place() settles where.
@@ -3109,6 +3507,29 @@ static void apply_layout(void) {
 	bar_over_player_update(); // Studio's bar blurs nothing of its own
 }
 
+static bool zune_wanted(const device_state_t *state) {
+	return !state->live && layout_choice == PLAYER_LAYOUT_STANDARD && theme_get_mode() == THEME_MODE_METRO;
+}
+
+// The artist, and the album the Zune page has a line for: in the case that page
+// writes them, and the album not at all where it only says the artist again.
+static void show_artist(const device_state_t *state) {
+	const char *artist = state->live ? state->metadata.artist : metadata_shown_artist(&state->metadata);
+	if (!layout_zune_now) {
+		scrolltext_set(song_artist_label, artist);
+		return;
+	}
+	char text[sizeof(state->metadata.album)];
+	metro_upper(artist, text, sizeof(text));
+	scrolltext_set(song_artist_label, text);
+	metro_upper(strcmp(state->metadata.album, artist) == 0 ? "" : state->metadata.album, text, sizeof(text));
+	scrolltext_set(zune_album, text);
+	metro_upper(artist, text, sizeof(text));
+	lv_label_set_text(zune_ctl_artist, text);
+	lv_label_set_text(zune_ctl_title, lv_label_get_text(song_title_label));
+	zune_next_sync(); // at once, and not at the next poll
+}
+
 // Decides which arrangement the thing now playing gets, and moves the pieces
 // only if the answer changed.
 //
@@ -3122,15 +3543,18 @@ static void update_layout(const device_state_t *state) {
 	// Live radio uses the globe and a single row for the station and its icon.
 	bool local = playing_local_file(state);
 	bool lyrics = lyrics_wanted && local;
-	bool studio = !state->live && layout_choice == PLAYER_LAYOUT_STUDIO;
+	bool zune = zune_wanted(state);
+	bool studio = zune || (!state->live && layout_choice == PLAYER_LAYOUT_STUDIO);
 	bool wave = layout_choice == PLAYER_LAYOUT_ALTERNATIVE && local;
 	bool alt = wave;
 
-	if (studio == layout_studio_now && alt == layout_alt_now && wave == layout_wave_now && lyrics == lyrics_allowed &&
+	if (studio == layout_studio_now && zune == layout_zune_now && alt == layout_alt_now && wave == layout_wave_now && lyrics == lyrics_allowed &&
 		alt_title_pill) {
 		return;
 	}
+	bool renamed = zune != layout_zune_now;
 	layout_studio_now = studio;
+	layout_zune_now = zune;
 	layout_alt_now = alt;
 	layout_wave_now = wave;
 	lyrics_allowed = lyrics;
@@ -3143,13 +3567,18 @@ static void update_layout(const device_state_t *state) {
 		lyrics_now = lyrics_cur.count > 0;
 	}
 	apply_layout();
+	if (renamed) {
+		show_artist(state);
+		lyrics_head_sync();
+		alt_pills_sync();
+	}
 	lyrics_request(state);
 
 	// The blurred copy is made at the shape of whatever shows it, so moving in
 	// or out of Studio means the one on hand is the wrong shape and the picture
 	// is asked for again. Only on a change of arrangement, which is a setting
 	// the user has just touched.
-	if (studio != backdrop_is_studio && cover_shown_path[0]) {
+	if ((studio != backdrop_is_studio || zune != backdrop_is_zune) && cover_shown_path[0]) {
 		reload_cover(cover_shown_path);
 	}
 }
@@ -3495,6 +3924,7 @@ static void reload_cover(const char *filepath) {
 
 	if (cover_request_outstanding) {
 		backdrop_is_studio = layout_studio_now;
+		backdrop_is_zune = layout_zune_now;
 
 		// The sleeve is asked for at the size the arrangement in force will
 		// draw it. A picture that does not match its widget is resampled by
@@ -3747,15 +4177,22 @@ static void player_refresh_theme(void) {
 	// The backdrop over a loaded cover is always the dark treatment -- same
 	// look in both themes; only the no-cover panel follows the theme.
 	cover_set_backdrop_light(false);
-	lv_obj_set_style_bg_color(progress_slider, chrome_accent(), LV_PART_INDICATOR);
-	lv_obj_set_style_bg_color(progress_slider, chrome_accent(), LV_PART_KNOB);
+	lv_obj_set_style_bg_color(progress_slider, bar_color(), LV_PART_INDICATOR);
+	lv_obj_set_style_bg_color(progress_slider, bar_color(), LV_PART_KNOB);
 	set_over_cover(chrome_over_cover); // repaints the play disc for the new palette
+	if (layout_zune_now) {
+		lv_obj_set_style_bg_color(studio_empty, theme()->surface, 0);
+	}
 	update_repeat_button();
 	update_speed_button();
 
 	device_state_t state;
 	device_state_get(&state);
-	refresh_cover(state.current_file);
+	if (zune_wanted(&state) != layout_zune_now) {
+		update_layout(&state); // which asks for the artwork again itself
+	} else {
+		refresh_cover(state.current_file);
+	}
 	lyrics_ink_sync();
 }
 
@@ -3840,8 +4277,7 @@ static void refresh_now_playing(void) {
 	scrolltext_set(song_title_label, state.metadata.title[0] ? state.metadata.title : (slash ? slash + 1 : file));
 
 	// Whose name goes under the title: see metadata_shown_artist().
-	const char *artist = metadata_shown_artist(&state.metadata);
-	scrolltext_set(song_artist_label, artist);
+	show_artist(&state);
 	lyrics_head_sync();
 	alt_pills_sync();
 
@@ -3972,7 +4408,11 @@ static void update_fav_button(void) {
 	// filled one keeps the yellow, which is the same on every page of the
 	// player and is what says "favourite" rather than "here is the album's
 	// colour again".
-	if (starred) {
+	if (layout_zune_now) { // a heart, lit or not
+		lv_image_set_src(fav_btn_icon, &icon_ring_heart);
+		lv_obj_set_style_image_recolor(fav_btn_icon, lv_color_white(), 0);
+		zune_ring_light(fav_btn_obj, starred);
+	} else if (starred) {
 		lv_image_set_src(fav_btn_icon, &icon_star_filled);
 		lv_obj_set_style_image_recolor(fav_btn_icon, lv_color_make(246, 211, 45), 0); // Adwaita yellow
 	} else {
@@ -4143,7 +4583,11 @@ static void update_speed_button(void) {
 		return;
 	}
 	bool normal = speed_current_permille() == AUDIOBOOK_SPEED_NORMAL;
-	lv_obj_set_style_image_recolor(speed_btn_icon, normal ? lv_color_make(100, 100, 100) : chrome_accent(), 0);
+	lv_color_t quiet = layout_zune_now ? lv_color_white() : lv_color_make(100, 100, 100);
+	lv_obj_set_style_image_recolor(speed_btn_icon, normal || layout_zune_now ? quiet : chrome_accent(), 0);
+	if (layout_zune_now) {
+		zune_ring_light(speed_btn_obj, !normal);
+	}
 	lv_obj_set_style_image_recolor_opa(speed_btn_icon, LV_OPA_COVER, 0);
 }
 
@@ -4196,6 +4640,16 @@ static void update_repeat_button(void) {
 
 	const lv_image_dsc_t *icon;
 	lv_color_t color;
+
+	if (layout_zune_now) { // shuffling has a ring of its own there
+		playback_mode_t mode = playlist_get_mode();
+		lv_image_set_src(repeat_btn_icon, mode == PLAYBACK_MODE_REPEAT_ONE ? &icon_repeat_one : &icon_repeat_all);
+		lv_obj_set_style_image_recolor(repeat_btn_icon, lv_color_white(), 0);
+		lv_obj_set_style_image_recolor_opa(repeat_btn_icon, LV_OPA_COVER, 0);
+		zune_ring_light(repeat_btn_obj, mode != PLAYBACK_MODE_NORMAL && mode != PLAYBACK_MODE_SHUFFLE);
+		zune_ring_light(zune_shuffle, mode == PLAYBACK_MODE_SHUFFLE || mode == PLAYBACK_MODE_SHUFFLE_REPEAT);
+		return;
+	}
 
 	switch (playlist_get_mode()) {
 	case PLAYBACK_MODE_REPEAT_ONE:
@@ -4270,6 +4724,409 @@ static void track_end_async(void *user) {
 
 // Playback thread.
 static void track_end_hook(void) { gui_post(track_end_async, NULL); }
+
+// ---------------------------------------------------------------------------
+// What the Zune page says and does that no other arrangement has
+// ---------------------------------------------------------------------------
+
+// The songs to come, read again only when the queue or the place in it moves:
+// each is a look in the library.
+static void zune_next_sync(void) {
+	if (!power_screen_is_on()) {
+		return; // the first poll after it lights up catches up
+	}
+	static bool shown_open; // titles are the library's, once it is there
+	bool open = library_is_open();
+	static unsigned shown_revision;
+	static int shown_index = -2, shown_count;
+	unsigned revision = playlist_revision();
+	int index = playlist_current_index(), count = playlist_count();
+	if (audiobook_mode || dlna_owns_playback()) {
+		index = -1; // no queue to speak of
+	}
+	if (revision == shown_revision && index == shown_index && count == shown_count && open == shown_open) {
+		return;
+	}
+	shown_open = open;
+	shown_revision = revision;
+	shown_index = index;
+	shown_count = count;
+	for (int i = 0; i < ZUNE_NEXT; i++) {
+		char path[512], title[256] = "";
+		if (index >= 0 && index + 1 + i < count && playlist_path_at(index + 1 + i, path, sizeof(path)) &&
+			!library_track_title(path, title, sizeof(title)) &&
+			!(podcastcache_is_episode(path) && podcastcache_tag(path, "title", title, sizeof(title)))) {
+			// Not in the library, and no episode with its title in the small file
+			// beside it: by its name, since reading the tags of a track is not
+			// the interface's to wait for.
+			const char *slash = strrchr(path, '/');
+			snprintf(title, sizeof(title), "%.250s", slash ? slash + 1 : path);
+			char *dot = strrchr(title, '.');
+			if (dot) {
+				*dot = '\0';
+			}
+		}
+		lv_label_set_text(zune_next[i], title);
+	}
+}
+
+// Whatever on the page the other arrangements have no place for. From every
+// poll, and nothing is drawn for what has not changed.
+static void zune_sync(const device_state_t *state) {
+	if (!layout_zune_now || !power_screen_is_on()) {
+		return;
+	}
+	zune_next_sync();
+
+	bool local = playing_local_file(state);
+	if (lv_obj_is_hidden(zune_lyrics) == local) {
+		lv_obj_set_hidden(zune_lyrics, !local);
+	}
+	zune_ring_light(zune_lyrics, lyrics_has_words());
+
+	if (bar_always) {
+		return; // the status bar says the rest
+	}
+	static time_t shown_minute = -1;
+	time_t minute = time(NULL) / 60;
+	if (minute != shown_minute) {
+		shown_minute = minute;
+		clocklabel_refresh(zune_clock);
+	}
+	const lv_image_dsc_t *icon = state->status == AUDIO_STATUS_PLAYING ? &icon_play_status : &icon_pause_status;
+	if (lv_image_get_src(zune_status_icon) != icon) {
+		lv_image_set_src(zune_status_icon, icon);
+	}
+	char battery[8] = ""; // no number on a build with no battery
+	if (state->battery_percent[0] >= '0' && state->battery_percent[0] <= '9') {
+		snprintf(battery, sizeof(battery), "%d%%", LV_MIN(atoi(state->battery_percent), 100));
+	}
+	if (strcmp(lv_label_get_text(zune_battery), battery) != 0) {
+		lv_label_set_text(zune_battery, battery);
+	}
+}
+
+// Fading in, the controls go out from the middle to their places.
+static void zune_ctl_opa_exec(void *obj, int32_t opa) {
+	lv_obj_set_style_opa(obj, (lv_opa_t)opa, 0);
+	lv_obj_t *const flying[] = {prev_btn_obj, next_btn_obj, zune_louder, zune_softer};
+	for (int i = 0; i < 4; i++) {
+		int back = LV_OPA_COVER - opa;
+		lv_obj_set_style_translate_x(flying[i], -lv_obj_get_style_x(flying[i], 0) * back / (2 * LV_OPA_COVER), 0);
+		lv_obj_set_style_translate_y(flying[i], -lv_obj_get_style_y(flying[i], 0) * back / (2 * LV_OPA_COVER), 0);
+	}
+}
+
+static void zune_volume_write(int percent) {
+	// Three figures of the large size would run under the plus.
+	lv_obj_set_style_text_font(zune_volume, percent > 99 ? fonts_metro(true) : fonts_metro_number(), 0);
+	lv_label_set_text_fmt(zune_volume, "%d", percent);
+}
+
+bool player_shows_volume(int percent) {
+	if (!sheet_open || !layout_zune_now || lv_obj_is_hidden(zune_ctl)) {
+		return false;
+	}
+	zune_volume_write(percent);
+	zune_ctl_show(true);
+	return true;
+}
+
+static void zune_ctl_gone_cb(lv_anim_t *a) {
+	(void)a;
+	zune_ctl_hide_now();
+}
+
+// Brings the controls up over the page, or lets them go.
+static void zune_ctl_show(bool on) {
+	bool up = !lv_obj_is_hidden(zune_ctl);
+	if (!on && !up) {
+		return;
+	}
+	if (on) {
+		if (!up) {
+			lv_obj_set_hidden(zune_ctl, false);
+			lv_obj_set_hidden(zune_next_box, true); // written over
+			lv_obj_set_hidden(zune_foot, true);
+			zune_ring_light(zune_back, false);
+			zune_volume_write(device_state_get_volume_percent());
+			lv_label_set_text(zune_ctl_title, lv_label_get_text(song_title_label));
+			lv_obj_move_foreground(zune_ctl);
+		}
+		lv_timer_reset(zune_ctl_timer);
+		lv_timer_resume(zune_ctl_timer);
+	} else {
+		lv_timer_pause(zune_ctl_timer);
+	}
+	lv_anim_delete(zune_ctl, zune_ctl_opa_exec);
+	if (on && up && lv_obj_get_style_opa(zune_ctl, 0) == LV_OPA_COVER) {
+		return; // all there: a fade to the same would draw the whole screen for nothing
+	}
+	lv_anim_t a;
+	lv_anim_init(&a);
+	lv_anim_set_var(&a, zune_ctl);
+	lv_anim_set_exec_cb(&a, zune_ctl_opa_exec);
+	lv_anim_set_values(&a, up ? lv_obj_get_style_opa(zune_ctl, 0) : 0, on ? LV_OPA_COVER : 0);
+	lv_anim_set_duration(&a, ZUNE_CTL_FADE_MS);
+	if (!on) {
+		lv_anim_set_completed_cb(&a, zune_ctl_gone_cb);
+	}
+	lv_anim_start(&a);
+}
+
+static void zune_ctl_timer_cb(lv_timer_t *timer) {
+	(void)timer;
+	zune_ctl_show(false);
+}
+
+// On the controls: a press on any of them keeps them up, and a tap beside them
+// puts them away.
+static void zune_ctl_cb(lv_event_t *e) {
+	lv_timer_reset(zune_ctl_timer);
+	if (lv_event_get_code(e) == LV_EVENT_SHORT_CLICKED && lv_event_get_target(e) == zune_ctl &&
+		!player_sheet_drag_active() && !lyrics_swiped) {
+		zune_ctl_show(false);
+	}
+}
+
+// On the page: a tap brings the controls, holding opens the menu. The panel
+// hears of its children's presses too; those are theirs.
+static void zune_tap_cb(lv_event_t *e) {
+	static lv_point_t start;
+	lv_indev_t *indev = lv_indev_active();
+	if (!layout_zune_now || !indev || lv_event_get_target(e) != cover_panel) {
+		return;
+	}
+	lv_point_t p;
+	lv_indev_get_point(indev, &p);
+	lv_event_code_t code = lv_event_get_code(e);
+	if (code == LV_EVENT_PRESSED) {
+		start = p;
+		return;
+	}
+	if (player_sheet_drag_active() || lyrics_swiped || LV_ABS(p.x - start.x) > LYRICS_DRAG_PX ||
+		LV_ABS(p.y - start.y) > LYRICS_DRAG_PX) {
+		return;
+	}
+	if (code == LV_EVENT_LONG_PRESSED) {
+		more_open();
+	} else {
+		zune_ctl_show(true);
+	}
+}
+
+static void zune_volume_cb(lv_event_t *e) { input_volume_step(lv_event_get_current_target(e) == zune_louder); }
+
+// Drawing the sleeve aside is the next song, and the other way the one before.
+// Not on a book or an episode, where next and previous are jumps in seconds.
+static bool zune_on_sleeve(void) {
+	lv_indev_t *indev = lv_indev_active();
+	if (!layout_zune_now || lyrics_now || audiobook_mode || podcast_mode || !indev || !lv_obj_is_hidden(zune_ctl)) {
+		return false;
+	}
+	lv_point_t p;
+	lv_indev_get_point(indev, &p);
+	int x = lv_obj_get_style_x(studio_cover, 0), y = lv_obj_get_style_y(studio_cover, 0);
+	return p.x >= x && p.x < x + studio_cover_size && p.y >= y && p.y < y + studio_cover_size;
+}
+
+static void zune_sleeve_slide(int32_t from, int32_t to, lv_anim_completed_cb_t done) {
+	lv_anim_t a;
+	lv_anim_init(&a);
+	lv_anim_set_var(&a, studio_cover);
+	lv_anim_set_exec_cb(&a, zune_sleeve_exec);
+	lv_anim_set_values(&a, from, to);
+	lv_anim_set_duration(&a, ZUNE_SLIDE_MS);
+	lv_anim_set_path_cb(&a, done ? lv_anim_path_ease_in : lv_anim_path_ease_out);
+	lv_anim_set_completed_cb(&a, done);
+	lv_anim_start(&a);
+}
+
+static void zune_sleeve_gone_cb(lv_anim_t *a) {
+	bool next = a->end_value < 0;
+	if (next) {
+		player_screen_next();
+	} else if (device_state_prev(NULL, 0)) { // the song before, however far into this one
+		refresh_now_playing();
+		update_progress();
+	} else {
+		player_screen_prev();
+	}
+	zune_sleeve_slide(next ? studio_box_w : -studio_box_w, 0, NULL);
+}
+
+static void zune_swipe_cb(lv_event_t *e) {
+	static lv_point_t start;
+	static bool tracking, engaged;
+	lv_event_code_t code = lv_event_get_code(e);
+	lv_indev_t *indev = lv_indev_active();
+	if (!indev) {
+		return;
+	}
+	lv_point_t p;
+	lv_indev_get_point(indev, &p);
+	if (code == LV_EVENT_PRESSED) {
+		tracking = zune_on_sleeve() && !lv_anim_get(studio_cover, zune_sleeve_exec);
+		engaged = false;
+		start = p;
+		return;
+	}
+	if (!tracking) {
+		return;
+	}
+	int dx = p.x - start.x, dy = p.y - start.y;
+	if (code == LV_EVENT_PRESSING) {
+		if (!engaged) {
+			if (LV_ABS(dy) >= LYRICS_DRAG_PX && LV_ABS(dy) > LV_ABS(dx)) {
+				tracking = false;
+				return;
+			}
+			if (LV_ABS(dx) < LYRICS_DRAG_PX || LV_ABS(dx) < 2 * LV_ABS(dy)) {
+				return;
+			}
+			engaged = true;
+			lyrics_swiped = true; // not a tap, and not a hold
+		}
+		zune_sleeve_exec(NULL, dx);
+		return;
+	}
+	tracking = false;
+	if (engaged) {
+		bool far = LV_ABS(dx) > studio_cover_size / 5;
+		zune_sleeve_slide(dx, !far ? 0 : dx < 0 ? -studio_box_w : studio_box_w, far ? zune_sleeve_gone_cb : NULL);
+		lv_async_call(lyrics_swiped_clear_cb, NULL);
+	}
+}
+
+static void zune_shuffle_cb(lv_event_t *e) {
+	(void)e;
+	playlist_set_mode(playlist_mode_shuffle_toggled(playlist_get_mode()));
+	update_repeat_button();
+	zune_next_sync(); // another order, other songs to come
+}
+
+static void zune_next_cb(lv_event_t *e) {
+	(void)e;
+	if (!player_sheet_drag_active() && !lyrics_swiped && lv_label_get_text(zune_next[0])[0]) {
+		trackmenu_open_queue();
+	}
+}
+
+// The ring beside the sleeve does what drawing the sleeve aside does.
+static void zune_lyrics_cb(lv_event_t *e) {
+	(void)e;
+	if (player_sheet_drag_active() || lyrics_swiped || !lyrics_available() || !lyrics_loaded) {
+		return;
+	}
+	if (lyrics_has_words()) {
+		lyrics_commit(true);
+	} else {
+		lyrics_offer_download();
+	}
+}
+
+static lv_obj_t *zune_layer(lv_obj_t *parent) {
+	lv_obj_t *layer = lv_obj_create(parent);
+	lv_obj_remove_style_all(layer);
+	lv_obj_set_size(layer, studio_box_w, backdrop_studio_h);
+	lv_obj_set_scrollable(layer, false);
+	lv_obj_set_clickable(layer, false);
+	lv_obj_set_event_bubble(layer, true); // what is on it is a place to drag from as well
+	lv_obj_set_hidden(layer, true);
+	return layer;
+}
+
+static lv_obj_t *zune_button(lv_obj_t *parent, const lv_image_dsc_t *icon, int size, int width, lv_event_cb_t cb) {
+	lv_obj_t *btn = lv_btn_create(parent);
+	zune_ring_dress(btn, size, width);
+	lv_obj_add_event_cb(btn, cb, LV_EVENT_SHORT_CLICKED, NULL);
+	lv_obj_t *img = lv_image_create(btn);
+	lv_image_set_src(img, icon);
+	lv_obj_set_style_image_recolor(img, lv_color_white(), 0);
+	lv_obj_set_style_image_recolor_opa(img, LV_OPA_COVER, 0);
+	lv_obj_center(img);
+	return btn;
+}
+
+static void zune_build(void) {
+	zune_page = zune_layer(studio_box);
+	zune_album = lv_label_create(zune_page);
+	lv_label_set_text(zune_album, "");
+	lv_obj_set_style_text_color(zune_album, lv_color_make(200, 200, 200), 0);
+	scrolltext_apply(zune_album);
+	zune_lyrics = zune_button(zune_page, &icon_ring_lyrics, ZUNE_RING, ZUNE_RING_W, zune_lyrics_cb);
+
+	zune_next_box = lv_obj_create(zune_page);
+	lv_obj_remove_style_all(zune_next_box);
+	lv_obj_set_scrollable(zune_next_box, false);
+	lv_obj_set_event_bubble(zune_next_box, true);
+	lv_obj_add_event_cb(zune_next_box, zune_next_cb, LV_EVENT_SHORT_CLICKED, NULL);
+	for (int i = 0; i < ZUNE_NEXT; i++) {
+		zune_next[i] = lv_label_create(zune_next_box);
+		lv_label_set_text(zune_next[i], "");
+		lv_label_set_long_mode(zune_next[i], LV_LABEL_LONG_CLIP);
+		lv_obj_set_pos(zune_next[i], 0, i * ZUNE_NEXT_STEP);
+		lv_obj_set_width(zune_next[i], lv_pct(100));
+		lv_obj_set_style_text_color(zune_next[i], lv_color_make(170, 170, 170), 0);
+	}
+
+	zune_foot = zune_layer(studio_box);
+	zune_shuffle = zune_button(zune_foot, &icon_shuffle, ZUNE_RING, ZUNE_RING_W, zune_shuffle_cb);
+	zune_status = lv_obj_create(player_screen); // over the controls as well
+	lv_obj_remove_style_all(zune_status);
+	lv_obj_set_size(zune_status, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+	lv_obj_align(zune_status, LV_ALIGN_TOP_RIGHT, -ZUNE_LEFT, 12);
+	lv_obj_set_clickable(zune_status, false);
+	lv_obj_set_hidden(zune_status, true);
+	lv_obj_set_flex_flow(zune_status, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(zune_status, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_style_pad_column(zune_status, 12, 0);
+	lv_obj_set_style_text_color(zune_status, lv_color_white(), 0);
+	zune_clock = clocklabel_create(zune_status, &font_ui_22, 22, &font_ui_14, 14);
+	zune_status_icon = lv_image_create(zune_status);
+	lv_obj_set_style_image_recolor(zune_status_icon, lv_color_white(), 0);
+	lv_obj_set_style_image_recolor_opa(zune_status_icon, LV_OPA_COVER, 0);
+	zune_battery = lv_label_create(zune_status);
+	lv_label_set_text(zune_battery, "");
+	lv_obj_set_style_text_font(zune_battery, &font_ui_22, 0);
+
+	// Over the words as well, so on the panel they come in on.
+	zune_ctl = zune_layer(cover_panel);
+	lv_obj_set_clickable(zune_ctl, true);
+	lv_obj_set_style_bg_color(zune_ctl, lv_color_black(), 0);
+	lv_obj_set_style_bg_opa(zune_ctl, ZUNE_CTL_OPA, 0);
+	lv_obj_add_event_cb(zune_ctl, zune_ctl_cb, LV_EVENT_PRESSED, NULL);
+	lv_obj_add_event_cb(zune_ctl, zune_ctl_cb, LV_EVENT_PRESSING, NULL);
+	lv_obj_add_event_cb(zune_ctl, zune_ctl_cb, LV_EVENT_SHORT_CLICKED, NULL);
+	zune_louder = zune_button(zune_ctl, &icon_ring_plus, 104, 0, zune_volume_cb);
+	zune_softer = zune_button(zune_ctl, &icon_ring_minus, 104, 0, zune_volume_cb);
+	lv_obj_t **const words[] = {&zune_volume, &zune_volume_word, &zune_ctl_artist, &zune_ctl_title};
+	for (int i = 0; i < 4; i++) {
+		*words[i] = lv_label_create(zune_ctl);
+		lv_label_set_text(*words[i], "");
+		lv_obj_set_style_text_color(*words[i], lv_color_white(), 0);
+	}
+	lv_label_set_text(zune_volume_word, tr("player_volume"));
+	for (int i = 2; i < 4; i++) {
+		lv_label_set_long_mode(*words[i], LV_LABEL_LONG_CLIP);
+		lv_obj_set_width(*words[i], studio_box_w - 2 * ZUNE_LEFT - 70);
+	}
+	lv_obj_t *const volume[] = {zune_louder, zune_softer};
+	for (int i = 0; i < 2; i++) {
+		lv_obj_set_event_bubble(volume[i], true);
+		lv_obj_add_event_cb(volume[i], zune_volume_cb, LV_EVENT_LONG_PRESSED_REPEAT, NULL);
+	}
+	zune_ctl_timer = lv_timer_create(zune_ctl_timer_cb, ZUNE_CTL_MS, NULL);
+	lv_timer_pause(zune_ctl_timer);
+
+	const lv_event_code_t swipe[] = {LV_EVENT_PRESSED, LV_EVENT_PRESSING, LV_EVENT_RELEASED, LV_EVENT_PRESS_LOST};
+	for (int i = 0; i < 4; i++) {
+		lv_obj_add_event_cb(cover_panel, zune_swipe_cb, swipe[i], NULL);
+	}
+	lv_obj_add_event_cb(cover_panel, zune_tap_cb, LV_EVENT_PRESSED, NULL);
+	lv_obj_add_event_cb(cover_panel, zune_tap_cb, LV_EVENT_SHORT_CLICKED, NULL);
+	lv_obj_add_event_cb(cover_panel, zune_tap_cb, LV_EVENT_LONG_PRESSED, NULL);
+}
 
 // Reads the current device state and reconciles the UI against it. This is the
 // single point that keeps the play/pause button and the progress bar from
@@ -4353,6 +5210,7 @@ static void update_progress(void) {
 	apply_audiobook_mode(!state.live && audiobook_is_playing(),
 						 !state.live && podcastcache_is_episode(state.current_file));
 	update_format_label(&state); // the rate/bits settle shortly after the start
+	zune_sync(&state);
 
 	// The status LED follows playback promptly from here (the battery poll
 	// only comes round once a minute). Only writes when the colour changes.
@@ -4616,7 +5474,7 @@ static void book_summary_action(void *user) {
 
 // The overflow button: the book's menu on a book, the episode queue on a
 // podcast, the track menu on anything else.
-static void more_btn_event_cb(lv_event_t *e) {
+static void more_open(void) {
 	if (audiobook_mode) {
 		static const popover_item_t BOOK_ITEMS[] = {
 			{"chapters", book_chapters_action, NULL},
@@ -4624,7 +5482,7 @@ static void more_btn_event_cb(lv_event_t *e) {
 			{"bookmarks", book_bookmarks_action, NULL},
 			{"audiobook_summary", book_summary_action, NULL},
 		};
-		popover_show(lv_event_get_current_target(e), BOOK_ITEMS, (int)(sizeof(BOOK_ITEMS) / sizeof(BOOK_ITEMS[0])));
+		popover_show(more_btn_obj, BOOK_ITEMS, (int)(sizeof(BOOK_ITEMS) / sizeof(BOOK_ITEMS[0])));
 		return;
 	}
 	// A podcast has no chapters: it has episodes, and the episodes are already
@@ -4633,14 +5491,23 @@ static void more_btn_event_cb(lv_event_t *e) {
 		trackmenu_open_queue();
 		return;
 	}
-	trackmenu_open(lv_event_get_current_target(e));
+	trackmenu_open(more_btn_obj);
+}
+
+static void more_btn_event_cb(lv_event_t *e) {
+	(void)e;
+	more_open();
 }
 
 // Steps to the next playback mode: normal, loop the queue, loop the track,
 // shuffle once through, shuffle round and round.
 static void repeat_btn_event_cb(lv_event_t *e) {
 	(void)e;
-	playlist_cycle_mode();
+	if (layout_zune_now) {
+		playlist_set_mode(playlist_mode_repeat_next(playlist_get_mode()));
+	} else {
+		playlist_cycle_mode();
+	}
 	update_repeat_button();
 }
 
@@ -4674,6 +5541,9 @@ static void progress_slider_event_cb(lv_event_t *e) {
 
 		formatDoubleSeconds(seconds - view_start, progress_label_text, sizeof(progress_label_text));
 		lv_label_set_text(elapsed_label, progress_label_text);
+		if (layout_zune_now) {
+			write_right_clock(seconds - view_start);
+		}
 
 		// And so does the waveform, when that is what is being dragged. The
 		// poll is paused for the duration of the press, so without this the
@@ -4836,7 +5706,7 @@ void player_refresh_artist(void) {
 	if (state.live || !state.current_file[0]) {
 		return;
 	}
-	scrolltext_set(song_artist_label, metadata_shown_artist(&state.metadata));
+	show_artist(&state);
 	lyrics_head_sync();
 	alt_pills_sync();
 }
@@ -4962,10 +5832,14 @@ void player_set_statusbar_always(bool on) {
 			}
 		}
 	}
+	int sleeve = studio_cover_size;
 	if (layout_studio_now) {
 		studio_place();
 	}
 	lyrics_layout();
+	if (layout_zune_now && studio_cover_size != sleeve && cover_shown_path[0]) {
+		reload_cover(cover_shown_path); // there is more or less room for it now
+	}
 
 	if (!on) {
 		if (sheet_open) {
@@ -5040,6 +5914,7 @@ void player_sheet_close(bool animate) {
 	topbar_set_hidden(false);
 	// The tab does not travel with the page: coming back to a player with a
 	// panel hanging open is not what leaving it looked like.
+	zune_ctl_show(false);
 
 	// Back where the player was opened from, always: if anything switched the
 	// page underneath while the sheet was up, put the opener back.
@@ -5091,8 +5966,8 @@ static void sheet_drag_cb(lv_event_t *e) {
 	}
 
 	if (code == LV_EVENT_PRESSED) {
-		if (opening == sheet_open) {
-			return; // dragging the wrong way for the current state
+		if (opening == sheet_open || (!opening && zune_on_sleeve())) {
+			return; // dragging the wrong way for the current state, or for a song
 		}
 
 		lv_indev_get_point(indev, &drag_start_point);
@@ -5433,7 +6308,7 @@ void player_init(gui_config_t *cfg) {
 	lv_obj_set_height(progress_slider, PROGRESS_TRACK_HEIGHT);
 	// On the R1 this expands the normal hit band from 24 to 42 pixels,
 	// approximately 1.8 times its area, while keeping the drawn bar and knob.
-	lv_obj_set_ext_click_area(progress_slider, 16);
+	lv_obj_set_ext_click_area(progress_slider, PROGRESS_EXT_CLICK);
 	lv_slider_set_range(progress_slider, 0, 1000);
 
 	lv_obj_set_style_radius(progress_slider, LV_RADIUS_CIRCLE, LV_PART_MAIN);
@@ -5787,6 +6662,7 @@ void player_init(gui_config_t *cfg) {
 	if (studio_box_h < cover_size) {
 		studio_box_h = cover_size;
 	}
+	studio_box_h_own = studio_box_h;
 	studio_box = lv_obj_create(cover_panel);
 	lv_obj_remove_style_all(studio_box);
 	lv_obj_set_size(studio_box, studio_box_w, studio_box_h);
@@ -5794,6 +6670,7 @@ void player_init(gui_config_t *cfg) {
 	lv_obj_set_scrollable(studio_box, false);
 	lv_obj_set_clickable(studio_box, false);
 	lv_obj_set_hidden(studio_box, true);
+	lv_obj_set_event_bubble(studio_box, true); // what is on the Zune page is a place to drag from too
 
 	studio_head = lv_obj_create(studio_box);
 	lv_obj_remove_style_all(studio_head);
@@ -5858,6 +6735,7 @@ void player_init(gui_config_t *cfg) {
 	// flattens all four into the same grey glyph.
 	studio_quality_icon = lv_image_create(studio_quality);
 
+	zune_build();
 	lyrics_build();
 
 	// Last, so it is above the artwork: an invisible strip exactly where the
@@ -5873,6 +6751,12 @@ void player_init(gui_config_t *cfg) {
 	lv_obj_add_event_cb(panel_edge, panel_edge_drag_cb, LV_EVENT_RELEASED, NULL);
 	lv_obj_add_event_cb(panel_edge, panel_edge_drag_cb, LV_EVENT_PRESS_LOST, NULL);
 	lv_obj_move_foreground(panel_edge);
+
+	// The Zune page's way back, over that strip: its middle is where the strip
+	// is.
+	zune_back = zune_button(player_screen, &icon_ring_back, ZUNE_RING, 0, back_btn_cb);
+	lv_obj_set_hidden(zune_back, true);
+	lv_obj_move_foreground(zune_status);
 
 	// The backdrop over a loaded cover is always the dark treatment -- same
 	// look in both themes; only the no-cover panel follows the theme.
@@ -5892,6 +6776,11 @@ void player_init(gui_config_t *cfg) {
 	layout_alt_now = false; // apply_layout() below puts the standard one up first
 	layout_studio_now = false;
 	apply_layout();
+	device_state_t state;
+	device_state_get(&state);
+	if (zune_wanted(&state)) {
+		update_layout(&state);
+	}
 
 	theme_register_refresh(player_refresh_theme);
 }

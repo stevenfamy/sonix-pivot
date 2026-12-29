@@ -344,11 +344,15 @@ static void apply_duration(lv_obj_t *label, const char *text) {
 	lv_obj_set_style_anim_duration(label, ms, 0);
 }
 
+void scrolltext_remeasure(lv_obj_t *label) {
+	apply_duration(label, lv_label_get_text(label));
+}
+
 // A change of text size: every scrolling label's pass is measured again, at
 // the new width of its text, and its fade follows whether it still overflows.
 static void fonts_changed(void) {
 	for (int i = 0; i < fade_label_count; i++) {
-		apply_duration(fade_labels[i].label, lv_label_get_text(fade_labels[i].label));
+		scrolltext_remeasure(fade_labels[i].label);
 		fade_update(fade_labels[i].label);
 	}
 }

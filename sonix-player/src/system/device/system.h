@@ -128,6 +128,8 @@ void input_set_key_lock(bool on);
 #define VOLUME_STEP_MIN 1
 #define VOLUME_STEP_MAX 5
 void input_set_volume_step(int percent);
+// One such step, for a button on the screen.
+void input_volume_step(bool up);
 
 #ifdef HOST_BUILD
 // Feeds one key press or release to the button thread, as if it had come off

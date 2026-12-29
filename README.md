@@ -13,7 +13,7 @@ here, see **[FEATURES.md](FEATURES.md)**.
 > have run on a real R1. Flash at your own risk: nobody here is responsible if
 > it breaks your device.
 
-<p align="center"><img src="docs/screenshots/metro-home.png" width="240" alt="Metro home screen"> <img src="docs/screenshots/metro-lists.png" width="240" alt="Metro music lists"></p>
+<p align="center"><img src="docs/screenshots/metro-home.png" width="200" alt="Metro home screen"> <img src="docs/screenshots/metro-lists.png" width="200" alt="Metro music lists"> <img src="docs/screenshots/metro-now-playing.png" width="200" alt="Metro Now Playing"> <img src="docs/screenshots/metro-now-playing-controls.png" width="200" alt="Metro Now Playing controls"></p>
 
 ## Credits
 
@@ -46,6 +46,16 @@ with Microsoft or HiBy.
   order and visibility of your Music tiles, and **settings** is the last word.
   Lists have no cards, larger names in Selawik Light, and the playing row's
   name in the accent colour. Every page has a black background.
+- Now Playing in Metro has its own page when the layout is Standard, modelled
+  on funeOS: a big back ring, the artist and album in capitals over the cover,
+  the title and the next three songs under it, and rings for shuffle, repeat,
+  favourite and lyrics.
+  - **Tap** for play, skip, volume and the menu; they fade after 4 seconds.
+  - **Swipe the cover** left for the next song, right for the previous one.
+  - **Hold the cover** for the menu.
+  - Swipe right anywhere else, or tap the ring, to go back.
+
+  Waveform and Alternative can still be chosen, and the radio keeps its globe.
 - Dark, Light and SimpleDark are unchanged.
 - Fixes picked from upstream Sonix Player: the audiobook "PART" tag, up to 64
   MP4 freeform tags, the firmware partition size check, OTA and storage
@@ -57,7 +67,9 @@ with Microsoft or HiBy.
 Design notes: Metro home [spec](docs/superpowers/specs/2026-12-17-metro-home-design.md)
 and [plan](docs/superpowers/plans/2026-12-17-metro-home.md), Metro lists
 [spec](docs/superpowers/specs/2026-12-28-metro-lists-design.md) and
-[plan](docs/superpowers/plans/2026-12-28-metro-lists.md).
+[plan](docs/superpowers/plans/2026-12-28-metro-lists.md), Metro Now Playing
+[spec](docs/superpowers/specs/2026-12-28-metro-now-playing-design.md) and
+[plan](docs/superpowers/plans/2026-12-28-metro-now-playing.md).
 
 ## Install
 

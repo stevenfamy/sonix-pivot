@@ -168,5 +168,9 @@ bool player_cover_copy(int size, cover_image_t *out, uint64_t *id);
 void player_set_statusbar_always(bool on);
 bool player_statusbar_always(void);
 
+// The level on the page itself, where the Metro page has its controls up. False
+// where it has not, and the volume bar is to show it.
+bool player_shows_volume(int percent);
+
 
 #endif
