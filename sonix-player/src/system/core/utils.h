@@ -9,9 +9,7 @@
 
 // Square root, in integers, digit by digit. No libm and no FPU: these are
 // called per pixel while a finger is on the screen (the halo under the record
-// in Cover Flow, the rounded ends of the waveform's bars) and per column while
-// a track is being measured, all three on threads that must not stall the
-// interface.
+// in Cover Flow), on a thread that must not stall the interface.
 //
 // Two widths because the difference is real on a 32-bit core: the 64-bit one
 // takes twice the rounds and 64-bit arithmetic for each, so the narrow one is

@@ -254,7 +254,7 @@ static bool write_fail_retry_used = false; // one automatic track retry per play
 
 // What audio_quiet_ms() reads: whether a track is being started or a PCM is
 // being opened right now, and when the last of those finished. Written by the
-// playback thread, read without a lock from the waveform worker -- each is a
+// playback thread, read without a lock from the library's worker -- each is a
 // word wide on this target, so the worst a racing read sees is the state from
 // an instant ago.
 static volatile bool track_starting;

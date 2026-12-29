@@ -216,7 +216,7 @@ void metrohome_release_artwork(void) {
 
 static void cover_timer_cb(lv_timer_t *timer) {
 	(void)timer;
-	if (theme_get_mode() == THEME_MODE_METRO && lv_screen_active() == metro_screen) {
+	if (lv_screen_active() == metro_screen) {
 		refresh_cover();
 	}
 }
@@ -231,7 +231,6 @@ static void cover_clicked_cb(lv_event_t *e) {
 
 static void screen_loaded_cb(lv_event_t *e) {
 	(void)e;
-	if (theme_get_mode() != THEME_MODE_METRO) return;
 	refresh_rows();
 	refresh_cover();
 	request_week_total();
@@ -314,6 +313,7 @@ void metrohome_set_entries(lv_obj_t *view, const grid_entry_t *entries, int coun
 }
 
 lv_obj_t *metrohome_build(lv_obj_t *screen, gui_config_t *cfg) {
+	lv_obj_add_style(screen, &theme_style_screen, 0);
 	lv_obj_t *view = lv_obj_create(screen);
 	lv_obj_remove_style_all(view);
 	lv_obj_set_size(view, cfg->screen_width, cfg->screen_height - cfg->top_bar_height);
@@ -353,8 +353,6 @@ lv_obj_t *metrohome_build(lv_obj_t *screen, gui_config_t *cfg) {
 	player_sheet_attach_drag(view, true);
 	switcher_attach_back_gesture(view);
 	lv_obj_add_event_cb(screen, screen_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
-
-	lv_obj_set_hidden(view, true);
 	return view;
 }
 

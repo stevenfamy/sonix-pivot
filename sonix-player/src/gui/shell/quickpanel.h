@@ -6,9 +6,8 @@
 #include "lvgl/lvgl.h"
 
 // The pull-down control centre: dragging down from the status bar slides in a
-// sheet with the wifi and bluetooth buttons (tap to toggle, long press to open
-// the page), the transport controls and the brightness slider. Tap outside or
-// swipe up to put it away.
+// sheet of tiles (tap to toggle, long press to open the page) with what is
+// playing. Swipe up to put it away.
 void quickpanel_init(gui_config_t *cfg);
 void quickpanel_open(void);
 
@@ -32,9 +31,7 @@ void quickpanel_drag_end(void);
 // Which round buttons the panel carries, and where
 //
 // The panel holds up to sixteen, in a grid of sixteen places. A place can also
-// be empty: the panel simply draws one button fewer. The card shows the first
-// eight; past them a handle appears under the brightness slider, and dragging
-// the sheet down stretches the card over the now-playing one to show the rest.
+// be empty: the panel simply draws one button fewer.
 //
 // Both the grid and the buttons left out of it live in [quickpanel] as lists of
 // names -- `order`, with "-" for an empty place, and `hidden`. Names and not
@@ -44,7 +41,6 @@ void quickpanel_drag_end(void);
 // ---------------------------------------------------------------------------
 
 #define QP_SLOT_COUNT 16
-#define QP_SLOT_VISIBLE 8 // the ones the card shows before it is stretched
 
 typedef enum {
 	QP_BTN_WIFI = 0,

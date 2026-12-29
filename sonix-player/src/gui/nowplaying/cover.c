@@ -35,16 +35,11 @@
 #define BACKDROP_BLUR_RADIUS 9
 #define BACKDROP_BLUR_PASSES 3
 
-// How far the backdrop is pushed towards black (dark theme) or white (light
-// theme) so the text on top of it stays readable. 100 = untouched.
+// How far the backdrop is pushed towards black so the text on top of it stays readable. 100 = untouched.
 #define BACKDROP_BRIGHTNESS_PCT 42
 // A photograph is darker still: it is not blurred, and small grey text has to
 // read over whatever edges and white shirts are in it.
 #define PHOTO_BRIGHTNESS_PCT 34
-
-static bool backdrop_light;
-
-void cover_set_backdrop_light(bool light) { backdrop_light = light; }
 
 
 // ---------------------------------------------------------------------------
@@ -411,7 +406,7 @@ static bool area_axis(int src_len, int dst_len, area_span_t *spans, uint16_t *we
 }
 
 // resample_rgb() for a shrink, by area. NULL when a table cannot be had.
-static uint8_t *resample_area(const raw_image_t *src, const crop_t *crop, int dst_w, int dst_h, bool flip_v) {
+static uint8_t *resample_area(const raw_image_t *src, const crop_t *crop, int dst_w, int dst_h) {
 	if (dst_w > crop->w || dst_h > crop->h)
 		return NULL;
 
@@ -464,8 +459,7 @@ static uint8_t *resample_area(const raw_image_t *src, const crop_t *crop, int ds
 					acc[i] += wy * line[i];
 			}
 
-			int out_row = flip_v ? (dst_h - 1 - y) : y;
-			uint8_t *out = dst + (size_t)out_row * row_len;
+			uint8_t *out = dst + (size_t)y * row_len;
 			for (size_t i = 0; i < row_len; i++)
 				out[i] = (uint8_t)((acc[i] + (1u << (2 * AREA_SHIFT - 1))) >> (2 * AREA_SHIFT));
 		}
@@ -488,7 +482,7 @@ static uint8_t *resample_area(const raw_image_t *src, const crop_t *crop, int ds
 // upside down. It averages over the source footprint when shrinking, which
 // keeps thumbnails from turning into noise, and interpolates when growing, so
 // small covers stretched edge to edge do not come out blocky.
-static uint8_t *resample_rgb(const raw_image_t *src, const crop_t *crop, int dst_w, int dst_h, bool flip_v) {
+static uint8_t *resample_rgb(const raw_image_t *src, const crop_t *crop, int dst_w, int dst_h) {
 	if (dst_w < 1 || dst_h < 1)
 		return NULL;
 
@@ -497,7 +491,7 @@ static uint8_t *resample_rgb(const raw_image_t *src, const crop_t *crop, int dst
 	// A shrink goes by area (above). The loop below stays for the case where
 	// that cannot get its tables, and for growing.
 	if (!magnify) {
-		uint8_t *by_area = resample_area(src, crop, dst_w, dst_h, flip_v);
+		uint8_t *by_area = resample_area(src, crop, dst_w, dst_h);
 		if (by_area)
 			return by_area;
 	}
@@ -507,8 +501,7 @@ static uint8_t *resample_rgb(const raw_image_t *src, const crop_t *crop, int dst
 		return NULL;
 
 	for (int y = 0; y < dst_h; y++) {
-		int out_row = flip_v ? (dst_h - 1 - y) : y;
-		uint8_t *dst_row = dst + (size_t)out_row * dst_w * 3;
+		uint8_t *dst_row = dst + (size_t)y * dst_w * 3;
 
 		for (int x = 0; x < dst_w; x++) {
 			uint32_t r, g, b;
@@ -760,7 +753,7 @@ static bool make_scaled(const raw_image_t *src, int box_w, int box_h, cover_fit_
 			dst_h = 1;
 	}
 
-	uint8_t *rgb = resample_rgb(src, &crop, dst_w, dst_h, false);
+	uint8_t *rgb = resample_rgb(src, &crop, dst_w, dst_h);
 	if (!rgb)
 		return false;
 
@@ -777,10 +770,10 @@ static bool make_scaled(const raw_image_t *src, int box_w, int box_h, cover_fit_
 	return ok;
 }
 
-// Builds the upside-down, blurred, dimmed copy that sits behind the controls.
+// Builds the blurred, dimmed copy that sits behind the page.
 // The blur is a shrink, box-blur passes, then an interpolated stretch: visually
 // a soft gaussian-like smear for a few hundred kilobytes of work.
-static bool make_backdrop(const raw_image_t *src, int box_w, int box_h, bool from_bottom, bool upright,
+static bool make_backdrop(const raw_image_t *src, int box_w, int box_h, bool from_bottom,
 						  int blur_radius, cover_image_t *out) {
 	memset(out, 0, sizeof(*out));
 	if (box_w < 1 || box_h < 1)
@@ -800,14 +793,7 @@ static bool make_backdrop(const raw_image_t *src, int box_w, int box_h, bool fro
 	if (small_h < 2)
 		small_h = 2;
 
-	// Flip while shrinking, so the stretch back up only has to interpolate and
-	// no separate flip pass is needed. Not for a bottom band: that one stands
-	// in for the pixels underneath it and has to face the same way. Nor when
-	// the backdrop is the whole screen with the sleeve shown over it, where the
-	// two are plainly the same picture and one of them being upside down is the
-	// only thing anybody sees.
-	bool flip = !from_bottom && !upright;
-	uint8_t *small = resample_rgb(src, &crop, small_w, small_h, flip);
+	uint8_t *small = resample_rgb(src, &crop, small_w, small_h);
 	if (!small)
 		return false;
 
@@ -822,7 +808,7 @@ static bool make_backdrop(const raw_image_t *src, int box_w, int box_h, bool fro
 	raw_image_t tiny = {.pixels = small, .w = small_w, .h = small_h};
 	crop_t whole = {0, 0, small_w, small_h};
 
-	uint8_t *rgb = resample_rgb(&tiny, &whole, box_w, box_h, false);
+	uint8_t *rgb = resample_rgb(&tiny, &whole, box_w, box_h);
 	free(small);
 	if (!rgb)
 		return false;
@@ -830,11 +816,7 @@ static bool make_backdrop(const raw_image_t *src, int box_w, int box_h, bool fro
 	// Push the backdrop away from the text colour: whatever the cover happens to
 	// be, the title has to stay readable on top of it.
 	for (int i = 0; i < box_w * box_h * 3; i++) {
-		if (backdrop_light) {
-			rgb[i] = (uint8_t)(255 - ((255 - rgb[i]) * BACKDROP_BRIGHTNESS_PCT) / 100);
-		} else {
-			rgb[i] = (uint8_t)((rgb[i] * BACKDROP_BRIGHTNESS_PCT) / 100);
-		}
+		rgb[i] = (uint8_t)((rgb[i] * BACKDROP_BRIGHTNESS_PCT) / 100);
 	}
 
 	bool ok = pack_rgb565_dithered(rgb, box_w, box_h, out);
@@ -842,19 +824,8 @@ static bool make_backdrop(const raw_image_t *src, int box_w, int box_h, bool fro
 	return ok;
 }
 
-// A blurred, dimmed copy of a picture that has already been scaled and packed.
-//
-// Not make_backdrop() with different numbers: that one starts from the decoded
-// source and is built while the track is being loaded, because it is wanted on
-// every track. This is asked for from the sleeve already on screen, at the
-// moment the VU meters are opened, and by then the decoded source has long been
-// freed.
-//
-// Same treatment as the backdrop, so the sleeve behind the needles and the
-// block behind the controls read as one surface: shrink, box-blur, stretch,
-// and the same push away from the text colour.
 // The one colour that stands for a sleeve: the pool of light under the record
-// in Cover Flow, and what the player's alternative layout tints itself with.
+// in Cover Flow, and the player's accent when it follows the sleeve.
 //
 // A plain average of a cover comes out mud: every sleeve has a lot of near-grey
 // in it and the greys drown the one colour a person would name. So each pixel
@@ -1234,16 +1205,6 @@ static bool raw_from_cover(const cover_image_t *src, raw_image_t *out) {
 	return true;
 }
 
-bool cover_blur_copy(const cover_image_t *src, cover_image_t *out) {
-	if (!src) {
-		if (out) {
-			memset(out, 0, sizeof(*out));
-		}
-		return false;
-	}
-	return cover_blur_fill(src, (int)src->dsc.header.w, (int)src->dsc.header.h, out);
-}
-
 bool cover_blurred_preview(const cover_image_t *src, int cover_w, int cover_h, cover_image_t *out) {
 	enum { PREVIEW_EDGE = COVER_ALBUM_THUMB_SIZE, BLUR_RADIUS = 3 };
 	memset(out, 0, sizeof(*out));
@@ -1259,7 +1220,7 @@ bool cover_blurred_preview(const cover_image_t *src, int cover_w, int cover_h, c
 	int w = LV_MAX(2, (int)((int64_t)cover_w * PREVIEW_EDGE / edge));
 	int h = LV_MAX(2, (int)((int64_t)cover_h * PREVIEW_EDGE / edge));
 	crop_t crop = crop_to_aspect(raw.w, raw.h, cover_w, cover_h);
-	uint8_t *pixels = resample_rgb(&raw, &crop, w, h, false);
+	uint8_t *pixels = resample_rgb(&raw, &crop, w, h);
 	raw_free(&raw);
 	if (!pixels) {
 		return false;
@@ -1278,7 +1239,7 @@ bool cover_blurred_preview(const cover_image_t *src, int cover_w, int cover_h, c
 	return ok;
 }
 
-bool cover_preview_reflection(const cover_image_t *src, int backdrop_w, int backdrop_h, bool upright,
+bool cover_preview_reflection(const cover_image_t *src, int backdrop_w, int backdrop_h,
 							  cover_image_t *out) {
 	enum { REFLECTION_EDGE = 160 };
 	memset(out, 0, sizeof(*out));
@@ -1294,78 +1255,9 @@ bool cover_preview_reflection(const cover_image_t *src, int backdrop_w, int back
 	int h = LV_MAX(2, (int)((int64_t)backdrop_h * REFLECTION_EDGE / edge));
 	// Match the full backdrop's blur after this smaller image is stretched.
 	int blur_radius = LV_MAX(1, (BACKDROP_BLUR_RADIUS * LV_MAX(w, h) + edge / 2) / edge);
-	bool ok = make_backdrop(&raw, w, h, false, upright, blur_radius, out);
+	bool ok = make_backdrop(&raw, w, h, false, blur_radius, out);
 	raw_free(&raw);
 	return ok;
-}
-
-static bool blur_fill(const cover_image_t *src, int out_w, int out_h, bool light, cover_image_t *out) {
-	if (!out) {
-		return false;
-	}
-	memset(out, 0, sizeof(*out));
-
-	// Back out to RGB888: the blur and the resampler both work there, and five
-	// and six bit channels have nowhere to put the intermediate values.
-	raw_image_t opened;
-	if (!raw_from_cover(src, &opened)) {
-		return false;
-	}
-	uint8_t *rgb = opened.pixels;
-	int w = opened.w;
-	int h = opened.h;
-
-	if (out_w < 2 || out_h < 2) {
-		free(rgb);
-		return false;
-	}
-	raw_image_t whole_img = {.pixels = rgb, .w = w, .h = h};
-	crop_t whole = crop_to_aspect(w, h, out_w, out_h);
-	int small_w = out_w / BACKDROP_SCALE_DIVISOR;
-	int small_h = out_h / BACKDROP_SCALE_DIVISOR;
-	if (small_w < 2) {
-		small_w = 2;
-	}
-	if (small_h < 2) {
-		small_h = 2;
-	}
-	uint8_t *small = resample_rgb(&whole_img, &whole, small_w, small_h, false);
-	free(rgb);
-	if (!small) {
-		return false;
-	}
-
-	uint8_t *scratch = malloc((size_t)small_w * small_h * 3);
-	if (scratch) {
-		for (int i = 0; i < BACKDROP_BLUR_PASSES; i++) {
-			box_blur_pass(small, scratch, small_w, small_h, BACKDROP_BLUR_RADIUS);
-		}
-		free(scratch);
-	}
-
-	raw_image_t tiny = {.pixels = small, .w = small_w, .h = small_h};
-	crop_t tiny_whole = {0, 0, small_w, small_h};
-	uint8_t *big = resample_rgb(&tiny, &tiny_whole, out_w, out_h, false);
-	free(small);
-	if (!big) {
-		return false;
-	}
-
-	for (int i = 0; i < out_w * out_h * 3; i++) {
-		if (light) {
-			big[i] = (uint8_t)(255 - ((255 - big[i]) * BACKDROP_BRIGHTNESS_PCT) / 100);
-		} else {
-			big[i] = (uint8_t)((big[i] * BACKDROP_BRIGHTNESS_PCT) / 100);
-		}
-	}
-
-	bool ok = pack_rgb565_dithered(big, out_w, out_h, out);
-	free(big);
-	return ok;
-}
-
-bool cover_blur_fill(const cover_image_t *src, int w, int h, cover_image_t *out) {
-	return blur_fill(src, w, h, backdrop_light, out);
 }
 
 // A lightly softened print with an opaque paper face and transparent die-cut
@@ -1380,7 +1272,7 @@ bool cover_cassette_label(const cover_image_t *src, int w, int h, bool blur, cov
 	raw_image_t raw;
 	if (raw_from_cover(src, &raw)) {
 		crop_t crop = crop_to_aspect(raw.w, raw.h, w, h);
-		rgb = resample_rgb(&raw, &crop, w, h, false);
+		rgb = resample_rgb(&raw, &crop, w, h);
 		raw_free(&raw);
 		if (rgb && blur) {
 			uint8_t *scratch = malloc((size_t)w * h * 3);
@@ -1468,14 +1360,13 @@ typedef struct {
 	int w;
 	int h;
 	cover_fit_t fit;
-	bool backdrop; // build the blurred, flipped copy instead of a plain scale
+	bool backdrop; // build the blurred copy instead of a plain scale
 	// The backdrop comes from the BOTTOM band of the source instead of a
-	// centred crop of it, and is not flipped. What the screensaver's
+	// centred crop of it. What the screensaver's
 	// full-screen picture wants: there the blurred block sits over the picture
 	// itself, so it has to be a blurred continuation of the part it covers --
 	// a mirrored centre crop would read as a different photograph.
 	bool from_bottom;
-	bool upright;
 	bool dimmed; // a plain scale, darkened for text to go over
 	bool quiet; // a background batch reports its totals
 	cover_player_ready_cb_t ready;
@@ -1518,7 +1409,7 @@ static bool build_images(const uint8_t *data, size_t size, const image_request_t
 	for (int i = 0; i < n; i++) {
 		bool ok;
 		if (reqs[i].backdrop) {
-			ok = make_backdrop(&raw, reqs[i].w, reqs[i].h, reqs[i].from_bottom, reqs[i].upright,
+			ok = make_backdrop(&raw, reqs[i].w, reqs[i].h, reqs[i].from_bottom,
 							   BACKDROP_BLUR_RADIUS, &outs[i]);
 		} else {
 			ok = make_scaled(&raw, reqs[i].w, reqs[i].h, reqs[i].fit, reqs[i].dimmed, &outs[i]);
@@ -1856,14 +1747,14 @@ static void cover_tone_attach(uint64_t id, cover_image_t *img);
 
 // The backdrop made from a cover already scaled and packed, for a cover that
 // came out of the cache with no source decoded.
-static bool backdrop_from_cover(const cover_image_t *cover, int box_w, int box_h, bool upright,
+static bool backdrop_from_cover(const cover_image_t *cover, int box_w, int box_h,
 								cover_image_t *out) {
 	raw_image_t raw;
 	if (!raw_from_cover(cover, &raw)) {
 		memset(out, 0, sizeof(*out));
 		return false;
 	}
-	bool ok = make_backdrop(&raw, box_w, box_h, false, upright, BACKDROP_BLUR_RADIUS, out);
+	bool ok = make_backdrop(&raw, box_w, box_h, false, BACKDROP_BLUR_RADIUS, out);
 	raw_free(&raw);
 	return ok;
 }
@@ -1871,12 +1762,12 @@ static bool backdrop_from_cover(const cover_image_t *cover, int box_w, int box_h
 bool cover_load_player_images(const char *filepath, int cover_w, int cover_h, cover_image_t *cover_out,
 							  int backdrop_w, int backdrop_h, cover_image_t *backdrop_out) {
 	return cover_load_player_images_progressive(filepath, cover_w, cover_h, cover_out, backdrop_w, backdrop_h,
-											  backdrop_out, false, NULL, NULL);
+											  backdrop_out, NULL, NULL);
 }
 
 bool cover_load_player_images_progressive(const char *filepath, int cover_w, int cover_h, cover_image_t *cover_out,
 										 int backdrop_w, int backdrop_h, cover_image_t *backdrop_out,
-										 bool upright, cover_player_ready_cb_t ready, void *ctx) {
+										 cover_player_ready_cb_t ready, void *ctx) {
 	if (cover_out)
 		memset(cover_out, 0, sizeof(*cover_out));
 	if (backdrop_out)
@@ -1891,7 +1782,7 @@ bool cover_load_player_images_progressive(const char *filepath, int cover_w, int
 		}
 		cover_tone_attach(id, cover_out);
 		if (backdrop_out) {
-			backdrop_from_cover(cover_out, backdrop_w, backdrop_h, upright, backdrop_out);
+			backdrop_from_cover(cover_out, backdrop_w, backdrop_h, backdrop_out);
 		}
 		return true;
 	}
@@ -1910,8 +1801,7 @@ bool cover_load_player_images_progressive(const char *filepath, int cover_w, int
 	}
 	if (backdrop_out) {
 		backdrop_index = n;
-		reqs[n++] = (image_request_t){.w = backdrop_w, .h = backdrop_h, .fit = COVER_FIT_COVER, .backdrop = true,
-									  .upright = upright};
+		reqs[n++] = (image_request_t){.w = backdrop_w, .h = backdrop_h, .fit = COVER_FIT_COVER, .backdrop = true};
 	}
 
 	int used = -1;

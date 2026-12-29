@@ -43,9 +43,6 @@ void topbar_set_library_check(topbar_library_t state);
 // than the one recorded changes nothing.
 void topbar_tint_on_screen(lv_obj_t *screen, bool on, lv_color_t bg, lv_color_t ink);
 
-// In SimpleDark, extend a visible page title bar through the status area.
-void topbar_title_background(lv_obj_t *screen, bool visible, lv_color_t bg);
-
 // Which page is being shown, so the tint above follows it. Called as each page
 // is loaded.
 void topbar_page_shown(lv_obj_t *screen);
@@ -60,29 +57,11 @@ void topbar_tint_hold(bool held);
 // player, with its artwork flush to the top) hide it on entry.
 void topbar_set_hidden(bool hidden);
 
-// The bar laid over the player's artwork, its text and glyphs in white. With
-// `blur` it blurs and darkens whatever is drawn under it, live, so it follows
-// the picture as it changes or slides; without, nothing at all is behind it.
-// Off gives it back the colours of the page underneath.
-void topbar_set_over_artwork(bool on, bool blur);
 bool topbar_is_hidden(void);
 
 // Draws the bar above everything else on the top layer. The control centre
 // asks for this on the way in: its sheet covers the whole screen, and the
 // clock, battery and volume have to stay readable over it.
 void topbar_bring_to_front(void);
-
-// Shows or hides the charge percentage next to the battery shell (config
-// "screen"/"battery_percent", on by default). The shell itself always stays --
-// it is what says how much is left at a glance.
-void topbar_set_battery_percent(bool shown);
-
-// Where the clock sits in the bar, or that it is not shown at all (config
-// "screen"/"clock_pos").
-#define TOPBAR_CLOCK_LEFT 0
-#define TOPBAR_CLOCK_CENTER 1
-#define TOPBAR_CLOCK_RIGHT 2
-#define TOPBAR_CLOCK_HIDDEN 3
-void topbar_set_clock_position(int pos);
 
 #endif // TOPBAR_H

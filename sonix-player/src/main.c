@@ -18,7 +18,6 @@
 #include <unistd.h>
 
 #include "src/gui/nowplaying/cover.h"
-#include "src/system/audio/waveform.h"
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/shell/gui.h"
 #include "src/gui/nowplaying/player.h"
@@ -2206,12 +2205,6 @@ int main(int argc, char **argv) {
 	// browsing a library only ever decodes each cover once -- the same trick
 	// the stock player uses with its own .hiby/.../cache folder.
 	cover_set_cache_dir(gui_cfg.sd_root_path);
-
-	// The shapes of tracks, for the player's alternative layout. The worker
-	// sleeps until a page asks for one, so starting it costs a thread and
-	// nothing else.
-	waveform_set_cache_dir(gui_cfg.sd_root_path);
-	waveform_start();
 
 	// User playlists: plain .m3u files in <card>/Playlist.
 	playlists_init(gui_cfg.sd_root_path);

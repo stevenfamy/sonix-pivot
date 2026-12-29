@@ -225,7 +225,6 @@ static void screensettings_loaded_cb(lv_event_t *e) {
 
 // The slider's fill re-reads the palette after a theme/accent change.
 static void refresh_brightness_slider(void) {
-	theme_apply_slider_knob(brightness_slider);
 	if (brightness_slider) {
 		lv_obj_set_style_bg_color(brightness_slider, theme()->accent, LV_PART_INDICATOR);
 		lv_obj_set_style_bg_color(brightness_slider, theme()->text_secondary, LV_PART_MAIN);

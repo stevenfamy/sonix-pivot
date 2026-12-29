@@ -18,41 +18,9 @@ lv_style_t theme_style_switch_checked; // switch indicator, on state
 lv_style_t theme_style_accent_bg;	   // anything that must follow the accent
 lv_style_t theme_style_slider_track;   // a slider's unfilled part
 
-// GNOME Adwaita (libadwaita) colours, dark variant: window #242424, cards
-// #303030 (white at 8%% over the window), accent blue #3584e4. Secondary text
-// is white at 55%%, flattened against the card colour.
-static theme_palette_t palette_dark = {
-	.screen_bg = LV_COLOR_MAKE(36, 36, 36),
-	.surface = LV_COLOR_MAKE(48, 48, 48),
-	.surface_pressed = LV_COLOR_MAKE(64, 64, 64),
-	.panel = LV_COLOR_MAKE(30, 30, 30),
-	.cover_bg = LV_COLOR_MAKE(30, 30, 30),
-	.text_primary = LV_COLOR_MAKE(255, 255, 255),
-	.text_secondary = LV_COLOR_MAKE(160, 160, 160),
-	.accent = LV_COLOR_MAKE(53, 132, 228),
-	.dark = true,
-};
-
-// Adwaita light: window #fafafa, cards white, pressed = black at 8%%, text
-// black at 80%%. The accent is the same #3584e4 in both variants.
-static theme_palette_t palette_light = {
-	// The window is pushed further from white than stock Adwaita's #fafafa:
-	// on this panel white cards on a #fafafa window are indistinguishable, so
-	// the window is a light grey and the pressed state a step deeper.
-	.screen_bg = LV_COLOR_MAKE(236, 237, 240),
-	.surface = LV_COLOR_MAKE(255, 255, 255),
-	.surface_pressed = LV_COLOR_MAKE(221, 223, 228),
-	.panel = LV_COLOR_MAKE(255, 255, 255),
-	.cover_bg = LV_COLOR_MAKE(224, 226, 230),
-	.text_primary = LV_COLOR_MAKE(50, 50, 50),
-	.text_secondary = LV_COLOR_MAKE(115, 115, 115),
-	.accent = LV_COLOR_MAKE(53, 132, 228),
-	.dark = false,
-};
-
 // Metro: the Zune's black, on every page. The cards that remain -- settings
 // rows, dialogs -- stay just clear of it, in greys that stay grey in RGB565.
-static theme_palette_t palette_metro = {
+static theme_palette_t palette = {
 	.screen_bg = LV_COLOR_MAKE(0, 0, 0),
 	.surface = LV_COLOR_MAKE(33, 33, 33),
 	.surface_pressed = LV_COLOR_MAKE(49, 49, 49),
@@ -61,24 +29,7 @@ static theme_palette_t palette_metro = {
 	.text_primary = LV_COLOR_MAKE(255, 255, 255),
 	.text_secondary = LV_COLOR_MAKE(153, 153, 153),
 	.accent = LV_COLOR_MAKE(53, 132, 228),
-	.dark = true,
 };
-
-// Whether the dark preset is the chosen one, kept apart from `active` because
-// with the dynamic tint on `active` points at a derived copy rather than at
-// either preset.
-static theme_mode_t theme_mode = THEME_MODE_DARK;
-
-// The dynamic tint: the neutral colours -- backgrounds, cards, the status bar
-// -- borrow the accent's hue, the way Material You colours a system from one
-// seed. Off by default, remembered in the config.
-static bool dynamic_tint;
-
-// The tinted copy of whichever preset is chosen. Rebuilt on every theme,
-// accent or tint change; `active` points here while the tint is on.
-static theme_palette_t tinted;
-
-static theme_palette_t *active = &palette_dark;
 
 // The accent presets, Adwaita's named accents, ordered as requested: blue
 // (the default), then warm to cool -- orange, yellow, green, purple, pink.
@@ -110,98 +61,27 @@ static theme_refresh_cb_t *refresh_cbs;
 static int refresh_cb_count;
 static int refresh_cb_capacity;
 
-// How much of the accent's own saturation a neutral borrows. Dark surfaces
-// take more before the hue stops reading as a shade and starts reading as a
-// colour; the light ones are nearly white, where the same amount would turn
-// the page pastel.
-#define TINT_STRENGTH_DARK 0.30f
-#define TINT_STRENGTH_LIGHT 0.15f
-
-// Gives a neutral the accent's hue while keeping exactly how light it is: the
-// brightest channel of the result is the brightest channel of the input. The
-// colour is never pulled towards the accent's own brightness, which is what
-// would turn a dark background light under a pale accent; the two channels
-// below the brightest do come down, so a tinted surface is fractionally darker
-// than the plain one, and that is what the two strengths above are set from.
-static lv_color_t tint_with(lv_color_t c, lv_color_t accent, float strength) {
-	uint8_t amax = accent.red > accent.green ? accent.red : accent.green;
-	if (accent.blue > amax) {
-		amax = accent.blue;
-	}
-	uint8_t amin = accent.red < accent.green ? accent.red : accent.green;
-	if (accent.blue < amin) {
-		amin = accent.blue;
-	}
-	uint8_t cmax = c.red > c.green ? c.red : c.green;
-	if (c.blue > cmax) {
-		cmax = c.blue;
-	}
-	if (amax == amin || cmax == 0) {
-		return c; // a grey accent has no hue to lend, and black takes none
-	}
-
-	// The accent's shape: 1 on its brightest channel, 0 on its darkest. Applied
-	// to the neutral's own brightness it reproduces that hue at the neutral's
-	// level, at a fraction of the accent's saturation.
-	float span = (float)(amax - amin);
-	float sat = span / (float)amax * strength;
-	float shape[3] = {
-		((float)accent.red - (float)amin) / span,
-		((float)accent.green - (float)amin) / span,
-		((float)accent.blue - (float)amin) / span,
-	};
-
-	uint8_t out[3];
-	for (int i = 0; i < 3; i++) {
-		out[i] = (uint8_t)((float)cmax * (1.0f - sat * (1.0f - shape[i])) + 0.5f);
-	}
-	return lv_color_make(out[0], out[1], out[2]);
-}
-
-// Points `active` at the chosen preset, or at a tinted copy of it.
-static void rebuild_active(void) {
-	theme_palette_t *base = theme_mode == THEME_MODE_LIGHT	 ? &palette_light
-							: theme_mode == THEME_MODE_METRO ? &palette_metro
-															 : &palette_dark;
-
-	if (!dynamic_tint) {
-		active = base;
-		return;
-	}
-
-	float strength = base->dark ? TINT_STRENGTH_DARK : TINT_STRENGTH_LIGHT;
-	tinted = *base;
-	tinted.screen_bg = tint_with(base->screen_bg, base->accent, strength);
-	tinted.surface = tint_with(base->surface, base->accent, strength);
-	tinted.surface_pressed = tint_with(base->surface_pressed, base->accent, strength);
-	tinted.panel = tint_with(base->panel, base->accent, strength);
-	tinted.cover_bg = tint_with(base->cover_bg, base->accent, strength);
-	// Text keeps the plain colours: the monochrome icons are recoloured with
-	// text_primary, and they are meant to come through the tint untouched.
-	active = &tinted;
-}
-
-// Pushes the active palette into the shared styles.
+// Pushes the palette into the shared styles.
 static void apply_palette(void) {
-	lv_style_set_bg_color(&theme_style_screen, active->screen_bg);
+	lv_style_set_bg_color(&theme_style_screen, palette.screen_bg);
 
-	lv_style_set_bg_color(&theme_style_panel, active->panel);
+	lv_style_set_bg_color(&theme_style_panel, palette.panel);
 
-	lv_style_set_bg_color(&theme_style_card, active->surface);
-	lv_style_set_text_color(&theme_style_card, active->text_primary);
+	lv_style_set_bg_color(&theme_style_card, palette.surface);
+	lv_style_set_text_color(&theme_style_card, palette.text_primary);
 
-	lv_style_set_bg_color(&theme_style_card_pressed, active->surface_pressed);
+	lv_style_set_bg_color(&theme_style_card_pressed, palette.surface_pressed);
 
-	lv_style_set_text_color(&theme_style_text, active->text_primary);
-	lv_style_set_text_color(&theme_style_text_dim, active->text_secondary);
+	lv_style_set_text_color(&theme_style_text, palette.text_primary);
+	lv_style_set_text_color(&theme_style_text_dim, palette.text_secondary);
 
-	lv_style_set_image_recolor(&theme_style_icon, active->text_primary);
+	lv_style_set_image_recolor(&theme_style_icon, palette.text_primary);
 
-	lv_style_set_bg_color(&theme_style_switch, active->surface_pressed);
-	lv_style_set_bg_color(&theme_style_switch_checked, active->accent);
+	lv_style_set_bg_color(&theme_style_switch, palette.surface_pressed);
+	lv_style_set_bg_color(&theme_style_switch_checked, palette.accent);
 
-	lv_style_set_bg_color(&theme_style_accent_bg, active->accent);
-	lv_style_set_bg_color(&theme_style_slider_track, active->text_secondary);
+	lv_style_set_bg_color(&theme_style_accent_bg, palette.accent);
+	lv_style_set_bg_color(&theme_style_slider_track, palette.text_secondary);
 }
 
 void theme_init(void) {
@@ -238,37 +118,23 @@ void theme_init(void) {
 	lv_style_set_bg_opa(&theme_style_slider_track, LV_OPA_40);
 	lv_style_set_radius(&theme_style_slider_track, LV_RADIUS_CIRCLE);
 
-	// Whatever was chosen last time. Dark is the default for a first boot.
-	theme_mode_t fallback = config_get_bool("ui", "dark_theme", true) ? THEME_MODE_DARK : THEME_MODE_LIGHT;
-	long saved_mode = config_get_int("ui", "theme", fallback);
-	theme_mode = saved_mode >= 0 && saved_mode < THEME_MODE_COUNT ? (theme_mode_t)saved_mode : fallback;
-
-	// The accent as it was left; both palettes carry the same one.
+	// The accent as it was left.
 	accent_index = (int)config_get_int("ui", "accent", 0);
 	if (accent_index < 0 || accent_index >= THEME_ACCENT_COUNT) {
 		accent_index = 0;
 	}
-	palette_dark.accent = ACCENT_COLORS[accent_index];
-	palette_light.accent = ACCENT_COLORS[accent_index];
-	palette_metro.accent = ACCENT_COLORS[accent_index];
+	palette.accent = ACCENT_COLORS[accent_index];
 
-	dynamic_tint = config_get_bool("ui", "dynamic_tint", false);
-
-	rebuild_active();
 	apply_palette();
 
 	// The marker on the flash may be missing or older than these settings.
-	bootlogo_follow(active->dark, accent_index);
+	bootlogo_follow(accent_index);
 }
 
 void theme_apply_slider_knob(lv_obj_t *slider) {
-	if (!slider) {
-		return;
-	}
-	bool dark = theme()->dark;
-	lv_obj_set_style_border_color(slider, dark ? lv_color_black() : lv_color_make(120, 120, 120), LV_PART_KNOB);
-	lv_obj_set_style_border_opa(slider, dark ? LV_OPA_10 : LV_OPA_COVER, LV_PART_KNOB);
-	lv_obj_set_style_border_width(slider, dark ? 1 : 2, LV_PART_KNOB);
+	lv_obj_set_style_border_color(slider, lv_color_black(), LV_PART_KNOB);
+	lv_obj_set_style_border_opa(slider, LV_OPA_10, LV_PART_KNOB);
+	lv_obj_set_style_border_width(slider, 1, LV_PART_KNOB);
 }
 
 void theme_register_refresh(theme_refresh_cb_t cb) {
@@ -293,11 +159,7 @@ void theme_register_refresh(theme_refresh_cb_t cb) {
 	refresh_cbs[refresh_cb_count++] = cb;
 }
 
-const theme_palette_t *theme(void) { return active; }
-
-bool theme_is_dark(void) { return active->dark; }
-
-theme_mode_t theme_get_mode(void) { return theme_mode; }
+const theme_palette_t *theme(void) { return &palette; }
 
 // Which palette the pages on screen were last walked for.
 //
@@ -388,55 +250,18 @@ static void refresh_all(void) {
 	}
 }
 
-void theme_set_mode(theme_mode_t mode) {
-	if ((unsigned)mode >= THEME_MODE_COUNT || mode == theme_mode) {
-		return;
-	}
-	theme_mode = mode;
-	rebuild_active();
-	apply_palette();
-
-	config_set_int("ui", "theme", mode);
-	config_set_bool("ui", "dark_theme", active->dark);
-	config_save();
-
-	// The boot logo follows the theme and the accent; see bootlogo.h.
-	bootlogo_follow(active->dark, accent_index);
-
-	refresh_all();
-}
-
 void theme_set_accent(int index) {
 	if (index < 0 || index >= THEME_ACCENT_COUNT) {
 		index = 0;
 	}
 	accent_index = index;
-	palette_dark.accent = ACCENT_COLORS[index];
-	palette_light.accent = ACCENT_COLORS[index];
-	palette_metro.accent = ACCENT_COLORS[index];
-	rebuild_active(); // the tint is drawn from the accent, so it moves with it
+	palette.accent = ACCENT_COLORS[index];
 	apply_palette();
 
 	config_set_int("ui", "accent", index);
 	config_save();
 
-	bootlogo_follow(active->dark, accent_index);
-
-	refresh_all();
-}
-
-bool theme_dynamic_tint(void) { return dynamic_tint; }
-
-void theme_set_dynamic_tint(bool on) {
-	if (dynamic_tint == on) {
-		return;
-	}
-	dynamic_tint = on;
-	rebuild_active();
-	apply_palette();
-
-	config_set_bool("ui", "dynamic_tint", on);
-	config_save();
+	bootlogo_follow(accent_index);
 
 	refresh_all();
 }

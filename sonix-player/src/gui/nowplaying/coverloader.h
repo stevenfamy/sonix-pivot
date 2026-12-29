@@ -82,7 +82,7 @@ bool coverloader_take(int slot, cover_image_t *out, bool *finished);
 
 // The optional album path is already known to have the selected track's art.
 // Returns true if the full pair is ready to take immediately.
-bool coverloader_request_player(const char *path, int w, int h, int bw, int bh, bool upright,
+bool coverloader_request_player(const char *path, int w, int h, int bw, int bh,
 								const char *album_path);
 void coverloader_release_player(void);
 
@@ -115,7 +115,7 @@ bool coverloader_take_player_id(uint64_t *id, bool *finished);
 // job, and a newer request replaces one not yet started.
 void coverloader_prefetch_player(const char *path, int cover_w, int cover_h);
 // Holds the current album's cover and reflection together until selection or exit.
-void coverloader_prefetch_album(const char *path, int w, int h, int bw, int bh, bool upright);
+void coverloader_prefetch_album(const char *path, int w, int h, int bw, int bh);
 void coverloader_cancel_album_prefetch(void);
 
 // ---------------------------------------------------------------------------

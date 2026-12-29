@@ -12,13 +12,13 @@
 //
 //     theme:T,aA,cC
 //
-//   T  1 light, 2 dark
+//   T  always 2; the stock firmware writes 1 for its light theme
 //   A  the accent, 0-5, the index into theme.c's ACCENT_COLORS
 //   C  1 when BOOTLOGO_CUSTOM_FILE is the logo to show
 //
 // The first seven bytes are the stock firmware's own marker, which its script
 // reads as "theme:1" or "theme:2". The script shows
-// /etc/boot-logo/<light|dark>-theme-<colour>.jpeg, or the custom file when C
+// /etc/boot-logo/dark-theme-<colour>.jpeg, or the custom file when C
 // is 1; with C at 1 it also mounts userdata early so the file is there in time.
 //
 // The marker is written with the stock tools, `flash_erase` on the block and
@@ -28,10 +28,10 @@
 // The user's own logo, on the userdata partition.
 #define BOOTLOGO_CUSTOM_FILE "/usr/data/bootlogo.jpeg"
 
-// Brings the marker in line with the theme, the accent and whether a custom
+// Brings the marker in line with the accent and whether a custom
 // logo exists. Returns at once; the flash work happens on a worker. A no-op on
 // a device without /dev/mtd5 and on the host build.
-void bootlogo_follow(bool dark, int accent);
+void bootlogo_follow(int accent);
 
 // Whether a custom logo is set.
 bool bootlogo_has_custom(void);
@@ -43,13 +43,12 @@ bool bootlogo_has_custom(void);
 // cannot be written; the previous logo is then left as it was.
 bool bootlogo_make_custom(const char *image_path, int width, int height);
 
-// Back to the theme's logo: deletes the custom file.
+// Back to our own logo: deletes the custom file.
 void bootlogo_clear_custom(void);
 
 // Draws the boot logo now, the one S11jpeg_display_shell would pick for this
-// theme and accent: the custom file when there is one, otherwise the theme's
-// own, otherwise /etc/logo.jpeg. Blocks while cmd_jpeg_display runs. False
+// accent: the custom file when there is one, otherwise our own, otherwise /etc/logo.jpeg. Blocks while cmd_jpeg_display runs. False
 // when nothing could be shown.
-bool bootlogo_show_now(bool dark, int accent);
+bool bootlogo_show_now(int accent);
 
 #endif /* BOOTLOGO_H */

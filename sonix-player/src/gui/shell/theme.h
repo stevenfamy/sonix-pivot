@@ -5,7 +5,7 @@
 
 #include "lvgl/lvgl.h"
 
-// The colours the whole UI is built from. SimpleDark uses the dark palette.
+// The colours the whole UI is built from.
 typedef struct {
 	lv_color_t screen_bg;	   // page background
 	lv_color_t surface;		   // list rows, cards
@@ -15,11 +15,10 @@ typedef struct {
 	lv_color_t text_primary;
 	lv_color_t text_secondary;
 	lv_color_t accent;		   // the blue used for active things
-	bool dark;
 } theme_palette_t;
 
 // Shared styles. Widgets add these instead of setting colours themselves,
-// which is what makes switching themes a one-liner: update the style, LVGL
+// which is what makes a change of accent a one-liner: update the style, LVGL
 // repaints everything using it.
 extern lv_style_t theme_style_screen;
 extern lv_style_t theme_style_panel;
@@ -39,7 +38,7 @@ extern lv_style_t theme_style_switch_checked; // image_recolor for monochrome ic
 extern lv_style_t theme_style_accent_bg;
 
 // The unfilled part of a slider's track: the secondary text colour at low
-// opacity, which reads as a quiet groove on both palettes.
+// opacity, which reads as a quiet groove.
 extern lv_style_t theme_style_slider_track;
 
 // Anything that can't be expressed as a style -- an icon recoloured at runtime,
@@ -48,52 +47,27 @@ extern lv_style_t theme_style_slider_track;
 typedef void (*theme_refresh_cb_t)(void);
 void theme_register_refresh(theme_refresh_cb_t cb);
 
-// The ring that tells a slider's knob from what is behind it. In the dark
-// theme a hairline of black is plenty; in the light one the cards are nearly
-// white too, so a white knob needs a real grey outline not to vanish into
-// them. Call it when the slider is built and from the page's theme-refresh
-// callback -- the colour depends on the theme in force.
+// The hairline that tells a slider's knob from what is behind it. Call it when
+// the slider is built.
 void theme_apply_slider_knob(lv_obj_t *slider);
 
 // Builds the shared styles. Call once, before any screen is created.
 void theme_init(void);
 
-// Call with the page about to be put on screen. A theme, accent or tint change
+// Call with the page about to be put on screen. A change of accent
 // walks only the page the user is looking at; this is what walks a page that
 // was hidden when the palette moved, and does nothing when it was not.
 void theme_notify_screen_shown(lv_obj_t *screen);
 
 const theme_palette_t *theme(void);
-bool theme_is_dark(void);
-
-typedef enum {
-	THEME_MODE_DARK,
-	THEME_MODE_LIGHT,
-	THEME_MODE_SIMPLE_DARK,
-	THEME_MODE_METRO, // black, with the Zune-style word list for Home and light type in the music lists
-	THEME_MODE_COUNT,
-} theme_mode_t;
-
-#define THEME_SIMPLE_DARK_GAP 20
-theme_mode_t theme_get_mode(void);
-void theme_set_mode(theme_mode_t mode);
 
 // The accent colour, chosen from a fixed set of presets (Appearance > Accent
 // colour): 0 blue (default), 1 orange, 2 yellow, 3 green, 4 purple, 5 pink.
-// Applies to both dark and light palettes, persists in the config.
+// Persists in the config.
 #define THEME_ACCENT_COUNT 6
 #define THEME_ACCENT_YELLOW 2
 lv_color_t theme_accent_preset(int index);
 int theme_get_accent(void);
 void theme_set_accent(int index);
-
-// The dynamic tint (Appearance > Dynamic tint): the neutral colours --
-// backgrounds, cards, the status bar -- borrow the accent's hue, the way
-// Material You colours a system from one seed. Each colour keeps its brightest
-// channel, so a tinted surface stays at the level the preset put it at instead
-// of drifting towards the accent's own; text and the monochrome icons are left
-// alone entirely. Off by default, persists in the config.
-bool theme_dynamic_tint(void);
-void theme_set_dynamic_tint(bool on);
 
 #endif // THEME_H

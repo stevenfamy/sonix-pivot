@@ -95,10 +95,9 @@ static void refresh(tile_editor_t *editor) {
 		y += LV_MAX(count, LIST_MIN_ROWS) * ROW_PITCH + 8;
 	}
 
-	bool simple = theme_get_mode() == THEME_MODE_SIMPLE_DARK;
 	for (int i = 0; i < editor->row_count; i++) {
 		const grid_entry_t *tile = &editor->order->choices[editor->row_button[i]].entry;
-		lv_image_set_src(editor->entries[i].icon, gridpage_tile_icon(tile->icon, simple));
+		lv_image_set_src(editor->entries[i].icon, tile->icon);
 		lv_label_set_text(editor->entries[i].name, tr(tile->label));
 	}
 

@@ -81,13 +81,6 @@
 // Comfortably more than the wobble of a tap.
 #define FLICK_OPEN_PX 24
 
-// Over the player's artwork the bar blurs whatever is drawn under it, as it is
-// drawn, and darkens it towards black about as far as the block behind the
-// player's controls (BACKDROP_BRIGHTNESS_PCT in cover.c), so the white type
-// reads on any picture.
-#define OVER_ART_BLUR_RADIUS 24
-#define OVER_ART_DIM_OPA 148
-
 static lv_obj_t *top_bar;
 static lv_obj_t *bat_widget;
 static lv_obj_t *bat_fill;
@@ -108,7 +101,6 @@ static lv_obj_t *bt_icon;   // bluetooth, leftmost of the right-hand group
 static lv_obj_t *wifi_icon; // wifi, between bluetooth and the charge percentage
 static lv_obj_t *container_left;  // volume group (and the clock, when "left")
 static lv_obj_t *container_right; // battery group (and the clock, when "right")
-static int statusbar_padding;
 static lv_timer_t *battery_timer;
 static lv_timer_t *jack_timer;
 
@@ -129,8 +121,6 @@ static int last_battery_charging = -1;
 // those are set on the object itself and win over any style.
 static lv_obj_t *tint_screen;
 static lv_obj_t *tint_page;
-static lv_obj_t *title_bg_screen;
-static lv_color_t title_bg;
 static lv_color_t tint_bg;
 static lv_color_t tint_ink;
 static bool tint_active;
@@ -140,35 +130,15 @@ static lv_style_t tint_icon_style;
 
 // The battery shell's colour: the ink, or the theme's, and quieter when the
 // level is not known.
-// Up over the player's artwork (topbar_set_over_artwork): white on the
-// picture, whatever the theme or the page underneath says.
-static bool over_art;
-static bool over_art_blur;
-static void over_art_backdrop(bool blur);
-
 static void paint_status_background(void) {
-	if (over_art) {
-		over_art_backdrop(over_art_blur);
-		return;
-	}
-	bool simple = theme_get_mode() == THEME_MODE_SIMPLE_DARK;
-	bool match = simple && title_bg_screen && title_bg_screen == tint_page && !tint_held;
-	if (match || tint_active) {
-		lv_obj_set_style_bg_color(top_bar, match ? title_bg : tint_bg, 0);
+	if (tint_active) {
+		lv_obj_set_style_bg_color(top_bar, tint_bg, 0);
 	} else {
 		lv_obj_remove_local_style_prop(top_bar, LV_STYLE_BG_COLOR, 0);
-	}
-	if (simple) {
-		lv_obj_set_style_bg_opa(top_bar, match ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
-	} else {
-		lv_obj_remove_local_style_prop(top_bar, LV_STYLE_BG_OPA, 0);
 	}
 }
 
 static lv_color_t shell_color(bool known) {
-	if (over_art) {
-		return known ? lv_color_white() : lv_color_make(200, 200, 200);
-	}
 	if (tint_active) {
 		return known ? tint_ink : lv_color_mix(tint_ink, tint_bg, 140);
 	}
@@ -397,8 +367,7 @@ static void bt_current_codec(char *out, size_t size) {
 
 // The Bluetooth glyph wears the colour of the codec family in use, out of the
 // Adwaita palette the rest of the interface is drawn from: orange for SBC,
-// green for AAC, purple for aptX, blue for LDAC, each in the light or dark
-// variant the palette gives for it.
+// green for AAC, purple for aptX, blue for LDAC.
 //
 // By family and not by name: aptX-HD is aptX and SBC-XQ is SBC, and a codec
 // this has never heard of gets no colour at all rather than a wrong one.
@@ -415,23 +384,18 @@ static bool bt_codec_color(const char *codec, lv_color_t *out) {
 	}
 	key[used] = '\0';
 
-	bool dark = theme_is_dark();
 	if (strncmp(key, "ldac", 4) == 0) {
-		*out = dark ? lv_color_make(0x62, 0xA0, 0xEA) : lv_color_make(0x1A, 0x5F, 0xB4);
+		*out = lv_color_make(0x62, 0xA0, 0xEA);
 	} else if (strncmp(key, "aptx", 4) == 0) {
-		*out = dark ? lv_color_make(0xDC, 0x8A, 0xDD) : lv_color_make(0x81, 0x3D, 0x9C);
+		*out = lv_color_make(0xDC, 0x8A, 0xDD);
 	} else if (strncmp(key, "aac", 3) == 0) {
-		*out = dark ? lv_color_make(0x57, 0xE3, 0x89) : lv_color_make(0x26, 0xA2, 0x69);
+		*out = lv_color_make(0x57, 0xE3, 0x89);
 	} else if (strncmp(key, "sbc", 3) == 0) {
-		*out = dark ? lv_color_make(0xFF, 0xA3, 0x48) : lv_color_make(0xC6, 0x46, 0x00);
+		*out = lv_color_make(0xFF, 0xA3, 0x48);
 	} else {
 		return false;
 	}
 	return true;
-}
-
-static lv_opa_t status_ink_opacity(void) {
-	return theme_get_mode() == THEME_MODE_SIMPLE_DARK ? LV_OPA_70 : LV_OPA_COVER;
 }
 
 // The two radios, immediately left of the charge percentage: bluetooth first,
@@ -440,8 +404,6 @@ static lv_opa_t status_ink_opacity(void) {
 // nothing on the other end, which is the difference between the wifi being on
 // and the wifi being connected.
 void topbar_refresh_radios(void) {
-	lv_opa_t ink = status_ink_opacity();
-	lv_opa_t idle = (RADIO_IDLE_OPA * ink + 127) / 255;
 	if (wifi_icon) {
 		wifi_status_t status;
 		wifi_get_status(&status);
@@ -466,13 +428,13 @@ void topbar_refresh_radios(void) {
 					glyph = &icon_wifi_high;
 				}
 				lv_image_set_src(wifi_icon, glyph);
-				lv_obj_set_style_image_opa(wifi_icon, ink, 0);
+				lv_obj_set_style_image_opa(wifi_icon, LV_OPA_COVER, 0);
 			} else {
 				// On but attached to nothing: the full arc, faded. The empty
 				// glyph is a single dot at this size and reads as a speck of dust
 				// rather than a radio.
 				lv_image_set_src(wifi_icon, &icon_wifi_max);
-				lv_obj_set_style_image_opa(wifi_icon, idle, 0);
+				lv_obj_set_style_image_opa(wifi_icon, RADIO_IDLE_OPA, 0);
 			}
 		}
 	}
@@ -495,8 +457,7 @@ void topbar_refresh_radios(void) {
 			lv_color_t color;
 			bt_current_codec(codec, sizeof(codec));
 			bool colored = codec[0] && bt_codec_color(codec, &color);
-			lv_obj_set_style_image_opa(bt_icon, connected ? (colored ? LV_OPA_COVER : ink) :
-									   (colored ? RADIO_IDLE_OPA : idle), 0);
+			lv_obj_set_style_image_opa(bt_icon, connected ? LV_OPA_COVER : RADIO_IDLE_OPA, 0);
 			if (colored) {
 				lv_obj_set_style_image_recolor(bt_icon, color, 0);
 				lv_obj_set_style_image_recolor_opa(bt_icon, LV_OPA_COVER, 0);
@@ -750,69 +711,15 @@ static void timer_update_cb(lv_timer_t *timer) {
 	led_set_dac(dac_live, dac_live && dac.streaming, dac.sample_rate);
 }
 
-// Where the clock sits in the bar: centred on its own, first in the volume group
-// on the left, or last in the battery group on the right. Re-parenting is all it
-// takes, since the two side groups are flex rows and their layout absorbs it.
-void topbar_set_clock_position(int pos) {
-	if (!clock_label) {
-		return;
-	}
-
-	if (pos == TOPBAR_CLOCK_HIDDEN) {
-		lv_obj_set_hidden(clock_label, true);
-		return;
-	}
-	lv_obj_set_hidden(clock_label, false);
-
-	if (pos == TOPBAR_CLOCK_LEFT) {
-		lv_obj_set_parent(clock_label, container_left);
-		lv_obj_move_to_index(clock_label, 0); // before the volume number
-		lv_obj_set_align(clock_label, LV_ALIGN_DEFAULT);
-	} else if (pos == TOPBAR_CLOCK_RIGHT) {
-		lv_obj_set_parent(clock_label, container_right); // appended, so it lands right of the battery
-		lv_obj_set_align(clock_label, LV_ALIGN_DEFAULT);
-	} else {
-		lv_obj_set_parent(clock_label, top_bar);
-		lv_obj_align(clock_label, LV_ALIGN_CENTER, 0, 0);
-	}
-}
-
 // Re-runs the battery paint so its colours follow a theme switch. The reading
 // is thrown away first, or the poll would see the same numbers as last time and
 // keep the old colours.
-//
-// The radios come with it: the Bluetooth glyph carries a codec colour set by
-// hand, which has a light and a dark variant and would otherwise keep the one
-// from before the switch until the next poll.
-static void topbar_refresh_appearance(void) {
-	bool simple = theme_get_mode() == THEME_MODE_SIMPLE_DARK;
-	int padding = simple ? THEME_SIMPLE_DARK_GAP + 4 : statusbar_padding;
-	lv_obj_align(container_left, LV_ALIGN_LEFT_MID, padding, 0);
-	lv_obj_align(container_right, LV_ALIGN_RIGHT_MID, -padding, 0);
-	paint_status_background();
-
-	lv_opa_t ink = status_ink_opacity();
-	lv_obj_t *labels[] = {vol_label, bat_label, clock_label};
-	for (size_t i = 0; i < sizeof(labels) / sizeof(labels[0]); i++) {
-		lv_obj_set_style_text_opa(labels[i], ink, 0);
-	}
-	// Modulate only the status glyphs and battery shell. The level keeps its
-	// full green or low-battery red, and the charging bolt keeps its yellow.
-	lv_obj_t *icons[] = {vol_icon, hp_icon, play_icon, library_icon, sonixlink_icon, bat_shell};
-	for (size_t i = 0; i < sizeof(icons) / sizeof(icons[0]); i++) {
-		lv_obj_set_style_image_opa(icons[i], ink, 0);
-	}
-}
-
 static void topbar_refresh_theme(void) {
-	topbar_refresh_appearance();
+	paint_status_background();
 	last_battery_percent = -2;
 	last_battery_charging = -1;
 	if (jack_timer) {
 		lv_timer_ready(jack_timer);
-	}
-	if (radio_timer) {
-		lv_timer_ready(radio_timer);
 	}
 }
 
@@ -906,7 +813,6 @@ void topbar_init(gui_config_t *cfg) {
 	if (top_bar != NULL) {
 		return;
 	}
-	statusbar_padding = cfg->padding;
 
 	// The bar lives on the top layer so it stays above every screen.
 	top_bar = lv_obj_create(lv_layer_top());
@@ -1018,7 +924,6 @@ void topbar_init(gui_config_t *cfg) {
 	// Charge level as a number, immediately left of the shell.
 	bat_label = lv_label_create(container_right);
 	lv_label_set_text(bat_label, "--%");
-	topbar_set_battery_percent(config_get_int("screen", "battery_percent", 1) != 0);
 	lv_obj_add_style(bat_label, &theme_style_text, 0);
 	lv_obj_set_style_text_font(bat_label, &font_ui_24, 0);
 
@@ -1066,7 +971,6 @@ void topbar_init(gui_config_t *cfg) {
 	lv_obj_add_style(clock_label, &theme_style_text, 0);
 	lv_obj_align(clock_label, LV_ALIGN_CENTER, 0, 0);
 	topbar_refresh_clock();
-	topbar_set_clock_position((int)config_get_int("screen", "clock_pos", TOPBAR_CLOCK_CENTER));
 
 	// The tint's two styles, after the theme's so that they win over it; empty
 	// until a tinted page is shown (topbar_tint_on_screen).
@@ -1135,26 +1039,14 @@ void topbar_init(gui_config_t *cfg) {
 	// The battery shell is recoloured by hand rather than by a style, so it needs
 	// a repaint when the palette changes.
 	theme_register_refresh(topbar_refresh_theme);
-	topbar_refresh_appearance();
 }
 
 bool topbar_is_hidden(void) { return top_bar && lv_obj_is_hidden(top_bar); }
 
-void topbar_set_battery_percent(bool shown) {
-	if (!bat_label) {
-		return;
-	}
-	if (shown) {
-		lv_obj_set_hidden(bat_label, false);
-	} else {
-		lv_obj_set_hidden(bat_label, true);
-	}
-}
-
 // Puts the bar in the tint or back in the theme, for the page now shown.
 static void tint_apply(void) {
-	if (!top_bar || over_art) {
-		return; // the artwork's look holds for as long as the player is up
+	if (!top_bar) {
+		return;
 	}
 	bool active = tint_screen && tint_page == tint_screen && !tint_held;
 	if (active == tint_active && !active) {
@@ -1182,50 +1074,6 @@ static void tint_apply(void) {
 	last_battery_percent = -2;
 }
 
-// The blur and the dimming behind the bar, or neither.
-static void over_art_backdrop(bool blur) {
-	if (blur && theme_get_mode() != THEME_MODE_SIMPLE_DARK) {
-		lv_obj_set_style_bg_color(top_bar, lv_color_black(), 0);
-		lv_obj_set_style_bg_opa(top_bar, OVER_ART_DIM_OPA, 0);
-		lv_obj_set_style_blur_radius(top_bar, OVER_ART_BLUR_RADIUS, 0);
-		lv_obj_set_style_blur_backdrop(top_bar, true, 0);
-		lv_obj_set_style_blur_quality(top_bar, LV_BLUR_QUALITY_SPEED, 0);
-	} else {
-		lv_obj_set_style_bg_opa(top_bar, LV_OPA_TRANSP, 0);
-		lv_obj_remove_local_style_prop(top_bar, LV_STYLE_BLUR_RADIUS, 0);
-		lv_obj_remove_local_style_prop(top_bar, LV_STYLE_BLUR_BACKDROP, 0);
-		lv_obj_remove_local_style_prop(top_bar, LV_STYLE_BLUR_QUALITY, 0);
-	}
-}
-
-void topbar_set_over_artwork(bool on, bool blur) {
-	if (!top_bar) {
-		return;
-	}
-	if (on) {
-		over_art = true;
-		over_art_blur = blur;
-		over_art_backdrop(blur);
-		lv_style_set_text_color(&tint_text_style, lv_color_white());
-		lv_style_set_image_recolor(&tint_icon_style, lv_color_white());
-		lv_style_set_image_recolor_opa(&tint_icon_style, LV_OPA_COVER);
-		lv_obj_report_style_change(&tint_text_style);
-		lv_obj_report_style_change(&tint_icon_style);
-	} else if (over_art) {
-		over_art = false;
-		over_art_backdrop(false);
-		topbar_refresh_appearance();
-		// Whatever the page underneath wants, from scratch: the tint's styles
-		// hold the artwork's white until this puts them back.
-		tint_active = true;
-		tint_apply();
-	} else {
-		return;
-	}
-	lv_obj_set_style_image_recolor(bat_shell, shell_color(last_battery_percent >= 0), 0);
-	last_battery_percent = -2;
-}
-
 void topbar_tint_on_screen(lv_obj_t *screen, bool on, lv_color_t bg, lv_color_t ink) {
 	if (on) {
 		tint_screen = screen;
@@ -1239,20 +1087,6 @@ void topbar_tint_on_screen(lv_obj_t *screen, bool on, lv_color_t bg, lv_color_t 
 		tint_page = lv_screen_active();
 	}
 	tint_apply();
-}
-
-void topbar_title_background(lv_obj_t *screen, bool visible, lv_color_t bg) {
-	if (visible) {
-		title_bg_screen = screen;
-		title_bg = bg;
-	} else if (title_bg_screen == screen) {
-		title_bg_screen = NULL;
-	} else {
-		return;
-	}
-	if (top_bar && !over_art) {
-		paint_status_background();
-	}
 }
 
 void topbar_page_shown(lv_obj_t *screen) {

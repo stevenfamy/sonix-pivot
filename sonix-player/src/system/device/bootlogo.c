@@ -42,7 +42,6 @@
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static bool worker_running;
 static bool have_state; // false until the theme has said what it is
-static bool want_dark;
 static int want_accent;
 static unsigned generation; // bumped by every request, so the worker sees a new one
 
@@ -109,12 +108,11 @@ static void *worker_main(void *arg) {
 	for (;;) {
 		pthread_mutex_lock(&lock);
 		unsigned seen = generation;
-		bool dark = want_dark;
 		int accent = want_accent;
 		pthread_mutex_unlock(&lock);
 
 		char wanted[MARKER_LENGTH + 1];
-		snprintf(wanted, sizeof(wanted), "theme:%d,a%d,c%d", dark ? 2 : 1, accent, bootlogo_has_custom() ? 1 : 0);
+		snprintf(wanted, sizeof(wanted), "theme:2,a%d,c%d", accent, bootlogo_has_custom() ? 1 : 0);
 
 		char current[MARKER_LENGTH + 1];
 		if (!read_marker(current) || strcmp(current, wanted) != 0) {
@@ -162,19 +160,18 @@ static void kick(void) {
 	pthread_detach(thread);
 }
 
-void bootlogo_follow(bool dark, int accent) {
+void bootlogo_follow(int accent) {
 	if (accent < 0 || accent >= ACCENT_COUNT) {
 		accent = 0;
 	}
 	pthread_mutex_lock(&lock);
 	have_state = true;
-	want_dark = dark;
 	want_accent = accent;
 	pthread_mutex_unlock(&lock);
 	kick();
 }
 
-// The colour names in the theme logos' file names, in ACCENT_COLORS' order.
+// The colour names in the logos' file names, in ACCENT_COLORS' order.
 static const char *const ACCENT_NAMES[ACCENT_COUNT] = {"blue", "orange", "yellow", "green", "purple", "pink"};
 
 static bool show_file(const char *path) {
@@ -186,7 +183,7 @@ static bool show_file(const char *path) {
 	return system(cmd) == 0;
 }
 
-bool bootlogo_show_now(bool dark, int accent) {
+bool bootlogo_show_now(int accent) {
 	if (accent < 0 || accent >= ACCENT_COUNT) {
 		accent = 0;
 	}
@@ -194,7 +191,7 @@ bool bootlogo_show_now(bool dark, int accent) {
 		return true;
 	}
 	char path[160];
-	snprintf(path, sizeof(path), LOGO_DIR "/%s-theme-%s.jpeg", dark ? "dark" : "light", ACCENT_NAMES[accent]);
+	snprintf(path, sizeof(path), LOGO_DIR "/dark-theme-%s.jpeg", ACCENT_NAMES[accent]);
 	return show_file(path) || show_file(STOCK_LOGO_FILE);
 }
 

@@ -36,38 +36,8 @@ void player_lyrics_refresh_text(void);
 // where the screen shows nothing -- one track, a book, DLNA, a stream.
 bool player_queue_position(int *position, int *count);
 
-// ---------------------------------------------------------------------------
-// The three arrangements of the now-playing page
-//
-// Standard is the one this player has always had. Waveform moves the title and
-// the star onto the sleeve and turns the progress bar into the shape of the
-// track, all of it drawn in the sleeve's own colour. Studio centres the sleeve
-// with the title across the top and the format under it, over a blurred copy of
-// the same artwork filling the screen.
-//
-// The setting lives in Music > Display options; these are how that page reads
-// and writes it. The numbers are what goes in the config, so the first two keep
-// the values they have always had.
-//
-// Which one is actually in force also depends on what is playing: see the note
-// on layout_alternative in player.c. Waveform is for a file on the card; Studio
-// takes whatever is playing, a station included.
-//
-// The names below are the ones the code has always used; the pills say
-// Normale, Waveform and Alternativo. ALTERNATIVE is the one the pill calls
-// Waveform, and STUDIO the one it calls Alternativo.
-// ---------------------------------------------------------------------------
-typedef enum {
-	PLAYER_LAYOUT_STANDARD = 0,
-	PLAYER_LAYOUT_ALTERNATIVE = 1,
-	PLAYER_LAYOUT_STUDIO = 2,
-} player_layout_t;
-
-player_layout_t player_layout_get(void);
-void player_layout_set(player_layout_t layout);
-
-// Whether the Standard and Studio arrangements take the sleeve's colour as
-// their accent, as Waveform always does. Off by default; saved in the config.
+// Whether the page takes the sleeve's colour as its accent. Off by default;
+// saved in the config.
 bool player_cover_accent(void);
 void player_cover_accent_set(bool on);
 
@@ -155,7 +125,7 @@ bool player_cassette_label(int w, int h, bool blur, cover_image_t *out);
 // clears it.
 void player_set_cover_release_cb(void (*cb)(void));
 
-// The size the standard arrangement draws the cover at. A page that shows the
+// The size the player draws the cover at. A page that shows the
 // same cover asks for it at this size, so the player's table of covers serves
 // both (coverloader_request_shared). 0 x 0 before the player is built.
 void player_cover_box(int *w, int *h);
@@ -167,11 +137,6 @@ void player_stage_album_cover(const char *track_path, const char *album_path);
 // colour; `id` is the picture's cover_source_id(), 0 while not known yet.
 // False with no cover up, or one still on its way.
 bool player_cover_copy(int size, cover_image_t *out, uint64_t *id);
-
-// The status bar kept up over the player too (Settings > Appearance > Always
-// show the status bar). Not saved here: the settings page writes the config.
-void player_set_statusbar_always(bool on);
-bool player_statusbar_always(void);
 
 // The level on the page itself, where the Metro page has its controls up. False
 // where it has not, and the volume bar is to show it.

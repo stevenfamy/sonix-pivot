@@ -453,7 +453,7 @@ static bool able(void) {
 	}
 	width = lv_display_get_horizontal_resolution(NULL);
 	height = lv_display_get_vertical_resolution(NULL);
-	return glass_ready && theme_get_mode() == THEME_MODE_METRO && width < height &&
+	return glass_ready && width < height &&
 		   lv_display_get_color_format(display) == LV_COLOR_FORMAT_RGB565 && power_screen_is_on();
 }
 

@@ -1000,9 +1000,6 @@ static void album_art_reset_opacity(lv_obj_t *image) {
 	lv_obj_set_style_image_opa(image, LV_OPA_COVER, 0);
 }
 
-// The Zune-style rows: plain light names on black, no cards.
-static bool metro_rows(void) { return theme_get_mode() == THEME_MODE_METRO; }
-
 static void local_color(lv_obj_t *obj, lv_style_prop_t prop, lv_style_selector_t selector, bool on, lv_color_t color);
 
 static void row_show_glyph(panel_t *p, row_t *row) {
@@ -1147,10 +1144,10 @@ static void row_update_playmark(panel_t *p, row_t *row) {
 		return;
 	}
 	bool playing = entry_is_now_playing(p, row->index);
-	// Metro says it with the name in the accent instead of the bar. On a page
+	// Said with the name in the accent instead of the bar. On a page
 	// in its sleeve's colours the accent could be any distance from the page's
 	// own colour, so there the bar stays.
-	bool by_name = metro_rows() && !p->tinted;
+	bool by_name = !p->tinted;
 	if (by_name) {
 		local_color(row->label, LV_STYLE_TEXT_COLOR, 0, playing, theme()->accent);
 	}
@@ -1371,8 +1368,8 @@ static void row_update_selection(panel_t *p, row_t *row, const char *name, const
 	}
 	lv_obj_t *usual = row->menu_btn ? row->menu_btn : row->chevron;
 	if (usual) {
-		// In Metro a name on its own is what opens a page: no chevron.
-		if (p->selecting || (usual == row->chevron && metro_rows())) {
+		// A name on its own is what opens a page: no chevron.
+		if (p->selecting || usual == row->chevron) {
 			lv_obj_set_hidden(usual, true);
 		} else {
 			lv_obj_set_hidden(usual, false);
@@ -2910,9 +2907,6 @@ static void lists_theme_refresh(void) {
 	for (size_t i = 0; i < sizeof(panels) / sizeof(panels[0]); i++) {
 		panel_t *p = panels[i];
 		rows_style(p);
-		if (p->pivot && !metro_rows()) {
-			pivot_refresh(p);
-		}
 		title_fit(p, p->corner_slots);
 	}
 }
@@ -4177,34 +4171,23 @@ static void line_font(lv_obj_t *label, const lv_font_t *font) {
 	lv_obj_set_height(label, lv_font_get_line_height(font));
 }
 
-// The rows' look for the theme in force. The geometry is the same in all of
-// them -- a Metro row only loses its card and gains taller type -- so where
-// the rows are, and everything worked out from that, does not change.
+// The Zune-style rows: plain light names on black, no cards.
 static void rows_style(panel_t *p) {
-	bool metro = metro_rows();
-	const lv_font_t *detail = metro ? fonts_metro(false) : &font_ui_20;
-	lv_obj_set_style_text_font(p->count_label, metro ? fonts_metro(false) : &font_ui_18, 0);
+	const lv_font_t *detail = fonts_metro(false);
+	lv_obj_set_style_text_font(p->count_label, detail, 0);
 	for (int i = 0; i < ROW_POOL; i++) {
 		row_t *row = &p->rows[i];
-		if (metro) {
-			lv_obj_set_style_bg_opa(row->button, LV_OPA_TRANSP, 0);
-			lv_obj_set_style_radius(row->button, 0, 0);
-			lv_obj_set_style_pad_ver(row->button, METRO_ROW_PAD_VER, 0);
-			lv_obj_set_style_pad_row(row->text, 0, 0);
-		} else {
-			lv_obj_remove_local_style_prop(row->button, LV_STYLE_BG_OPA, 0);
-			lv_obj_remove_local_style_prop(row->button, LV_STYLE_RADIUS, 0);
-			lv_obj_remove_local_style_prop(row->button, LV_STYLE_PAD_TOP, 0);
-			lv_obj_remove_local_style_prop(row->button, LV_STYLE_PAD_BOTTOM, 0);
-			lv_obj_set_style_pad_row(row->text, QUALITY_GAP, 0);
-		}
-		line_font(row->label, metro ? fonts_metro_row() : &font_ui_24);
+		lv_obj_set_style_bg_opa(row->button, LV_OPA_TRANSP, 0);
+		lv_obj_set_style_radius(row->button, 0, 0);
+		lv_obj_set_style_pad_ver(row->button, METRO_ROW_PAD_VER, 0);
+		lv_obj_set_style_pad_row(row->text, 0, 0);
+		line_font(row->label, fonts_metro_row());
 		line_font(row->artist, detail);
 		if (row->stats) {
 			lv_obj_set_style_text_font(row->stats, detail, 0);
 		}
 		if (row->number) {
-			lv_obj_set_style_text_font(row->number, metro ? fonts_metro_row() : &font_ui_24, 0);
+			lv_obj_set_style_text_font(row->number, fonts_metro_row(), 0);
 		}
 		if (!p->tinted) {
 			local_color(row->label, LV_STYLE_TEXT_COLOR, 0, false, theme()->accent);
@@ -4214,13 +4197,11 @@ static void rows_style(panel_t *p) {
 	rows_update_selection(p); // the chevrons
 }
 
-// The heading beside `buttons` corner buttons. A list opened from a Metro row
-// carries on that row's type.
+// The heading beside `buttons` corner buttons, in the type of the row that
+// opened the list.
 static void title_fit(panel_t *p, int buttons) {
 	settingsrow_title_corner_slots(p->title_label, p->cfg, buttons);
-	if (metro_rows()) {
-		line_font(p->title_label, fonts_metro_row());
-	}
+	line_font(p->title_label, fonts_metro_row());
 }
 
 // Coming back to a list through the back chevron. The library can have been
@@ -4953,7 +4934,7 @@ static void head_background_paint(panel_t *p) {
 	local_color(p->screen, LV_STYLE_BG_COLOR, 0, p->tinted, p->tint_bg);
 	if (p->head && album_head_muted) {
 		lv_color_t base = theme()->screen_bg;
-		lv_color_t top = lv_color_mix(lv_color_hex(0x775e73), base, theme_is_dark() ? 105 : 50);
+		lv_color_t top = lv_color_mix(lv_color_hex(0x775e73), base, 105);
 		head_gradient_paint(p, lv_color_to_u16(top), lv_color_to_u16(base));
 	} else if (p->head_gradient) {
 		lv_obj_delete(p->head_gradient);
@@ -5015,7 +4996,6 @@ static void page_paint(panel_t *p) {
 	lv_color_t bar_ink = tint_luma(bar) >= TINT_LIGHT_FROM ? lv_color_hex(0x161616) : lv_color_white();
 	topbar_tint_on_screen(p->screen, t, bar, bar_ink);
 	if (p->head && p->head_titled) {
-		topbar_title_background(p->screen, true, t ? p->tint_bg : theme()->screen_bg);
 	}
 
 	head_paint(p);
@@ -5171,7 +5151,7 @@ static void corner_place(panel_t *p) {
 // Puts the section names over the list, or takes them away, and moves the list
 // and its A-Z strip to fit. With them there the lit word is the heading.
 static void pivot_place(panel_t *p) {
-	bool want = metro_rows() && !p->from_paths && p->filter == LIBRARY_FILTER_NONE && musicpivot_has(p->kind);
+	bool want = !p->from_paths && p->filter == LIBRARY_FILTER_NONE && musicpivot_has(p->kind);
 	if (want != p->pivot) {
 		p->pivot = want;
 		list_place(p, false);
@@ -5236,7 +5216,6 @@ static void head_clear(panel_t *p) {
 	p->head_height = 0;
 	p->head_title_top = 0;
 	p->head_titled = false;
-	topbar_title_background(p->screen, false, theme()->screen_bg);
 }
 
 // The head is in the theme's colours, which are hand-set on the artist and the
@@ -5558,7 +5537,6 @@ static void head_bar_update(panel_t *p) {
 	}
 	bool bar = p->head && p->head_titled;
 	lv_obj_set_hidden(p->head_bar, !bar);
-	topbar_title_background(p->screen, bar, p->tinted ? p->tint_bg : theme()->screen_bg);
 	if (p->sel_blur) {
 		bool blur = p->head && p->selecting && !bar;
 		lv_obj_set_hidden(p->sel_blur, !blur);

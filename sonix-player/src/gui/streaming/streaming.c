@@ -20,7 +20,7 @@ void streaming_refresh_apps(void) {
 	for (int i = 0; i < count; i++) {
 		entries[i] = app_tile_order.choices[tile_order_at(&app_tile_order, TILE_STREAMING, i)].entry;
 	}
-	gridpage_set_entries(tile_grid, grid_cfg, entries, count, 2, 3, true);
+	gridpage_set_entries(tile_grid, grid_cfg, entries, count, 2, 3);
 	lv_obj_scroll_to_y(tile_grid, 0, LV_ANIM_OFF);
 }
 
@@ -32,7 +32,7 @@ void streaming_init(gui_config_t *cfg) {
 	podcastpage_init(cfg);
 
 	grid_cfg = cfg;
-	tile_grid = gridpage_build(streaming_screen, cfg, NULL, 0, 2, 3, true);
+	tile_grid = gridpage_build(streaming_screen, cfg, NULL, 0, 2, 3);
 	gridpage_set_scrolling(tile_grid);
 	streaming_refresh_apps();
 	lv_obj_add_event_cb(streaming_screen, show_scroll_hint, LV_EVENT_SCREEN_LOADED, tile_grid);

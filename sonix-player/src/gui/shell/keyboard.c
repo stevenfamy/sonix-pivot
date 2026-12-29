@@ -267,11 +267,9 @@ static void kb_register_refresh(void) {
 	}
 }
 
-// The tray the keys sit on. In the light theme both the page and the cards are
-// near-white, so keys built straight out of those styles would be white on
-// white -- they have to sit on something darker.
+// The tray the keys sit on: darker than the keys.
 static lv_color_t kb_tray_color(void) {
-	return theme()->dark ? lv_color_make(22, 22, 22) : lv_color_make(206, 209, 216);
+	return lv_color_make(22, 22, 22);
 }
 
 // ---------------------------------------------------------------------------

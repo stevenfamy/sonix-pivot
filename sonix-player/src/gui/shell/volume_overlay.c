@@ -64,8 +64,7 @@ static void apply_theme(void) {
 	apply_label_color(shown_percent);
 
 	// The unfilled part of the scale: the text colour at low opacity reads as
-	// a quiet groove against either background, where a fixed white would read
-	// as nothing at all on the light one.
+	// a quiet groove.
 	lv_obj_set_style_bg_color(overlay_slider, theme()->text_primary, LV_PART_MAIN);
 	lv_obj_set_style_bg_opa(overlay_slider, LV_OPA_20, LV_PART_MAIN);
 

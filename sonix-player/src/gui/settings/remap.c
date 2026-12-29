@@ -40,19 +40,16 @@ lv_obj_t *remap_screen;
 // loaded when the page opens and freed when it closes: a picture seen once a
 // year does not stay resident on a 64 MB device.
 //
-// Two files per side, one per theme: the silver device in the dark theme, the
-// black one in the light theme. A dark photo on a dark background has no
-// outline, and the button profile is exactly what has to be recognised here.
+// The silver device: a dark photo on a dark background has no outline, and the
+// button profile is exactly what has to be recognised here.
 //
 // The PNG has transparent corners, so transparency is resolved once here by
 // blending every pixel against the page background; from there on it is plain
 // RGB565, the panel's format.
 // ---------------------------------------------------------------------------
 
-#define PHOTO_PLAY_DARK SONIX_RESOURCE_DIR "/gui/remap-play-dark.png"
-#define PHOTO_PLAY_LIGHT SONIX_RESOURCE_DIR "/gui/remap-play-light.png"
-#define PHOTO_VOL_DARK SONIX_RESOURCE_DIR "/gui/remap-vol-dark.png"
-#define PHOTO_VOL_LIGHT SONIX_RESOURCE_DIR "/gui/remap-vol-light.png"
+#define PHOTO_PLAY SONIX_RESOURCE_DIR "/gui/remap-play-dark.png"
+#define PHOTO_VOL SONIX_RESOURCE_DIR "/gui/remap-vol-dark.png"
 #define PHOTO_MAX_BYTES (2 * 1024 * 1024)
 
 // Length of the leader line tying a row to its button, and the row heights.
@@ -99,9 +96,8 @@ static const hit_t R1_HITS[] = {
 #define HIT_W 86
 
 typedef struct {
-	const char *dark;  // file for the dark theme
-	const char *light; // and for the light one
-	int x, y, w, h;	   // where the photo sits on screen, and its size
+	const char *path;
+	int x, y, w, h; // where the photo sits on screen, and its size
 	const hit_t *hits;
 	int hit_count;
 	bool rows_on_right; // a right flank: buttons on the photo's right, rows beyond
@@ -111,8 +107,8 @@ typedef struct {
 	uint8_t *pixels; // RGB565, owned here
 } side_t;
 
-static side_t play_side = {.dark = PHOTO_PLAY_DARK, .light = PHOTO_PLAY_LIGHT};
-static side_t vol_side = {.dark = PHOTO_VOL_DARK, .light = PHOTO_VOL_LIGHT};
+static side_t play_side = {.path = PHOTO_PLAY};
+static side_t vol_side = {.path = PHOTO_VOL};
 
 static lv_obj_t *value_labels[KEYMAP_BTN_COUNT];
 static lv_obj_t *rows[KEYMAP_BTN_COUNT];
@@ -159,7 +155,7 @@ static bool side_load(side_t *side, lv_color_t bg) {
 	}
 	side_free(side);
 
-	const char *path = theme_is_dark() ? side->dark : side->light;
+	const char *path = side->path;
 
 	FILE *f = fopen(path, "rb");
 	if (!f) {

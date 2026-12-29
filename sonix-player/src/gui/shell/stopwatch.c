@@ -115,8 +115,8 @@ static lv_obj_t *control(lv_obj_t *parent, const char *tag, bool primary, int he
 }
 
 static void refresh_theme(void) {
-	lv_obj_set_style_radius(reset_button, gridpage_card_radius(), 0);
-	lv_obj_set_style_radius(toggle_button, gridpage_card_radius(), 0);
+	lv_obj_set_style_radius(reset_button, GRIDPAGE_CARD_RADIUS, 0);
+	lv_obj_set_style_radius(toggle_button, GRIDPAGE_CARD_RADIUS, 0);
 	bool light_accent = lv_color_brightness(theme()->accent) >= 145;
 	lv_obj_set_style_text_color(toggle_label, light_accent ? lv_color_hex(0x202124) : lv_color_white(), 0);
 	lv_obj_set_hidden(toggle_shadow, light_accent);

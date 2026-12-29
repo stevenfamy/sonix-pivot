@@ -33,7 +33,7 @@ with Microsoft or HiBy.
 
 ## What Sonix Pivot adds
 
-- **Metro theme** (Settings > Appearance > Metro). The home screen becomes a
+- **Metro**, the one look of this firmware. The home screen is a
   list of large lowercase words in Selawik Light, each with a short uppercase
   subtitle:
   - **music**: its first sections
@@ -41,24 +41,23 @@ with Microsoft or HiBy.
   - **more**: its first apps
 - The playing album's art sits in a strip on the left of Home; tap it to open
   Now Playing.
-- In Metro, **music** opens straight into the list you used last, with the
+- **music** opens straight into the list you used last, with the
   sections as large words across the top: tap one to switch. They follow the
   order and visibility of your Music tiles, and **settings** is the last word.
   Lists have no cards, larger names in Selawik Light, and the playing row's
   name in the accent colour. Every page has a black background. The big
   **music** at the top is the way back to Home; swiping right works too.
-- **Page motion** in Metro, after funeOS: pages and Now Playing turn on their
+- **Page motion**, after funeOS: pages and Now Playing turn on their
   left edge, "music" grows from its place on Home into the heading of the music
   page and shrinks back, and any other Home word grows and fades into its page.
   Swipes still follow the finger.
-- **Quick panel** in Metro (pull down from the status bar), also after funeOS:
+- **Quick panel** (pull down from the status bar), also after funeOS:
   the buttons chosen in Settings > Control centre as flat square tiles over the
   dimmed page, all of them at once. White is on, grey is off; tap to switch,
   hold to open its page. Gain and the sleep timers show their value, brightness
   goes in steps of 5% (hold to keep going), and a tap on the title opens Now
   Playing. Swipe up or tap an empty spot to close it.
-- Now Playing in Metro has its own page when the layout is Standard, modelled
-  on funeOS: a big back ring, the artist and album in capitals over the cover,
+- **Now Playing** is modelled on funeOS: a big back ring, the artist and album in capitals over the cover,
   the title and the next three songs under it, and rings for shuffle, repeat,
   favourite and lyrics.
   - **Tap** for play, skip, volume and the menu; they fade after 4 seconds.
@@ -77,8 +76,7 @@ with Microsoft or HiBy.
     `artist.jpg`. In Music, settings >
     Now Playing > Artist photos turns it off, and nothing is sent.
 
-  Waveform and Alternative can still be chosen, and the radio keeps its globe.
-- Dark, Light and SimpleDark are unchanged.
+  The radio keeps its globe.
 - Fixes picked from upstream Sonix Player: the audiobook "PART" tag, up to 64
   MP4 freeform tags, the firmware partition size check, OTA and storage
   checks while the card is shared with a computer, the Vancouver time zone,
@@ -86,8 +84,10 @@ with Microsoft or HiBy.
 - **Cassette** in the song's menu: the song as a tape across the screen, its
   reels turning while it plays. It is Joseph's, and the one of his visualisers
   kept here.
-- **Removed**: Tidal, Qobuz, iPod mode, and the Ribbons and Pulse lines
-  visualisers. The sections below that are inherited from Sonix Player and Sonix
+- **Removed**: Tidal, Qobuz, iPod mode, the Ribbons and Pulse lines
+  visualisers, the Dark, Light and SimpleDark themes with their dynamic tint,
+  the Waveform and Alternative player layouts, and the settings for the clock's
+  place, the battery percentage and the status bar over the player. The sections below that are inherited from Sonix Player and Sonix
   Visualiser still mention them.
 
 Design notes: Metro home [spec](docs/superpowers/specs/2026-12-17-metro-home-design.md)
@@ -206,16 +206,12 @@ covers cache hits, artwork changes, and interrupted preparation.
 
 <table>
   <tr>
-    <td align="center"><img src="docs/screenshots/home.png" width="180" alt="SimpleDark home screen"></td>
     <td align="center"><img src="docs/screenshots/album-grid.png" width="180" alt="Four-column album grid"></td>
     <td align="center"><img src="docs/screenshots/album-tracks.png" width="180" alt="Album track list"></td>
-    <td align="center"><img src="docs/screenshots/ipod.png" width="180" alt="iPod playback view"></td>
   </tr>
   <tr>
-    <td align="center"><strong>SimpleDark home screen</strong></td>
     <td align="center"><strong>Four-column album grid</strong></td>
     <td align="center"><strong>Album track list</strong></td>
-    <td align="center"><strong>iPod playback view</strong></td>
   </tr>
   <tr>
     <td align="center"><img src="docs/screenshots/stats-week.png" width="180" alt="Weekly listening stats"></td>
@@ -480,7 +476,7 @@ inside the folder. That is how the resource tree gets installed:
 ```
 assets/R3PII/                           (and assets/R1/, the same shape)
 ├── etc/
-│   ├── boot-logo/                   the default boot logo at the panel's size, one per theme and accent colour
+│   ├── boot-logo/                   the default boot logo at the panel's size, one per accent colour
 │   ├── init.d/                      the changed start scripts: boot logo, zram, the user data partition, Wi-Fi, Bluetooth
 │   ├── dbus-1/                      sonix-player.conf, the D-Bus policy that lets the player talk to the Bluetooth stack
 │   └── ssl/                         cert.pem, the certificate list for HTTPS
@@ -896,7 +892,7 @@ sonix-player/
 │   │   │   ├── gearboy/             game list, screen and button pad
 │   │   │   ├── library/             browser, media lists, playlists, search, audiobooks, library scan,
 │   │   │   │                        file manager, picture and text viewer
-│   │   │   ├── nowplaying/          player screen, cover art, cover flow, waveform, queue, chapters,
+│   │   │   ├── nowplaying/          player screen, cover art, cover flow, cassette, queue, chapters,
 │   │   │   │                        lyrics search
 │   │   │   ├── settings/            18 files, one page each
 │   │   │   ├── shell/               28 files: theme, screen switcher, status bar, control centre,

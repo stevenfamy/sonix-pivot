@@ -58,9 +58,8 @@ This is everything Sonix Player can do today, on both the **R1** and the **R3 Pr
 
 ## Now Playing
 
-- The cover fills the top of the screen, with the same picture blurred behind the controls.
-- **Three layouts** - Standard, Waveform (the progress bar becomes the waveform of the track) and Alternative.
-- **Cover colour** - the buttons and the bar take the main colour of the cover.
+- The cover with the artist and album in capitals over it and the next songs under it, on a photo of the artist or the blurred cover. A tap brings up play, skip, volume and the menu.
+- **Cover colour** - the progress bar and the sung line take the main colour of the cover.
 - **CoverFlow** - swipe up from the bottom edge of the Music page to flip through your albums.
 - **Queue**, **Details** (format, bitrate, size, ReplayGain and more) and **Show album** from the menu.
 - **Chapters** and **speed** when an audiobook or a podcast is playing.
@@ -169,7 +168,7 @@ This is everything Sonix Player can do today, on both the **R1** and the **R3 Pr
 - Pull down from the status bar (or tap it) to open the **Control centre**: what is playing, brightness, and buttons for Wi-Fi, Bluetooth, AirPlay, DLNA, SonixLink, Wi-Fi transfer, EQ, PEQ, MSEB, Fade, Gapless, Gain, Line out and the three sleep timers.
 - Tap the title or the artist of what is playing to open **Now Playing**.
 - Choose which buttons are shown and in what order.
-- The status bar shows the clock and the battery, and can stay on in Now Playing too.
+- The status bar shows the clock and the battery.
 
 ## Buttons and remotes
 
@@ -182,12 +181,12 @@ This is everything Sonix Player can do today, on both the **R1** and the **R3 Pr
 
 ## Screen and appearance
 
-- **Dark and light theme**, accent colours, and a **dynamic tint** that colours the whole interface with the accent.
-- **Text size** normal or large, **rounded corners**, battery percentage, and clock on the left, in the centre, on the right or hidden.
+- **Metro** look: black pages, large lowercase words, and six accent colours.
+- **Text size** normal or large, and **rounded corners**.
 - **Brightness** down to 1%, **screen-off time**, **double tap to wake**, and **rotate the screen** by 180°.
 - **Screensaver** - shows the cover of what is playing, or pictures from the `Screensaver` folder.
   > Pictures must be JPEG (not progressive), portrait, and no larger than 480x720 on the R3 Pro II or 480x800 on the R1.
-- **Boot logo** - the default one follows your theme and accent colour, or pick your own picture.
+- **Boot logo** - the default one follows your accent colour, or pick your own picture.
   > Put JPEG or PNG pictures in the `Bootlogo` folder. They are cropped to fill the screen.
 
 ## Power and battery

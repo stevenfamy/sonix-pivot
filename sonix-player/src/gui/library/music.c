@@ -71,7 +71,7 @@ static void music_rebuild_tiles(void) {
 	for (int i = 0; i < count; i++) {
 		entries[i] = TILES[tile_order_at(&music_tile_order, TILE_VISIBLE, i)].entry;
 	}
-	gridpage_set_entries(tile_grid, grid_cfg, entries, count, 2, 3, true);
+	gridpage_set_entries(tile_grid, grid_cfg, entries, count, 2, 3);
 	lv_obj_scroll_to_y(tile_grid, 0, LV_ANIM_OFF);
 }
 
@@ -189,7 +189,7 @@ void music_init(gui_config_t *cfg) {
 	// Built empty and filled from the saved order. With more tiles than the
 	// three rows other sections have, the page scrolls to the rest.
 	grid_cfg = cfg;
-	lv_obj_t *grid = gridpage_build(music_screen, cfg, NULL, 0, 2, 3, true);
+	lv_obj_t *grid = gridpage_build(music_screen, cfg, NULL, 0, 2, 3);
 	tile_grid = grid;
 	gridpage_set_scrolling(grid);
 	music_rebuild_tiles();

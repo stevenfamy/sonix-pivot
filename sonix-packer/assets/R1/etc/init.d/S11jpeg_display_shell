@@ -7,10 +7,9 @@
 #
 #     theme:T,aA,cC
 #
-# T is 1 for the light theme and 2 for the dark one, A the accent colour (0-5,
-# in the order of ACCENT_COLORS in theme.c) and C is 1 when the user has chosen
-# a picture of their own. The first seven bytes are the stock marker. Anything
-# unreadable shows the dark theme with the blue accent.
+# T is the stock firmware's theme and is ignored, A the accent colour (0-5, in
+# the order of ACCENT_COLORS in theme.c) and C is 1 when the user has chosen a
+# picture of their own. Anything unreadable shows the blue accent.
 #
 # The user's own picture is on userdata, which S21mount_ubifs mounts after the
 # kernel modules. With C set, the mount starts here instead, in the background
@@ -23,10 +22,9 @@ CUSTOM_LOGO=/usr/data/bootlogo.jpeg
 MOUNTING=/tmp/.userdata_mounting
 
 # Steps of 20 ms: how long the logo waits for an early mount still running when
-# the screen is ready, before showing the theme's logo instead.
+# the screen is ready, before showing our own logo instead.
 MOUNT_WAIT_STEPS=100
 
-theme=dark
 accent=blue
 custom=0
 
@@ -40,9 +38,6 @@ read_marker()
 	done
 
 	marker=$(nanddump -q -s 0x20000 -l 13 $MARKER_DEV -a 2>/dev/null)
-	case "$marker" in
-	theme:1*) theme=light ;;
-	esac
 	case "$marker" in
 	theme:[12],a[0-5],c[01])
 		case "${marker:9:1}" in
@@ -66,7 +61,7 @@ jpeg_display()
 
 	echo "Wait display... "
 
-	logo=$LOGO_DIR/$theme-theme-$accent.jpeg
+	logo=$LOGO_DIR/dark-theme-$accent.jpeg
 	[ -f $logo ] || logo=/etc/logo.jpeg
 
 	shown=0

@@ -250,7 +250,7 @@ void dacpage_init(gui_config_t *cfg) {
 	lv_obj_set_width(format_label, lv_pct(100));
 	lv_label_set_long_mode(format_label, LV_LABEL_LONG_WRAP);
 	// The theme's own text style, not the inherited default, which is black and
-	// so invisible on the dark theme.
+	// so invisible here.
 	lv_obj_add_style(format_label, &theme_style_text, 0);
 	lv_obj_set_style_text_align(format_label, LV_TEXT_ALIGN_CENTER, 0);
 	lv_obj_set_style_text_font(format_label, &font_ui_24_bold, 0);

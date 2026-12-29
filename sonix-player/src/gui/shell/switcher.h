@@ -47,11 +47,6 @@ void back_btn_player_mode(bool in_player);
 // button stays out of sight for as long as the player is on the screen.
 void back_btn_player_draws_own(bool own);
 
-// True while the status bar stays up over the player as well: the chevron
-// there goes under the bar, as on every other page, and back_btn_centre_y()
-// says so to whatever lines up with it.
-void back_btn_player_below_bar(bool below);
-
 // True while the open player shows a loaded cover: the chevron sits on the
 // always-dark artwork backdrop, so it goes white regardless of the theme.
 void back_btn_over_cover(bool over_cover);
@@ -66,11 +61,6 @@ void back_btn_tint_on_screen(lv_obj_t *screen, bool on, lv_color_t color);
 // dragged (the player sheet's slide uses it; the page swipe-back does its
 // own). 0 puts it back in place.
 void back_btn_translate(int32_t x);
-
-// Where the chevron's middle sits while the player is open, from the top of the
-// screen. For a page that wants to put something of its own on the same line as
-// the way back -- the player's Studio arrangement puts the ellipsis there.
-int back_btn_centre_y(void);
 
 // Re-asserts the chevron's visibility against the page actually on screen:
 // hidden on the main menu and the scan pages, shown everywhere else. Cheap and

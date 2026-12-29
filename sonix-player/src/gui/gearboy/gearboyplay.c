@@ -843,7 +843,7 @@ void gearboyplay_init(gui_config_t *cfg) {
 	// Background for the controls half. This page's screen is black because the
 	// game picture sits above it and any other colour would frame it; below the
 	// picture there is nothing to frame, so the controls take the theme's own
-	// background rather than leaving a black band on the light theme.
+	// background.
 	controls_bg = lv_obj_create(gearboyplay_screen);
 	lv_obj_remove_style_all(controls_bg);
 	lv_obj_set_pos(controls_bg, 0, SCREEN_TOP + GAME_H);

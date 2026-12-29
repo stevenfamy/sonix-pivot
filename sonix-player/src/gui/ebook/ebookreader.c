@@ -2523,9 +2523,7 @@ static void build_menu(gui_config_t *cfg) {
 	// reader has.
 	lv_obj_t *close_row = lv_btn_create(menu_bar);
 	lv_obj_set_size(close_row, lv_pct(100), 68);
-	// Same reason as the card below: on the light theme a card on a panel is
-	// white on white, and the one row that has to be found is the one that is
-	// not there.
+	// The page colour, as the card below.
 	lv_obj_add_style(close_row, &theme_style_screen, 0);
 	lv_obj_add_style(close_row, &theme_style_card_pressed, LV_STATE_PRESSED);
 	lv_obj_set_style_radius(close_row, 12, 0);
@@ -2542,9 +2540,7 @@ static void build_menu(gui_config_t *cfg) {
 	// --- the card each of the three opens
 	menu_card = lv_obj_create(menu_veil);
 	// The background of a page and not of a panel, because what goes inside are
-	// setting rows, and a setting row is drawn as a card: on the light theme
-	// card and panel are the same white, and the rows vanish into the card they
-	// sit on. Every other page in the player has that same relationship --
+	// setting rows, and a setting row is drawn as a card. Every other page in the player has that same relationship --
 	// cards on the page colour -- so this is the shape, not a workaround.
 	lv_obj_add_style(menu_card, &theme_style_screen, 0);
 	lv_obj_set_size(menu_card, cfg->screen_width - 2 * MENU_INSET, cfg->screen_height * 3 / 4);

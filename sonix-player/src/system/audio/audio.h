@@ -87,7 +87,7 @@ long audio_play_request_age_ms(void);
 // How long the audio side has been left alone: milliseconds since a track last
 // finished starting or a PCM last finished opening, or -1 while one of those is
 // going on (a play request not yet taken counts). For background work that
-// reads a lot of the card at once -- the waveform -- and must stay out of the
+// reads a lot of the card at once -- the library -- and must stay out of the
 // way of an open, when a USB DAC's driver is asking the kernel for its buffers.
 long audio_quiet_ms(void);
 

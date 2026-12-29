@@ -71,7 +71,7 @@ static void open_section(int tile, bool replace) {
 
 // The tile of the section music opens on, -1 when the tile page is to show.
 static int start_tile(void) {
-	if (theme_get_mode() != THEME_MODE_METRO || !gui_card_available() || library_track_count() == 0) {
+	if (!gui_card_available() || library_track_count() == 0) {
 		return -1;
 	}
 	const char *ids[TILE_ORDER_MAX];

@@ -227,11 +227,7 @@ typedef enum {
 	QUALITY_COUNT,
 } station_quality_t;
 
-// Light theme, then dark: the same four, a step lighter on the dark cards.
-static const uint32_t QUALITY_COLOURS[2][QUALITY_COUNT] = {
-	{0xC47A5A, 0x6A9B78, 0xB56F7C, 0x5B9696},
-	{0xD99A7A, 0x82B894, 0xD18A98, 0x78B5B5},
-};
+static const uint32_t QUALITY_COLOURS[QUALITY_COUNT] = {0xD99A7A, 0x82B894, 0xD18A98, 0x78B5B5};
 
 // Whether `codec` names AAC in any of the directory's spellings: "AAC",
 // "AAC+", "aac", "HE-AAC".
@@ -468,7 +464,7 @@ static void row_bind(row_t *row, int index) {
 	// station in three of them. The line goes when there is neither.
 	station_quality_t quality = station_quality(s);
 	if (quality != QUALITY_NONE) {
-		uint32_t colour = QUALITY_COLOURS[theme_is_dark() ? 1 : 0][quality];
+		uint32_t colour = QUALITY_COLOURS[quality];
 		lv_obj_set_style_image_recolor(row->quality, lv_color_hex(colour), 0);
 		show(row->quality);
 	} else {
@@ -1368,7 +1364,7 @@ void radiopage_init(gui_config_t *cfg) {
 		{"genre", &icon_simpledark_genres, NULL, open_genre},
 		{"favourites", &icon_simpledark_favourites, NULL, open_favourites},
 	};
-	hub_grid = gridpage_build(radiopage_screen, cfg, entries, sizeof(entries) / sizeof(entries[0]), 2, 3, true);
+	hub_grid = gridpage_build(radiopage_screen, cfg, entries, sizeof(entries) / sizeof(entries[0]), 2, 3);
 	for (int i = 0; hub_grid && i < 3; i++) {
 		lv_obj_set_style_opa(lv_obj_get_child(hub_grid, i), LV_OPA_40, LV_STATE_DISABLED);
 	}

@@ -322,19 +322,6 @@ static lv_obj_t *make_card(lv_obj_t *parent, const char *name, lv_obj_t **value_
 	return card;
 }
 
-// Every stepped slider this file has built, so a theme change can repaint
-// their knob rings: the ring colour depends on the theme, and these pages are
-// built once at startup.
-#define SETTINGSROW_MAX_SLIDERS 16
-static lv_obj_t *built_sliders[SETTINGSROW_MAX_SLIDERS];
-static int built_slider_count;
-
-static void settingsrow_refresh_theme(void) {
-	for (int i = 0; i < built_slider_count; i++) {
-		theme_apply_slider_knob(built_sliders[i]);
-	}
-}
-
 // The Adwaita slider shared by every card that carries one: thin round trough,
 // accent fill, plain white knob lifted by a shadow.
 static lv_obj_t *make_slider(lv_obj_t *card, int steps, lv_event_cb_t cb) {
@@ -349,7 +336,7 @@ static lv_obj_t *make_slider(lv_obj_t *card, int steps, lv_event_cb_t cb) {
 
 	// The trough must read against the card it sits on: surface_pressed is
 	// nearly the card colour itself, so a mid grey derived from the secondary
-	// text is used instead, which works in both themes.
+	// text is used instead, which stands clear of both.
 	//
 	// Shared styles rather than hand-set colours: a colour set here would freeze
 	// the accent that was live when the page was built, and these pages are
@@ -362,12 +349,6 @@ static lv_obj_t *make_slider(lv_obj_t *card, int steps, lv_event_cb_t cb) {
 	lv_obj_set_style_radius(slider, LV_RADIUS_CIRCLE, LV_PART_KNOB);
 	lv_obj_set_style_bg_color(slider, lv_color_white(), LV_PART_KNOB);
 	theme_apply_slider_knob(slider);
-	if (built_slider_count < SETTINGSROW_MAX_SLIDERS) {
-		if (built_slider_count == 0) {
-			theme_register_refresh(settingsrow_refresh_theme);
-		}
-		built_sliders[built_slider_count++] = slider;
-	}
 	lv_obj_set_style_pad_all(slider, 8, LV_PART_KNOB);
 	lv_obj_set_style_shadow_width(slider, 8, LV_PART_KNOB);
 	lv_obj_set_style_shadow_opa(slider, LV_OPA_30, LV_PART_KNOB);
@@ -458,9 +439,8 @@ lv_obj_t *settingsrow_switch(lv_obj_t *parent, lv_event_cb_t cb) {
 	// Not checkable: the state changes in switch_tap_cb instead of on RELEASED.
 	lv_obj_set_checkable(sw, false);
 	lv_obj_set_ext_click_area(sw, SWITCH_TOUCH_MARGIN);
-	// Shared theme styles rather than colours frozen at creation: a hand-set
-	// colour would keep the palette the row was built under, leaving off-toggles
-	// white after a switch to the dark theme.
+	// Shared theme styles rather than colours frozen at creation, so the switch
+	// follows a change of accent.
 	lv_obj_add_style(sw, &theme_style_switch, LV_PART_MAIN);
 	lv_obj_add_style(sw, &theme_style_switch_checked, LV_PART_INDICATOR | LV_STATE_CHECKED);
 	lv_obj_add_event_cb(sw, switch_tap_cb, LV_EVENT_CLICKED, sw);

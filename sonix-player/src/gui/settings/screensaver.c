@@ -653,7 +653,7 @@ void screensaver_init(gui_config_t *cfg) {
 	lv_obj_set_flex_align(info_strip, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
 	// The blurred backdrop is always the dark treatment, so the text on it is
-	// light in both themes.
+	// light.
 	title_label = lv_label_create(info_strip);
 	lv_obj_set_width(title_label, lv_pct(100));
 	lv_obj_set_style_text_font(title_label, &font_ui_28, 0);

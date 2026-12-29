@@ -93,7 +93,7 @@ uint64_t cover_source_id(const char *filepath);
 bool cover_picture_known(const char *filepath);
 
 // Builds both images the player screen needs: the artwork itself, and the
-// upside-down blurred copy drawn behind the controls. A picture already shown
+// blurred copy drawn behind the page. A picture already shown
 // at this size comes out of the thumbnail database (one row per picture, shared
 // by the tracks that carry it) and the backdrop is made from it; otherwise the
 // artwork is decoded once for both and the cover stored. Either output may be
@@ -106,7 +106,7 @@ bool cover_load_player_images(const char *filepath, int cover_w, int cover_h, co
 typedef void (*cover_player_ready_cb_t)(void *ctx, const cover_image_t *cover);
 bool cover_load_player_images_progressive(const char *filepath, int cover_w, int cover_h, cover_image_t *cover_out,
 										 int backdrop_w, int backdrop_h, cover_image_t *backdrop_out,
-										 bool upright, cover_player_ready_cb_t ready, void *ctx);
+										 cover_player_ready_cb_t ready, void *ctx);
 
 // Makes the player's cover of `filepath` at cover_w x cover_h and keeps it in
 // the thumbnail database, as cover_load_player_images() does, so that the
@@ -119,9 +119,8 @@ void cover_prefetch_player(const char *filepath, int cover_w, int cover_h);
 // clock and the track name sit on.
 //
 // Not cover_load_player_images() with different numbers: there the blurred
-// block sits BELOW the artwork and is a mirrored centre crop of it, while here
-// it sits ON TOP of a picture that fills the whole screen, so it has to be the
-// bottom band of that same picture, blurred and the right way up. Anything
+// copy is a centre crop of the artwork, while here it sits ON TOP of a picture that fills the whole screen, so it has to be the
+// bottom band of that same picture, blurred. Anything
 // else reads as a second photograph laid over the first.
 //
 // One decode feeds both. False when the file cannot be read or decoded, with
@@ -129,28 +128,17 @@ void cover_prefetch_player(const char *filepath, int cover_w, int cover_h);
 bool cover_load_screensaver_images(const char *path, int w, int h, cover_image_t *image_out, int strip_w,
 								   int strip_h, cover_image_t *strip_out);
 
-// A blurred, dimmed copy of a picture already scaled and packed, the same size
-// as the original. What the sleeve turns into when the VU meters are opened
-// over it, treated exactly like the block behind the controls so the two read
-// as one surface. The caller owns `out` and must cover_free() it.
-bool cover_blur_copy(const cover_image_t *src, cover_image_t *out);
-
-// The same treatment at another size: the picture centre-cropped to the shape
-// of out_w x out_h, then blurred and dimmed at that size. What the lyrics put
-// behind the whole screen in the arrangements whose own blurred copy only
-// covers the controls. The caller owns `out` and must cover_free() it.
-bool cover_blur_fill(const cover_image_t *src, int out_w, int out_h, cover_image_t *out);
 // A lightly softened paper print with die-cut corners. A NULL source gives plain paper.
 bool cover_cassette_label(const cover_image_t *src, int w, int h, bool blur, cover_image_t *out);
 
 // Small blurred artwork for the sleeve while Now Playing loads the full cover.
 bool cover_blurred_preview(const cover_image_t *src, int cover_w, int cover_h, cover_image_t *out);
-bool cover_preview_reflection(const cover_image_t *src, int backdrop_w, int backdrop_h, bool upright,
+bool cover_preview_reflection(const cover_image_t *src, int backdrop_w, int backdrop_h,
 							  cover_image_t *out);
 
 // The one colour that stands for a sleeve, as 0xRRGGBB. Cover Flow throws it
 // under the record in the middle; the player's alternative layout tints the
-// title pill, the waveform and the star with it. A grey sleeve comes back a
+// progress bar and the sung line with it. A grey sleeve comes back a
 // warm white rather than a colour squeezed out of rounding noise. Zero when
 // there is nothing to look at.
 uint32_t cover_dominant_tone(const cover_image_t *cover);
@@ -196,11 +184,6 @@ bool cover_scaled_copy(const cover_image_t *src, int size, cover_image_t *out);
 bool cover_known_id(const char *filepath, uint64_t *id);
 
 void cover_free(cover_image_t *img);
-
-// How the blurred backdrop is toned down so text stays readable on top of it:
-// a dark UI darkens the picture, a light one washes it out towards white.
-// Takes effect the next time a backdrop is built.
-void cover_set_backdrop_light(bool light);
 
 // ---------------------------------------------------------------------------
 // Browser thumbnails

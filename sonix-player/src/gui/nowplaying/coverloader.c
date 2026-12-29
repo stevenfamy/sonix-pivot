@@ -37,7 +37,6 @@ typedef struct {
 	char path[512];
 	int first_w, first_h;
 	int second_w, second_h;
-	bool upright;
 
 	uint32_t generation;
 	bool pending;
@@ -107,7 +106,6 @@ typedef struct {
 	int height;
 	int backdrop_w;
 	int backdrop_h;
-	bool upright;
 	bool published;
 } preview_job_t;
 
@@ -143,7 +141,7 @@ static void preview_from_cover(void *ctx, const cover_image_t *cover) {
 	}
 	cover_image_t preview, backdrop;
 	if (cover_blurred_preview(cover, request->width, request->height, &preview)) {
-		if (cover_preview_reflection(cover, request->backdrop_w, request->backdrop_h, request->upright, &backdrop)) {
+		if (cover_preview_reflection(cover, request->backdrop_w, request->backdrop_h, &backdrop)) {
 			publish_preview(request, &preview, &backdrop);
 			request->published = true;
 		} else {
@@ -180,7 +178,6 @@ static void run_dual_job(dual_job_t *job, dual_loader_t load) {
 	int fw = job->first_w, fh = job->first_h;
 	int sw = job->second_w, sh = job->second_h;
 	uint32_t generation = job->generation;
-	bool upright = job->upright;
 	bool has_preview = job->preview_ready;
 
 	job->pending = false;
@@ -192,7 +189,7 @@ static void run_dual_job(dual_job_t *job, dual_loader_t load) {
 	if (job != &saver_job) {
 		preview_job_t request = {
 			.job = job, .generation = generation, .width = fw, .height = fh,
-			.backdrop_w = sw, .backdrop_h = sh, .upright = upright, .published = has_preview,
+			.backdrop_w = sw, .backdrop_h = sh, .published = has_preview,
 		};
 		cover_image_t preview;
 		if (!has_preview && cover_album_thumb_cached(path, &preview)) {
@@ -200,7 +197,7 @@ static void run_dual_job(dual_job_t *job, dual_loader_t load) {
 			cover_free(&preview);
 		}
 		found = cover_load_player_images_progressive(path, fw, fh, &first, sw, sh, &second,
-													 upright, preview_from_cover, &request);
+													 preview_from_cover, &request);
 	} else {
 		found = load(path, fw, fh, &first, sw, sh, &second);
 	}
@@ -601,22 +598,20 @@ static void dual_discard(dual_job_t *job) {
 }
 
 static void dual_queue(dual_job_t *job, const char *path, int first_w, int first_h, int second_w,
-					   int second_h, bool upright) {
+					   int second_h) {
 	snprintf(job->path, sizeof(job->path), "%s", path);
 	job->first_w = first_w;
 	job->first_h = first_h;
 	job->second_w = second_w;
 	job->second_h = second_h;
-	job->upright = upright;
 	job->pending = true;
 	pthread_cond_signal(&wakeup);
 }
 
-static bool album_matches(const char *path, int w, int h, int bw, int bh, bool upright) {
+static bool album_matches(const char *path, int w, int h, int bw, int bh) {
 	return path && path[0] && strcmp(album_preload.path, path) == 0 &&
 		   album_preload.first_w == w && album_preload.first_h == h &&
-		   album_preload.second_w == bw && album_preload.second_h == bh &&
-		   album_preload.upright == upright;
+		   album_preload.second_w == bw && album_preload.second_h == bh;
 }
 
 static bool album_pair_ready(void) {
@@ -673,11 +668,11 @@ static bool dual_take(dual_job_t *job, cover_image_t *first, cover_image_t *seco
 	return found;
 }
 
-bool coverloader_request_player(const char *path, int w, int h, int bw, int bh, bool upright,
+bool coverloader_request_player(const char *path, int w, int h, int bw, int bh,
 								const char *album_path) {
 	pthread_mutex_lock(&lock);
 	dual_discard(&player_job);
-	bool match = album_matches(album_path, w, h, bw, bh, upright);
+	bool match = album_matches(album_path, w, h, bw, bh);
 	bool ready = match && album_pair_ready();
 	if (ready) {
 		player_job.first = album_preload.first;
@@ -698,7 +693,7 @@ bool coverloader_request_player(const char *path, int w, int h, int bw, int bh, 
 			player_claims_album = true;
 			claimed_album_generation = album_preload.generation;
 		}
-		dual_queue(&player_job, path, w, h, bw, bh, upright);
+		dual_queue(&player_job, path, w, h, bw, bh);
 	}
 	pthread_mutex_unlock(&lock);
 	return ready;
@@ -774,14 +769,14 @@ void coverloader_prefetch_player(const char *path, int cover_w, int cover_h) {
 	queue_prefetch(&prefetch_job, path, cover_w, cover_h);
 }
 
-void coverloader_prefetch_album(const char *path, int w, int h, int bw, int bh, bool upright) {
+void coverloader_prefetch_album(const char *path, int w, int h, int bw, int bh) {
 	if (!path || !path[0] || w <= 0 || h <= 0 || bw <= 0 || bh <= 0) {
 		return;
 	}
 	pthread_mutex_lock(&lock);
-	if (!album_matches(path, w, h, bw, bh, upright)) {
+	if (!album_matches(path, w, h, bw, bh)) {
 		dual_discard(&album_preload);
-		dual_queue(&album_preload, path, w, h, bw, bh, upright);
+		dual_queue(&album_preload, path, w, h, bw, bh);
 	}
 	pthread_mutex_unlock(&lock);
 }
@@ -799,7 +794,7 @@ void coverloader_request_screensaver(const char *path, int w, int h, int strip_w
 	}
 	pthread_mutex_lock(&lock);
 	dual_discard(&saver_job);
-	dual_queue(&saver_job, path, w, h, strip_w, strip_h, false);
+	dual_queue(&saver_job, path, w, h, strip_w, strip_h);
 	pthread_mutex_unlock(&lock);
 }
 

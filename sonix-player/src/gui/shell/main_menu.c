@@ -5,12 +5,9 @@
 #include "src/gui/shell/icons.h"
 #include "src/gui/shell/metrohome.h"
 #include "src/gui/shell/morepage.h"
-#include "src/gui/shell/theme.h"
 
 lv_obj_t *main_menu_screen;
-static gui_config_t *grid_cfg;
-static lv_obj_t *grid;
-static lv_obj_t *metro; // the Metro theme's word list, in place of the grid
+static lv_obj_t *words;
 
 void main_menu_refresh_apps(void) {
 	int count = tile_order_count(&app_tile_order, TILE_HOME);
@@ -19,24 +16,12 @@ void main_menu_refresh_apps(void) {
 		int app = tile_order_at(&app_tile_order, TILE_HOME, i);
 		entries[i] = app_tile_order.choices[app].entry;
 	}
-	entries[count++] = (grid_entry_t){"more", &icon_menu_more, &morepage_screen, NULL};
-	entries[count++] = (grid_entry_t){"settings", &icon_menu_settings, &settings_screen, NULL};
-	gridpage_set_entries(grid, grid_cfg, entries, count, 2, 3, false);
-	metrohome_set_entries(metro, entries, count);
-}
-
-// Exactly one of the two home layouts is on screen, by theme.
-static void main_menu_apply_style(void) {
-	bool is_metro = theme_get_mode() == THEME_MODE_METRO;
-	lv_obj_set_hidden(grid, is_metro);
-	lv_obj_set_hidden(metro, !is_metro);
+	entries[count++] = (grid_entry_t){"more", NULL, &morepage_screen, NULL};
+	entries[count++] = (grid_entry_t){"settings", NULL, &settings_screen, NULL};
+	metrohome_set_entries(words, entries, count);
 }
 
 void main_menu_init(gui_config_t *cfg) {
-	grid_cfg = cfg;
-	grid = gridpage_build(main_menu_screen, cfg, NULL, 0, 2, 3, false);
-	metro = metrohome_build(main_menu_screen, cfg);
+	words = metrohome_build(main_menu_screen, cfg);
 	main_menu_refresh_apps();
-	main_menu_apply_style();
-	theme_register_refresh(main_menu_apply_style);
 }

@@ -61,7 +61,7 @@ static void rebuild(void) {
 	for (int i = 0; i < count; i++) {
 		entries[i] = tiles[tile_order_at(&app_tile_order, TILE_VISIBLE, i)].entry;
 	}
-	gridpage_set_entries(tile_grid, grid_cfg, entries, count, 2, 3, true);
+	gridpage_set_entries(tile_grid, grid_cfg, entries, count, 2, 3);
 	lv_obj_scroll_to_y(tile_grid, 0, LV_ANIM_OFF);
 	main_menu_refresh_apps();
 	streaming_refresh_apps();
@@ -93,7 +93,7 @@ void morepage_add_rearrange(lv_obj_t *screen, gui_config_t *cfg) {
 
 void morepage_init(gui_config_t *cfg) {
 	grid_cfg = cfg;
-	tile_grid = gridpage_build(morepage_screen, cfg, NULL, 0, 2, 3, true);
+	tile_grid = gridpage_build(morepage_screen, cfg, NULL, 0, 2, 3);
 	gridpage_set_scrolling(tile_grid);
 	rebuild();
 	lv_obj_add_event_cb(morepage_screen, show_scroll_hint, LV_EVENT_SCREEN_LOADED, tile_grid);
