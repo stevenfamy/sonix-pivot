@@ -17,7 +17,7 @@
 #define SWIPE_START_PX 12
 #define SWIPE_FRACTION 4 // of the width, to change the word
 #define SLIDE_MS 180
-#define HEADS 5 // music, Stats and its top 50, and the two of the settings
+#define HEADS 11 // music, Stats and its top 50, two of the settings, six of Wireless
 
 static pivothead_t *heads[HEADS];
 
@@ -74,9 +74,9 @@ void pivothead_set_heading(pivothead_t *head, const char *tag) {
 	metro_lower(tr(tag), text, sizeof text);
 	const lv_font_t *const sizes[] = {fonts_metro_heading(), fonts_metro(true), fonts_metro_fit()};
 	const lv_font_t *font = sizes[0];
-	for (int i = 0; i < 3; i++) {
+	for (int i = 0; i < 4; i++) {
 		lv_point_t size;
-		font = sizes[i];
+		font = i < 3 ? sizes[i] : fonts_metro_heading_least();
 		lv_text_get_size(&size, text, font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
 		if (size.x <= head->right - HEAD_LEFT) break;
 	}

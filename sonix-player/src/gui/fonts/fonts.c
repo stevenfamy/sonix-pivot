@@ -302,6 +302,11 @@ const lv_font_t *fonts_metro_heading(void) {
 	return metro_face(&face, METRO_FONT_FILES, 130, &font_ui_72);
 }
 
+const lv_font_t *fonts_metro_heading_least(void) {
+	static lv_font_t *face;
+	return metro_face(&face, METRO_FONT_FILES, 48, &font_ui_32);
+}
+
 const lv_font_t *fonts_metro_row(void) {
 	open_metro_faces();
 	return metro_row_face ? metro_row_face : &font_ui_28;

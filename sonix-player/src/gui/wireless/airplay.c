@@ -7,12 +7,11 @@
 
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/shell/gui.h"
-#include "src/gui/shell/icons.h"
 #include "src/gui/shell/scrolltext.h"
 #include "src/gui/shell/settingsrow.h"
-#include "src/gui/shell/switcher.h"
 #include "src/gui/shell/theme.h"
 #include "src/gui/wireless/wifisettings.h"
+#include "src/gui/wireless/wireless.h"
 #include "src/system/remote/airplay.h"
 #include "src/system/core/lang.h"
 #include "src/system/net/wifi.h"
@@ -30,7 +29,6 @@ lv_obj_t *airplay_screen;
 #define AP_STARTING "turning_on"
 
 static lv_obj_t *toggle;
-static lv_obj_t *glyph;
 static lv_obj_t *title_label;
 static lv_obj_t *artist_label;
 static lv_obj_t *album_label;
@@ -66,7 +64,6 @@ static void set_line(lv_obj_t *label, const char *text) {
 // Everything under the switch belongs to a running receiver; with the switch
 // off there is nothing for it to say.
 static void hide_receiver(void) {
-	hide(glyph);
 	hide(title_label);
 	hide(artist_label);
 	hide(album_label);
@@ -116,7 +113,6 @@ static void refresh(void) {
 	airplay_state_t s;
 	airplay_get_state(&s);
 
-	show(glyph);
 	set_line(title_label, s.title);
 	set_line(artist_label, s.artist);
 	set_line(album_label, s.album);
@@ -227,57 +223,36 @@ static void screen_unloaded_cb(lv_event_t *e) {
 
 static void wifi_row_cb(lv_event_t *e) {
 	(void)e;
-	switch_screen(wifisettings_screen);
+	wireless_open(wifisettings_screen);
 }
 
 // ---------------------------------------------------------------------------
 
 void airplay_page_init(gui_config_t *cfg) {
-	lv_obj_t *container = settingsrow_page(airplay_screen, cfg, "airplay");
+	lv_obj_t *container = wireless_body(cfg, airplay_screen);
 
 	settingsrow_toggle(container, "airplay", &toggle, toggle_changed_cb);
-
-	// No artwork: the receiver has one job and a picture of the last track is
-	// not part of it. What is left is the section's own glyph, quiet enough to
-	// read as a mark rather than a control.
-	glyph = lv_image_create(container);
-	lv_image_set_src(glyph, &icon_airplay_page);
-	lv_obj_add_style(glyph, &theme_style_icon, 0);
-	lv_obj_set_style_image_opa(glyph, LV_OPA_40, 0);
-	lv_obj_set_style_margin_top(glyph, 40, 0);
-	lv_obj_set_style_margin_bottom(glyph, 28, 0);
-	lv_obj_set_style_align(glyph, LV_ALIGN_CENTER, 0);
 
 	title_label = lv_label_create(container);
 	lv_obj_set_width(title_label, lv_pct(100));
 	lv_obj_add_style(title_label, &theme_style_text, 0);
-	lv_obj_set_style_text_font(title_label, &font_ui_26, 0);
-	lv_obj_set_style_text_align(title_label, LV_TEXT_ALIGN_CENTER, 0);
+	lv_obj_set_style_text_font(title_label, fonts_metro_row(), 0);
+	lv_obj_set_style_pad_top(title_label, 20, 0);
 	scrolltext_apply(title_label);
 
 	artist_label = lv_label_create(container);
 	lv_obj_set_width(artist_label, lv_pct(100));
 	lv_obj_add_style(artist_label, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(artist_label, &font_ui_22, 0);
-	lv_obj_set_style_text_align(artist_label, LV_TEXT_ALIGN_CENTER, 0);
-	lv_obj_set_style_pad_top(artist_label, 6, 0);
+	lv_obj_set_style_text_font(artist_label, fonts_metro_line(), 0);
 	scrolltext_apply(artist_label);
 
 	album_label = lv_label_create(container);
 	lv_obj_set_width(album_label, lv_pct(100));
 	lv_obj_add_style(album_label, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(album_label, &font_ui_20, 0);
-	lv_obj_set_style_text_align(album_label, LV_TEXT_ALIGN_CENTER, 0);
+	lv_obj_set_style_text_font(album_label, fonts_metro_line(), 0);
 	scrolltext_apply(album_label);
 
-	status_label = lv_label_create(container);
-	lv_obj_set_width(status_label, lv_pct(100));
-	lv_label_set_long_mode(status_label, LV_LABEL_LONG_WRAP);
-	lv_obj_add_style(status_label, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(status_label, fonts_metro_line(), 0);
-	lv_obj_set_style_text_align(status_label, LV_TEXT_ALIGN_CENTER, 0);
-	lv_obj_set_style_pad_hor(status_label, 4, 0);
-	lv_obj_set_style_pad_top(status_label, 14, 0);
+	status_label = settingsrow_line(container, "");
 
 	// The same row as the Wi-Fi transfer page: the notice says what is missing,
 	// the Wi-Fi settings row leads to where it gets fixed.

@@ -89,7 +89,6 @@
 #include "src/gui/shell/volume_overlay.h"
 #include "src/gui/wireless/wifisettings.h"
 #include "src/gui/wireless/wifitransfer.h"
-#include "src/gui/wireless/wireless.h"
 #include "src/system/bluetooth/bluetooth.h"
 #include "src/system/device/system.h"
 #include "src/system/device/usb.h"
@@ -570,7 +569,6 @@ void gui_init(gui_config_t *cfg) {
 	lyricsearch_screen = lv_obj_create(NULL);
 	queue_screen = lv_obj_create(NULL);
 	details_screen = lv_obj_create(NULL);
-	wireless_screen = lv_obj_create(NULL);
 	streaming_screen = lv_obj_create(NULL);
 	radiopage_screen = lv_obj_create(NULL);
 	dacpage_screen = lv_obj_create(NULL);
@@ -629,7 +627,6 @@ void gui_init(gui_config_t *cfg) {
 	btaudio_init(cfg);			 // before btsettings: its gear points at this page
 	btreceiverpage_init(cfg);	 // likewise, for the button beside the gear
 	btsettings_init(cfg);
-	wireless_init(cfg);
 
 	// streaming section: three services that are not implemented yet, so the
 	// page exists and is walkable but its tiles say so when tapped.
@@ -698,7 +695,7 @@ void gui_init(gui_config_t *cfg) {
 		// player, so dragging it sideways to go back into the player would be
 		// one gesture doing two contradictory things. The back swipe is the
 		// only way out of it.
-		medialist_tracks_screen, medialist_albums_screen, audiobooks_screen, wireless_screen,
+		medialist_tracks_screen, medialist_albums_screen, audiobooks_screen,
 		streaming_screen,		 radiopage_screen,	radiolist_screen,	radiosearch_screen,
 		morepage_screen, statspage_screen, statslist_screen,
 	};
@@ -717,7 +714,6 @@ void gui_init(gui_config_t *cfg) {
 		medialist_screen,  medialist_tracks_screen, medialist_albums_screen, audiobooks_screen, audiobooksettings_screen,
 		queue_screen,	  chapters_screen,		 details_screen,   audiobookcontrols_screen,
 		lyricsearch_screen,
-		wireless_screen,
 		wifisettings_screen,
 		btsettings_screen, btaudio_screen,	 airpodspage_screen, airplay_screen,   streaming_screen,
 		radiopage_screen,  radiolist_screen, radiosearch_screen,

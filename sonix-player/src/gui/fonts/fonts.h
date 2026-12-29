@@ -67,6 +67,7 @@ const lv_font_t *fonts_metro(bool title);
 const lv_font_t *fonts_metro_fit(void);
 // The music page's heading, 130px.
 const lv_font_t *fonts_metro_heading(void);
+const lv_font_t *fonts_metro_heading_least(void); // for a long word with buttons beside it
 // The lock screen's clock.
 #define FONTS_METRO_CLOCK_PX 110
 const lv_font_t *fonts_metro_clock(void);

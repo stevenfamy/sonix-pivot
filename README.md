@@ -59,6 +59,10 @@ with Microsoft or HiBy.
   cards or arrows, the value in grey under its name, square switches and sliders,
   and choices as words with the chosen one lit. Date and time has one
   **automatic** switch instead of two tabs.
+- **wireless** has six words: **wi-fi**, **bluetooth**, **airplay**, **transfer**,
+  **sonixlink** and **dlna**. Tap one or swipe between them; each shows its switch,
+  and its networks or devices, right there. Holding one of their tiles in the quick
+  panel opens that word.
 - **Pop-ups** are blocks: menus are separate flat squares with the chosen one in
   the accent colour, and questions and notices are a band across the screen with
   square buttons.
@@ -70,8 +74,8 @@ with Microsoft or HiBy.
   Wi-Fi and Bluetooth while they are on (faded until something is connected),
   play or pause, and the battery as a percentage with a bolt while it charges.
   The volume shows in the pop-up of the volume keys, now on every page.
-- **Back**: one big ring in the top left corner of every page, the same as on Now
-  Playing. Pulling down from it opens the quick panel too.
+- **Back**: one big ring in the top left corner, the same as on Now Playing; on
+  music, stats, wireless and settings the big heading does it instead. Pulling down from it opens the quick panel too.
 - **Lock screen**, also after funeOS (Settings > Screen > Screensaver): a large
   clock over a photo of the artist, with the cover, title, artist and album at
   the bottom and, for songs with timed lyrics, the line being sung. Without a

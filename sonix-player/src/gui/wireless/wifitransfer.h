@@ -1,6 +1,8 @@
 #ifndef GUI_WIFITRANSFER_H
 #define GUI_WIFITRANSFER_H
 
+#include <stdbool.h>
+
 #include "src/gui/shell/gui.h"
 
 #include "lvgl/lvgl.h"
@@ -20,7 +22,11 @@ void wifitransfer_page_init(gui_config_t *cfg);
 // Opens the page with the server starting, as if its switch had been turned on
 // there: the control centre's button. The caller has checked that the server
 // is available and the Wi-Fi connected.
-void wifitransfer_page_open_started(void);
+void wifitransfer_page_open_started(bool from_player);
+
+// Another word of the Wireless page is wanted. True when this one is on show and
+// serving: it has asked first, and goes to `to` itself on a yes.
+bool wifitransfer_page_hold(lv_obj_t *to);
 
 // Stops the server and turns the page's switch off, wherever the page is.
 void wifitransfer_page_stop(void);

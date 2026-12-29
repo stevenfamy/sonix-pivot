@@ -32,6 +32,7 @@
 #include "src/gui/shell/switcher.h"
 #include "src/gui/shell/topbar.h"
 #include "src/gui/wireless/wifisettings.h"
+#include "src/gui/wireless/wireless.h"
 #include "src/system/remote/airplay.h"
 #include "src/system/audio/alsa-controls.h"
 #include "src/system/audio/audio.h"
@@ -1507,7 +1508,7 @@ static void wifi_transfer_clicked_cb(lv_event_t *e) {
 	if (from_player) {
 		player_sheet_close(false);
 	}
-	wifitransfer_page_open_started();
+	wifitransfer_page_open_started(from_player);
 	if (from_player) {
 		switcher_set_player_return(wifitransfer_screen);
 	}
@@ -1574,9 +1575,11 @@ static void open_page(lv_obj_t *screen) {
 	if (screen == lv_screen_active()) {
 		return; // already there: switching would record a step nobody took
 	}
-	switch_screen(screen);
 	if (from_player) {
+		switch_screen(screen);
 		switcher_set_player_return(screen);
+	} else {
+		wireless_open(screen);
 	}
 }
 

@@ -22,7 +22,7 @@
 #include "src/gui/streaming/streaming.h"
 #include "src/gui/streaming/podcastpage.h"
 #include "src/gui/streaming/radiopage.h"
-#include "src/gui/wireless/wireless.h"
+#include "src/gui/wireless/wifisettings.h"
 
 lv_obj_t *morepage_screen;
 
@@ -43,7 +43,7 @@ static const tile_choice_t tiles[] = {
 	{"stopwatch", {"stopwatch", &icon_menu_stopwatch, &stopwatch_screen, NULL}},
 	{"music", {"music", &icon_menu_music, NULL, music_open}},
 	{"stats", {"stats", &icon_menu_stats, &statspage_screen, NULL}},
-	{"wireless", {"wireless", &icon_menu_wireless, &wireless_screen, NULL}},
+	{"wireless", {"wireless", &icon_menu_wireless, &wifisettings_screen, NULL}},
 	{"radio", {"radio", &icon_menu_radio, &radiopage_screen, NULL}, false, true},
 	{"podcasts", {"podcasts", &icon_menu_podcast, &podcast_screen, NULL}, false, true},
 };

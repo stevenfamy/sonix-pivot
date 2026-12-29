@@ -15,6 +15,7 @@
 #include "src/gui/shell/switcher.h"
 #include "src/gui/shell/theme.h"
 #include "src/gui/wireless/wifisettings.h"
+#include "src/gui/wireless/wireless.h"
 #include "src/system/audio/audio.h"
 #include "src/system/core/lang.h"
 #include "src/system/library/library.h"
@@ -320,13 +321,20 @@ static void toggle_changed_cb(lv_event_t *e) {
 // leaving
 // ---------------------------------------------------------------------------
 
+static lv_obj_t *leave_to; // another word of the page, NULL for back
+
 // Deferred by one turn of the event loop. Calling back_btn_cb() straight from
 // here runs it inside the confirmation dialog's own handler, and the screen
 // change is then undone as the dialog finishes closing over it, which makes
 // confirming a no-op.
 static void leave_async(void *user) {
 	(void)user;
-	back_btn_cb(NULL); // the guard lets it through now
+	// The guard lets it through now.
+	if (leave_to) {
+		wireless_open(leave_to);
+	} else {
+		back_btn_cb(NULL);
+	}
 	leaving = false;
 }
 
@@ -341,14 +349,21 @@ static void confirm_leave_cb(void *user) {
 
 // The chevron, while the server is up. Leaving the page takes the server with
 // it, so an upload in progress dies: ask first.
-static bool back_guard(void) {
+static bool ask_to_leave(lv_obj_t *to) {
 	if (leaving || !switch_is_on()) {
 		return false;
 	}
+	leave_to = to;
 
 	confirm_show("wifitransfer_leave_transfer", "wifitransfer_off_confirm_note", "wifitransfer_turn_off",
 				 confirm_leave_cb, NULL);
 	return true;
+}
+
+static bool back_guard(void) { return ask_to_leave(NULL); }
+
+bool wifitransfer_page_hold(lv_obj_t *to) {
+	return lv_screen_active() == wifitransfer_screen && ask_to_leave(to);
 }
 
 // ---------------------------------------------------------------------------
@@ -438,15 +453,17 @@ static void screen_unloaded_cb(lv_event_t *e) {
 	wifi_set_status_poll_slow(false);
 }
 
-void wifitransfer_page_open_started(void) {
+void wifitransfer_page_open_started(bool from_player) {
 	if (!wifitransfer_screen) {
 		return;
 	}
 	start_on_load = true;
 	if (lv_screen_active() == wifitransfer_screen) {
 		lv_obj_send_event(wifitransfer_screen, LV_EVENT_SCREEN_LOADED, NULL);
+	} else if (from_player) {
+		switch_screen(wifitransfer_screen); // the page under the player is a step of its own
 	} else {
-		switch_screen(wifitransfer_screen);
+		wireless_open(wifitransfer_screen);
 	}
 }
 
@@ -461,7 +478,7 @@ void wifitransfer_page_stop(void) {
 
 static void wifi_row_cb(lv_event_t *e) {
 	(void)e;
-	switch_screen(wifisettings_screen);
+	wireless_open(wifisettings_screen);
 }
 
 // The address is painted in the accent colour once, when the page is built, so
@@ -476,28 +493,20 @@ static void refresh_accent(void) {
 // ---------------------------------------------------------------------------
 
 void wifitransfer_page_init(gui_config_t *cfg) {
-	lv_obj_t *container = settingsrow_page(wifitransfer_screen, cfg, "transfer");
+	lv_obj_t *container = wireless_body(cfg, wifitransfer_screen);
 
 	settingsrow_toggle(container, "wifitransfer_title", &toggle, toggle_changed_cb);
 
-	status_label = lv_label_create(container);
-	lv_obj_set_width(status_label, lv_pct(100));
-	lv_label_set_long_mode(status_label, LV_LABEL_LONG_WRAP);
-	lv_obj_add_style(status_label, &theme_style_text, 0);
-	lv_obj_set_style_text_font(status_label, fonts_metro_line(), 0);
-	lv_obj_set_style_text_align(status_label, LV_TEXT_ALIGN_CENTER, 0);
-	lv_obj_set_style_pad_hor(status_label, 4, 0);
-	lv_obj_set_style_pad_top(status_label, 14, 0);
+	status_label = settingsrow_line(container, "");
 
-	// The address, which is the whole point of the page: big, centred, and in
+	// The address, which is the whole point of the page: big, and in
 	// the accent colour, the way the stock page prints it in blue.
 	url_label = lv_label_create(container);
 	lv_obj_set_width(url_label, lv_pct(100));
 	lv_label_set_long_mode(url_label, LV_LABEL_LONG_WRAP);
 	lv_obj_add_style(url_label, &theme_style_text, 0);
-	lv_obj_set_style_text_font(url_label, &font_ui_32, 0);
+	lv_obj_set_style_text_font(url_label, fonts_metro_row(), 0);
 	lv_obj_set_style_text_color(url_label, theme()->accent, 0);
-	lv_obj_set_style_text_align(url_label, LV_TEXT_ALIGN_CENTER, 0);
 	lv_obj_set_style_pad_ver(url_label, 16, 0);
 
 	// The address, quieter and under the name: a fallback, not a second offer.
@@ -505,8 +514,7 @@ void wifitransfer_page_init(gui_config_t *cfg) {
 	lv_obj_set_width(addr_label, lv_pct(100));
 	lv_label_set_long_mode(addr_label, LV_LABEL_LONG_WRAP);
 	lv_obj_add_style(addr_label, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(addr_label, &font_ui_20, 0);
-	lv_obj_set_style_text_align(addr_label, LV_TEXT_ALIGN_CENTER, 0);
+	lv_obj_set_style_text_font(addr_label, fonts_metro_line(), 0);
 	lv_obj_set_style_pad_bottom(addr_label, 14, 0);
 	hide(addr_label);
 
@@ -514,17 +522,13 @@ void wifitransfer_page_init(gui_config_t *cfg) {
 	lv_obj_set_width(warn1_label, lv_pct(100));
 	lv_label_set_long_mode(warn1_label, LV_LABEL_LONG_WRAP);
 	lv_obj_add_style(warn1_label, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(warn1_label, &font_ui_20, 0);
-	lv_obj_set_style_text_align(warn1_label, LV_TEXT_ALIGN_CENTER, 0);
-	lv_obj_set_style_pad_hor(warn1_label, 4, 0);
+	lv_obj_set_style_text_font(warn1_label, fonts_metro_line(), 0);
 
 	warn2_label = lv_label_create(container);
 	lv_obj_set_width(warn2_label, lv_pct(100));
 	lv_label_set_long_mode(warn2_label, LV_LABEL_LONG_WRAP);
 	lv_obj_add_style(warn2_label, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(warn2_label, &font_ui_20, 0);
-	lv_obj_set_style_text_align(warn2_label, LV_TEXT_ALIGN_CENTER, 0);
-	lv_obj_set_style_pad_hor(warn2_label, 4, 0);
+	lv_obj_set_style_text_font(warn2_label, fonts_metro_line(), 0);
 	lv_obj_set_style_pad_top(warn2_label, 8, 0);
 
 	// The way out of the "no Wi-Fi" state, which is the only actionable thing

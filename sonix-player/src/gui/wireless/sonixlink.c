@@ -10,7 +10,6 @@
 
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/shell/gui.h"
-#include "src/gui/shell/icons.h"
 #include "src/gui/library/medialist.h"
 #include "src/gui/library/playlistpage.h"
 #include "src/gui/settings/musicsettings.h"
@@ -18,10 +17,10 @@
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/nowplaying/trackmenu.h"
 #include "src/gui/shell/settingsrow.h"
-#include "src/gui/shell/switcher.h"
 #include "src/gui/shell/theme.h"
 #include "src/gui/wireless/wifisettings.h"
 #include "src/gui/bluetooth/btsettings.h"
+#include "src/gui/wireless/wireless.h"
 #include "src/system/audio/alsa-controls.h"
 #include "src/system/audio/audio.h"
 #include "src/system/bluetooth/bluetooth.h"
@@ -49,7 +48,6 @@ lv_obj_t *sonixlink_screen;
 static const char *sd_root;
 
 static lv_obj_t *toggle;
-static lv_obj_t *glyph;
 static lv_obj_t *status_label;
 // Shown while neither link is up: Wi-Fi and Bluetooth side by side, each
 // leading to its own page.
@@ -906,12 +904,12 @@ static void screen_unloaded_cb(lv_event_t *e) {
 
 static void wifi_row_cb(lv_event_t *e) {
 	(void)e;
-	switch_screen(wifisettings_screen);
+	wireless_open(wifisettings_screen);
 }
 
 static void bluetooth_row_cb(lv_event_t *e) {
 	(void)e;
-	switch_screen(btsettings_screen);
+	wireless_open(btsettings_screen);
 }
 
 // ---------------------------------------------------------------------------
@@ -920,22 +918,11 @@ void sonixlink_page_init(gui_config_t *cfg) {
 	sd_root = cfg->sd_root_path;
 	sonixlink_set_card_root(sd_root);
 
-	lv_obj_t *container = settingsrow_page(sonixlink_screen, cfg, "sonixlink");
+	lv_obj_t *container = wireless_body(cfg, sonixlink_screen);
 
 	settingsrow_toggle(container, "sonixlink", &toggle, toggle_changed_cb);
 
-	glyph = lv_image_create(container);
-	lv_image_set_src(glyph, &icon_sonixlink_page);
-	lv_obj_set_style_margin_top(glyph, 40, 0);
-
-	status_label = lv_label_create(container);
-	lv_obj_set_width(status_label, lv_pct(100));
-	lv_label_set_long_mode(status_label, LV_LABEL_LONG_WRAP);
-	lv_obj_add_style(status_label, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(status_label, fonts_metro_line(), 0);
-	lv_obj_set_style_text_align(status_label, LV_TEXT_ALIGN_CENTER, 0);
-	lv_obj_set_style_pad_hor(status_label, 4, 0);
-	lv_obj_set_style_margin_top(status_label, 20, 0);
+	status_label = settingsrow_line(container, "");
 
 	// The notice says what is missing; these lead to where it is fixed. Two
 	// halves of one row, since either link will do.

@@ -81,3 +81,22 @@ look. `dialog.c` holds it, and every pop-up is built from it.
 - The volume bar, the power-off sliders, the ebook reader's menu, the game menu,
   text fields and buttons on full pages (scan, first start, podcasts) lost their
   rounded corners with it. The keys of the keyboard keep their colours.
+
+## Wireless
+
+Added on request after the pop-ups, from a mockup: the page of six tiles, each
+leading to a page of its own, became one page like the settings.
+
+- The heading "wireless" is the way back, and wi-fi, bluetooth, airplay,
+  transfer, sonixlink and dlna are the words under it. `wireless.c` holds the
+  heading; each word keeps its own screen and file.
+- Buttons stand beside the heading: search on wi-fi; search, receiver and audio
+  options on bluetooth. So the heading is smaller than that of the settings, and
+  the same size on all six.
+- A network or device is its name with its state in grey under it, the one in use
+  in the accent colour. The large pictures on airplay, sonixlink and dlna are gone.
+- While files are being shared, changing the word asks first, as going back does,
+  since leaving transfer stops it.
+- Pages further in (password, network details, bluetooth audio) keep the ring.
+- Holding a saved network or a paired device opened its menu and, on letting go,
+  connected to it too. It only opens the menu now.
