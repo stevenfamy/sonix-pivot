@@ -3,6 +3,7 @@
 
 #include "src/gui/nowplaying/cover.h"
 #include "src/gui/shell/gui.h"
+#include "src/system/playback/device_state.h"
 #include "src/system/library/library.h"
 #include "src/system/streaming/podcast.h" // podcast_feed_t
 
@@ -109,13 +110,19 @@ void player_restore_index(library_index_t *ix, int start_index, const char *cons
 void player_restore_list(const char *const *list, int count, int start_index, bool custom, const char *filepath,
 						 double position);
 
-// The loaded track's artwork, already decoded and scaled by the player: the
-// cover itself, and the blurred copy the controls are drawn on. NULL when the
-// track has no artwork (or its decode has not landed yet). Borrowed, not
+// Whose photo goes with what is playing; "" for nobody's: a radio, a book, or
+// the setting off.
+const char *player_photo_artist(const device_state_t *state);
+
+// The words being sung now, "" in a pause. False, with none, when the song has
+// no timed ones.
+bool player_lyric_now(char *out, size_t size);
+
+// The loaded track's artwork, already decoded and scaled by the player. NULL when
+// the track has no artwork (or its decode has not landed yet). Borrowed, not
 // owned -- the player frees these at the next track change, so nothing may
 // keep them across one.
 const lv_image_dsc_t *player_cover_image(void);
-const lv_image_dsc_t *player_backdrop_image(void);
 unsigned player_cover_revision(void);
 // Render the cassette sticker from the current cover, including its clipped corners.
 bool player_cassette_label(int w, int h, bool blur, cover_image_t *out);

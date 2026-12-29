@@ -316,7 +316,7 @@ static void build_screen_page(gui_config_t *cfg) {
 	settingsrow_toggle_pills(container, "screensaver", screensaver_toggle_cb, &screensaver_switch,
 							 &screensaver_pills);
 	screensaver_album_pill =
-		settingsrow_pill(screensaver_pills, "screensaver_source_album", SCREENSAVER_SOURCE_ALBUM, screensaver_source_cb);
+		settingsrow_pill(screensaver_pills, "queue_now_playing", SCREENSAVER_SOURCE_ALBUM, screensaver_source_cb);
 	screensaver_images_pill =
 		settingsrow_pill(screensaver_pills, "screensaver_source_images", SCREENSAVER_SOURCE_IMAGES, screensaver_source_cb);
 	screensaver_refresh();

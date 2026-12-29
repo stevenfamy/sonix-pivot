@@ -184,7 +184,7 @@ This is everything Sonix Player can do today, on both the **R1** and the **R3 Pr
 - **Metro** look: black pages, large lowercase words, a big back ring in the corner, and six accent colours.
 - **Text size** normal or large, and **rounded corners**.
 - **Brightness** down to 1%, **screen-off time**, **double tap to wake**, and **rotate the screen** by 180°.
-- **Screensaver** - shows the cover of what is playing, or pictures from the `Screensaver` folder.
+- **Screensaver** - the lock screen: a large clock, what is playing and the line being sung, over a photo of the artist, the cover, or pictures from the `Screensaver` folder. Swipe up to unlock.
   > Pictures must be JPEG (not progressive), portrait, and no larger than 480x720 on the R3 Pro II or 480x800 on the R1.
 - **Boot logo** - the default one follows your accent colour, or pick your own picture.
   > Put JPEG or PNG pictures in the `Bootlogo` folder. They are cropped to fill the screen.

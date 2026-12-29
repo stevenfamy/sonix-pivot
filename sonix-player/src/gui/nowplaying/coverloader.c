@@ -30,9 +30,8 @@ typedef struct {
 static slot_t slots[COVERLOADER_SLOTS];
 
 // One file, two pictures out of a single decode: the player's cover and its
-// blurred backdrop, or the screensaver's photograph and the blurred block over
-// its lower part. Same shape and same generation discipline as the slots; the
-// only difference between the two is which loader turns the file into the pair.
+// blurred backdrop. Or just the first of them, the lock screen's photograph. Same
+// shape and same generation discipline as the slots.
 typedef struct {
 	char path[512];
 	int first_w, first_h;
@@ -51,9 +50,6 @@ typedef struct {
 	cover_image_t preview;
 	cover_image_t preview_backdrop;
 } dual_job_t;
-
-typedef bool (*dual_loader_t)(const char *path, int w, int h, cover_image_t *first_out, int second_w,
-							  int second_h, cover_image_t *second_out);
 
 // The "what is it" job: the same newest-wins discipline as the others, with
 // one number for an answer instead of two pictures.
@@ -172,7 +168,7 @@ static int next_pending(void) {
 // this thread no longer owns is undefined behaviour, and on glibc it clears
 // the futex word: whatever the other thread was holding is released under it,
 // and from that moment the mutex excludes nothing.
-static void run_dual_job(dual_job_t *job, dual_loader_t load) {
+static void run_dual_job(dual_job_t *job) {
 	char path[sizeof(job->path)];
 	memcpy(path, job->path, sizeof(path));
 	int fw = job->first_w, fh = job->first_h;
@@ -199,7 +195,8 @@ static void run_dual_job(dual_job_t *job, dual_loader_t load) {
 		found = cover_load_player_images_progressive(path, fw, fh, &first, sw, sh, &second,
 													 preview_from_cover, &request);
 	} else {
-		found = load(path, fw, fh, &first, sw, sh, &second);
+		found = cover_load_lock_picture(path, false, fw, fh, &first);
+		memset(&second, 0, sizeof(second));
 	}
 
 	pthread_mutex_lock(&lock);
@@ -327,7 +324,7 @@ static void *worker(void *arg) {
 		// The player's artwork is the picture the user is actually looking
 		// at; it goes before any list thumbnail.
 		if (player_job.pending && !player_job.running) {
-			run_dual_job(&player_job, NULL); // returns unlocked
+			run_dual_job(&player_job); // returns unlocked
 			continue;
 		}
 
@@ -335,11 +332,11 @@ static void *worker(void *arg) {
 		if (index < 0 && saver_job.pending && !saver_job.running) {
 			// It is a picture for a screen that is off, and nothing on screen is
 			// waiting for it.
-			run_dual_job(&saver_job, cover_load_screensaver_images); // returns unlocked
+			run_dual_job(&saver_job); // returns unlocked
 			continue;
 		}
 		if (index < 0 && album_preload.pending) {
-			run_dual_job(&album_preload, NULL); // returns unlocked
+			run_dual_job(&album_preload); // returns unlocked
 			continue;
 		}
 		if (index < 0 && prefetch_job.pending) {
@@ -788,18 +785,19 @@ void coverloader_cancel_album_prefetch(void) {
 	pthread_mutex_unlock(&lock);
 }
 
-void coverloader_request_screensaver(const char *path, int w, int h, int strip_w, int strip_h) {
+void coverloader_request_screensaver(const char *path, int w, int h) {
 	if (!path) {
 		return;
 	}
 	pthread_mutex_lock(&lock);
 	dual_discard(&saver_job);
-	dual_queue(&saver_job, path, w, h, strip_w, strip_h);
+	dual_queue(&saver_job, path, w, h, 0, 0);
 	pthread_mutex_unlock(&lock);
 }
 
-bool coverloader_take_screensaver(cover_image_t *image, cover_image_t *strip, bool *finished) {
-	return dual_take(&saver_job, image, strip, finished);
+bool coverloader_take_screensaver(cover_image_t *image, bool *finished) {
+	cover_image_t none;
+	return dual_take(&saver_job, image, &none, finished);
 }
 
 void coverloader_release_screensaver(void) {

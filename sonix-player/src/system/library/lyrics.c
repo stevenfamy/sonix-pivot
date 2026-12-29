@@ -445,3 +445,21 @@ int lyrics_line_at(const lyrics_t *lyrics, int32_t ms) {
 	}
 	return lo;
 }
+
+const char *lyrics_words(const char *text, bool strip_prefix) {
+	if (strip_prefix && strncmp(text, "v1:", 3) == 0) {
+		text += 3;
+		if (*text == ' ') {
+			text++;
+		}
+	}
+	return text;
+}
+
+const char *lyrics_text_at(const lyrics_t *lyrics, int32_t ms, bool strip_prefix) {
+	if (!lyrics->synced || lyrics->count == 0) {
+		return NULL;
+	}
+	int line = lyrics_line_at(lyrics, ms);
+	return line < 0 ? "" : lyrics_words(lyrics->lines[line].text, strip_prefix);
+}

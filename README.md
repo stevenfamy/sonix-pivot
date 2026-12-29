@@ -58,6 +58,11 @@ with Microsoft or HiBy.
   The volume shows in the pop-up of the volume keys, now on every page.
 - **Back**: one big ring in the top left corner of every page, the same as on Now
   Playing. Pulling down from it opens the quick panel too.
+- **Lock screen**, also after funeOS (Settings > Screen > Screensaver): a large
+  clock over a photo of the artist, with the cover, title, artist and album at
+  the bottom and, for songs with timed lyrics, the line being sung. Without a
+  photo the cover fills the screen; your own pictures work too. Swipe up to
+  unlock.
 - **Quick panel** (pull down from the status bar), also after funeOS:
   the buttons chosen in Settings > Control centre as flat square tiles over the
   dimmed page, all of them at once. White is on, grey is off; tap to switch,

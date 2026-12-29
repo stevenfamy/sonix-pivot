@@ -718,9 +718,32 @@ static bool pack_rgb565(const uint8_t *rgb, int w, int h, cover_image_t *out) {
 	return true;
 }
 
+// How a picture is darkened for the text that goes over it.
+typedef enum {
+	SHADE_NONE,
+	SHADE_ALL,	// evenly, for text anywhere
+	SHADE_LOCK, // the lock screen's: a little behind the clock, a lot behind the words
+} shade_t;
+
+// What is left of the light in row `y` of `h`, in 256ths.
+static int shade_at(shade_t shade, int y, int h) {
+	if (shade == SHADE_ALL) {
+		return 256 * PHOTO_BRIGHTNESS_PCT / 100;
+	}
+	// Between these rows, straight from one to the next.
+	const int rows[] = {0, 110, 260, h - 430, h - 240, h};
+	const int light[] = {160, 170, 256, 256, 70, 26};
+	for (int i = 1; i < 6; i++) {
+		if (y < rows[i] && rows[i] > rows[i - 1]) {
+			return light[i - 1] + (light[i] - light[i - 1]) * (y - rows[i - 1]) / (rows[i] - rows[i - 1]);
+		}
+	}
+	return light[5];
+}
+
 // Builds the visible picture: COVER_FIT_COVER crops to the box's aspect ratio,
 // anything else fits the whole image inside the box.
-static bool make_scaled(const raw_image_t *src, int box_w, int box_h, cover_fit_t fit, bool dimmed, cover_image_t *out) {
+static bool make_scaled(const raw_image_t *src, int box_w, int box_h, cover_fit_t fit, shade_t shade, cover_image_t *out) {
 	memset(out, 0, sizeof(*out));
 	if (box_w < 1 || box_h < 1)
 		return false;
@@ -758,9 +781,13 @@ static bool make_scaled(const raw_image_t *src, int box_w, int box_h, cover_fit_
 		return false;
 
 	bool ok;
-	if (dimmed) {
-		for (int i = 0; i < dst_w * dst_h * 3; i++) {
-			rgb[i] = (uint8_t)(rgb[i] * PHOTO_BRIGHTNESS_PCT / 100);
+	if (shade != SHADE_NONE) {
+		uint8_t *p = rgb;
+		for (int y = 0; y < dst_h; y++) {
+			int light = shade_at(shade, y, dst_h);
+			for (int i = 0; i < dst_w * 3; i++, p++) {
+				*p = (uint8_t)(*p * light / 256);
+			}
 		}
 		ok = pack_rgb565_dithered(rgb, dst_w, dst_h, out); // few shades are left to a dark picture
 	} else {
@@ -773,18 +800,12 @@ static bool make_scaled(const raw_image_t *src, int box_w, int box_h, cover_fit_
 // Builds the blurred, dimmed copy that sits behind the page.
 // The blur is a shrink, box-blur passes, then an interpolated stretch: visually
 // a soft gaussian-like smear for a few hundred kilobytes of work.
-static bool make_backdrop(const raw_image_t *src, int box_w, int box_h, bool from_bottom,
-						  int blur_radius, cover_image_t *out) {
+static bool make_backdrop(const raw_image_t *src, int box_w, int box_h, int blur_radius, cover_image_t *out) {
 	memset(out, 0, sizeof(*out));
 	if (box_w < 1 || box_h < 1)
 		return false;
 
 	crop_t crop = crop_to_aspect(src->w, src->h, box_w, box_h);
-	if (from_bottom) {
-		crop.y = src->h - crop.h; // the band the block will be drawn over
-		if (crop.y < 0)
-			crop.y = 0;
-	}
 
 	int small_w = box_w / BACKDROP_SCALE_DIVISOR;
 	int small_h = box_h / BACKDROP_SCALE_DIVISOR;
@@ -1255,7 +1276,7 @@ bool cover_preview_reflection(const cover_image_t *src, int backdrop_w, int back
 	int h = LV_MAX(2, (int)((int64_t)backdrop_h * REFLECTION_EDGE / edge));
 	// Match the full backdrop's blur after this smaller image is stretched.
 	int blur_radius = LV_MAX(1, (BACKDROP_BLUR_RADIUS * LV_MAX(w, h) + edge / 2) / edge);
-	bool ok = make_backdrop(&raw, w, h, false, blur_radius, out);
+	bool ok = make_backdrop(&raw, w, h, blur_radius, out);
 	raw_free(&raw);
 	return ok;
 }
@@ -1361,13 +1382,7 @@ typedef struct {
 	int h;
 	cover_fit_t fit;
 	bool backdrop; // build the blurred copy instead of a plain scale
-	// The backdrop comes from the BOTTOM band of the source instead of a
-	// centred crop of it. What the screensaver's
-	// full-screen picture wants: there the blurred block sits over the picture
-	// itself, so it has to be a blurred continuation of the part it covers --
-	// a mirrored centre crop would read as a different photograph.
-	bool from_bottom;
-	bool dimmed; // a plain scale, darkened for text to go over
+	shade_t shade; // of a plain scale
 	bool quiet; // a background batch reports its totals
 	cover_player_ready_cb_t ready;
 	void *ready_ctx;
@@ -1409,10 +1424,9 @@ static bool build_images(const uint8_t *data, size_t size, const image_request_t
 	for (int i = 0; i < n; i++) {
 		bool ok;
 		if (reqs[i].backdrop) {
-			ok = make_backdrop(&raw, reqs[i].w, reqs[i].h, reqs[i].from_bottom,
-							   BACKDROP_BLUR_RADIUS, &outs[i]);
+			ok = make_backdrop(&raw, reqs[i].w, reqs[i].h, BACKDROP_BLUR_RADIUS, &outs[i]);
 		} else {
-			ok = make_scaled(&raw, reqs[i].w, reqs[i].h, reqs[i].fit, reqs[i].dimmed, &outs[i]);
+			ok = make_scaled(&raw, reqs[i].w, reqs[i].h, reqs[i].fit, reqs[i].shade, &outs[i]);
 		}
 		if (i == 0) {
 			first_ok = ok;
@@ -1613,8 +1627,13 @@ bool cover_load_image_file(const char *path, int box_w, int box_h, cover_fit_t f
 }
 
 bool cover_load_photo_backdrop(const char *path, int w, int h, cover_image_t *out) {
-	image_request_t req = {.w = w, .h = h, .fit = COVER_FIT_COVER, .dimmed = true};
+	image_request_t req = {.w = w, .h = h, .fit = COVER_FIT_COVER, .shade = SHADE_ALL};
 	return load_file(path, &req, out);
+}
+
+bool cover_load_lock_picture(const char *path, bool is_track, int w, int h, cover_image_t *out) {
+	image_request_t req = {.w = w, .h = h, .fit = COVER_FIT_COVER, .shade = SHADE_LOCK};
+	return is_track ? build_from_sources(path, false, &req, 1, out) == COVER_BUILD_OK : load_file(path, &req, out);
 }
 
 // A picture that is already in memory. The EPUB shelf is the caller: a book's
@@ -1633,58 +1652,6 @@ bool cover_load_image_memory(const void *data, size_t size, int box_w, int box_h
 
 	image_request_t req = {.w = box_w, .h = box_h, .fit = fit, .backdrop = false};
 	return build_images_safely((const uint8_t *)data, size, &req, 1, out);
-}
-
-bool cover_load_screensaver_images(const char *path, int w, int h, cover_image_t *image_out, int strip_w,
-								  int strip_h, cover_image_t *strip_out) {
-	if (image_out)
-		memset(image_out, 0, sizeof(*image_out));
-	if (strip_out)
-		memset(strip_out, 0, sizeof(*strip_out));
-	if (!path || !path[0] || !image_out || !strip_out)
-		return false;
-
-	FILE *f = fopen(path, "rb");
-	if (!f)
-		return false;
-	fseek(f, 0, SEEK_END);
-	long size = ftell(f);
-	fseek(f, 0, SEEK_SET);
-	if (size <= 0 || (size_t)size > ALBUMART_MAX_BYTES) {
-		fclose(f);
-		return false;
-	}
-	uint8_t *data = malloc((size_t)size);
-	if (!data) {
-		fclose(f);
-		return false;
-	}
-	size_t got = fread(data, 1, (size_t)size, f);
-	fclose(f);
-	if (got != (size_t)size) {
-		free(data);
-		return false;
-	}
-
-	// One decode, two pictures, as on the player screen -- except that the
-	// blurred one comes from the bottom of the same photograph rather than from
-	// the middle of it.
-	image_request_t reqs[2] = {
-		{.w = w, .h = h, .fit = COVER_FIT_COVER, .backdrop = false, .from_bottom = false},
-		{.w = strip_w, .h = strip_h, .fit = COVER_FIT_COVER, .backdrop = true, .from_bottom = true},
-	};
-	cover_image_t results[2];
-	bool ok = build_images_safely(data, got, reqs, 2, results);
-	free(data);
-
-	if (!ok) {
-		cover_free(&results[0]);
-		cover_free(&results[1]);
-		return false;
-	}
-	*image_out = results[0];
-	*strip_out = results[1];
-	return true;
 }
 
 // The size, with four kilobytes from each end folded in. Not the whole picture:
@@ -1754,7 +1721,7 @@ static bool backdrop_from_cover(const cover_image_t *cover, int box_w, int box_h
 		memset(out, 0, sizeof(*out));
 		return false;
 	}
-	bool ok = make_backdrop(&raw, box_w, box_h, false, BACKDROP_BLUR_RADIUS, out);
+	bool ok = make_backdrop(&raw, box_w, box_h, BACKDROP_BLUR_RADIUS, out);
 	raw_free(&raw);
 	return ok;
 }
@@ -1893,7 +1860,7 @@ bool cover_load_shared(const char *filepath, int player_w, int player_h, int siz
 	if (!ok) {
 		return false;
 	}
-	ok = make_scaled(&raw, size, size, COVER_FIT_COVER, false, out);
+	ok = make_scaled(&raw, size, size, COVER_FIT_COVER, SHADE_NONE, out);
 	raw_free(&raw);
 	if (ok) {
 		out->has_tone = tones.has_tone;
@@ -1910,7 +1877,7 @@ bool cover_scaled_copy(const cover_image_t *src, int size, cover_image_t *out) {
 	if (size <= 0 || !raw_from_cover(src, &raw)) {
 		return false;
 	}
-	bool ok = make_scaled(&raw, size, size, COVER_FIT_COVER, false, out);
+	bool ok = make_scaled(&raw, size, size, COVER_FIT_COVER, SHADE_NONE, out);
 	raw_free(&raw);
 	if (ok) {
 		out->has_tone = src->has_tone;
@@ -2365,7 +2332,7 @@ static bool thumb_shrink_cached(uint64_t id, int size, cover_image_t *out) {
 	}
 
 	raw_image_t raw;
-	bool ok = raw_from_cover(&big, &raw) && make_scaled(&raw, size, size, COVER_FIT_CONTAIN, false, out);
+	bool ok = raw_from_cover(&big, &raw) && make_scaled(&raw, size, size, COVER_FIT_CONTAIN, SHADE_NONE, out);
 	raw_free(&raw);
 	cover_free(&big);
 	return ok;
@@ -2479,7 +2446,7 @@ bool cover_album_tile(const char *path, int size, cover_image_t *out) {
 	}
 
 	raw_image_t raw;
-	bool ok = raw_from_cover(&album, &raw) && make_scaled(&raw, size, size, COVER_FIT_COVER, false, out);
+	bool ok = raw_from_cover(&album, &raw) && make_scaled(&raw, size, size, COVER_FIT_COVER, SHADE_NONE, out);
 	raw_free(&raw);
 	cover_free(&album);
 	return ok;

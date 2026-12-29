@@ -5,14 +5,12 @@
 
 #include "src/gui/shell/gui.h"
 
-// The screensaver: what the panel shows for a moment when it lights back up.
-// The loaded track's artwork fills the screen, and underneath it a strip of
-// the blurred cover carries the title, the artist and the time in large
-// figures. A chevron pointing up says how to get rid of it: swipe up.
+// The lock screen, after funeOS: what the panel shows when it lights back up.
+// The time in large figures over a photo of the artist, or the cover, or a
+// picture from the card; and at the bottom the cover, the title, the artist, the
+// album and the line being sung. A swipe up takes it away.
 //
-// The artwork is borrowed from the player, which has already decoded it for
-// the current track -- nothing is decoded here, so a wake stays instant.
-
+// The picture is made while the panel is dark, so a wake stays instant.
 void screensaver_init(gui_config_t *cfg);
 
 // Config-backed on/off ("screen"/"screensaver"), set from Settings > Display.
@@ -22,8 +20,7 @@ bool screensaver_get_enabled(void);
 
 // Where the picture comes from.
 //
-// Album is the artwork of what is playing, borrowed from the player and free.
-// Images is the card's own Screensaver folder, and costs a decode at every
+// Album is the photo of the artist, or the cover, of what is playing. Images is the card's own Screensaver folder, and costs a decode at every
 // wake -- which is why it is not the default and why the folder is judged
 // before the option can be chosen at all.
 typedef enum {

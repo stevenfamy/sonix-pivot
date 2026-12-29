@@ -1188,12 +1188,7 @@ static void lyrics_note_show(const char *tag) {
 static void lyrics_scroll_exec(void *obj, int32_t y) { lv_obj_scroll_to_y(obj, y, LV_ANIM_OFF); }
 
 static const char *lyrics_display_text(const char *text, bool strip_prefix) {
-	if (strip_prefix && strncmp(text, "v1:", 3) == 0) {
-		text += 3;
-		if (*text == ' ') {
-			text++;
-		}
-	}
+	text = lyrics_words(text, strip_prefix);
 	return *text ? text : " ";
 }
 
@@ -1371,6 +1366,18 @@ static void lyrics_paint_line(int index, bool lit) {
 		lv_obj_remove_local_style_prop(label, LV_STYLE_TEXT_COLOR, 0);
 	}
 	lv_obj_set_style_text_opa(label, lit ? LV_OPA_COVER : LYRICS_DIM_OPA, 0);
+}
+
+bool player_lyric_now(char *out, size_t size) {
+	device_state_t state;
+	device_state_get(&state);
+	const char *words = NULL;
+	if (lyrics_loaded && playing_local_file(&state) && strcmp(state.current_file, lyrics_path) == 0) {
+		words = lyrics_text_at(&lyrics_cur, (int32_t)(state.progress_current_secs * 1000.0),
+							   config_get_bool("player", "lyrics_strip_v1", false));
+	}
+	snprintf(out, size, "%s", words ? words : "");
+	return words != NULL;
 }
 
 static void lyrics_repaint_lit(void) { lyrics_paint_line(lyrics_lit, true); }
@@ -2300,7 +2307,7 @@ static void zune_photo_opa_exec(void *obj, int32_t opa) { lv_obj_set_style_image
 
 // Back to the blurred sleeve, and nobody's photo on the way.
 static void zune_photo_drop(void) {
-	artistphoto_cancel();
+	artistphoto_cancel(ARTISTPHOTO_PLAYER);
 	zune_photo_artist[0] = '\0';
 	zune_photo_track[0] = '\0';
 	if (!zune_photo_pic.pixels) {
@@ -2312,7 +2319,8 @@ static void zune_photo_drop(void) {
 	cover_free(&zune_photo_pic);
 }
 
-static void zune_photo_ready(cover_image_t *photo) {
+static void zune_photo_ready(cover_image_t *photo, bool of_artist) {
+	(void)of_artist; // always
 	zune_photo_pic = *photo;
 	zune_photo_pic.dsc.data = zune_photo_pic.pixels;
 	lv_image_set_src(zune_photo, &zune_photo_pic.dsc);
@@ -2327,11 +2335,15 @@ static void zune_photo_ready(cover_image_t *photo) {
 	lv_anim_start(&a);
 }
 
+const char *player_photo_artist(const device_state_t *state) {
+	return artist_photos && playing_local_file(state) ? metadata_shown_artist(&state->metadata) : "";
+}
+
 // Asks for the photo of whoever plays now. The one up stays for as long as the
 // artist does; where there is none, every track is another chance of one, since
 // Wi-Fi may have come up, or this folder may have a picture of its own.
 static void zune_photo_sync(const device_state_t *state) {
-	const char *artist = artist_photos && playing_local_file(state) ? metadata_shown_artist(&state->metadata) : "";
+	const char *artist = player_photo_artist(state);
 	bool same_artist = strcmp(artist, zune_photo_artist) == 0;
 	if (same_artist && (!artist[0] || zune_photo_pic.pixels || strcmp(state->current_file, zune_photo_track) == 0)) {
 		return;
@@ -2342,7 +2354,7 @@ static void zune_photo_sync(const device_state_t *state) {
 	snprintf(zune_photo_artist, sizeof(zune_photo_artist), "%s", artist);
 	snprintf(zune_photo_track, sizeof(zune_photo_track), "%s", state->current_file);
 	if (artist[0]) {
-		artistphoto_request(artist, state->current_file, (int)lv_obj_get_width(zune_photo), (int)lv_obj_get_height(zune_photo), zune_photo_ready);
+		artistphoto_request(ARTISTPHOTO_PLAYER, artist, state->current_file, (int)lv_obj_get_width(zune_photo), (int)lv_obj_get_height(zune_photo), zune_photo_ready);
 	}
 }
 
@@ -2772,10 +2784,6 @@ unsigned player_cover_revision(void) { return cover_revision; }
 
 bool player_cassette_label(int w, int h, bool blur, cover_image_t *out) {
 	return cover_cassette_label(&current_cover, w, h, blur, out);
-}
-
-const lv_image_dsc_t *player_backdrop_image(void) {
-	return current_backdrop.pixels ? &current_backdrop.dsc : NULL;
 }
 
 static void update_repeat_button(void);

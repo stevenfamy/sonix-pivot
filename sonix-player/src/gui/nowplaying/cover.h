@@ -60,6 +60,11 @@ bool cover_load_image_file(const char *path, int box_w, int box_h, cover_fit_t f
 // The same, filling the box and darkened: a photograph for text to go over.
 bool cover_load_photo_backdrop(const char *path, int w, int h, cover_image_t *out);
 
+// For the lock screen: filling the box at its own brightness, but for a shade
+// behind the clock at the top and a dark one behind the words at the bottom. The
+// picture at `path`, or the artwork of the track there.
+bool cover_load_lock_picture(const char *path, bool is_track, int w, int h, cover_image_t *out);
+
 // The same from bytes already in memory, for a picture that has no path of its
 // own: the cover of an EPUB, which lives inside the book's ZIP and would have
 // to be written to the card first for the call above to reach it.
@@ -113,20 +118,6 @@ bool cover_load_player_images_progressive(const char *filepath, int cover_w, int
 // track's cover later comes out of the cache. Does nothing when the track has no
 // artwork or its cover is already kept at that size. Loader thread only.
 void cover_prefetch_player(const char *filepath, int cover_w, int cover_h);
-
-// The two pictures the screensaver needs from one photograph: the picture
-// itself filling the screen, and the blurred block along the bottom that the
-// clock and the track name sit on.
-//
-// Not cover_load_player_images() with different numbers: there the blurred
-// copy is a centre crop of the artwork, while here it sits ON TOP of a picture that fills the whole screen, so it has to be the
-// bottom band of that same picture, blurred. Anything
-// else reads as a second photograph laid over the first.
-//
-// One decode feeds both. False when the file cannot be read or decoded, with
-// both outputs zeroed.
-bool cover_load_screensaver_images(const char *path, int w, int h, cover_image_t *image_out, int strip_w,
-								   int strip_h, cover_image_t *strip_out);
 
 // A lightly softened paper print with die-cut corners. A NULL source gives plain paper.
 bool cover_cassette_label(const cover_image_t *src, int w, int h, bool blur, cover_image_t *out);

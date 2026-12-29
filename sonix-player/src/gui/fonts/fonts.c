@@ -287,6 +287,11 @@ const lv_font_t *fonts_metro_number(void) {
 	return metro_face(&face, METRO_FONT_FILES, 150, &font_ui_72);
 }
 
+const lv_font_t *fonts_metro_clock(void) {
+	static lv_font_t *face;
+	return metro_face(&face, METRO_FONT_FILES, FONTS_METRO_CLOCK_PX, &font_ui_72);
+}
+
 const lv_font_t *fonts_metro_heading(void) {
 	static lv_font_t *face;
 	return metro_face(&face, METRO_FONT_FILES, 130, &font_ui_72);

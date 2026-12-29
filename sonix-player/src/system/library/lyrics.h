@@ -40,4 +40,9 @@ void lyrics_free(lyrics_t *lyrics);
 // come. -1 before the first line, and for untimed lyrics.
 int lyrics_line_at(const lyrics_t *lyrics, int32_t ms);
 
+// Its words: "" before the first line and in a pause between verses, NULL for
+// lyrics that are not timed. `strip_prefix` takes the singer's "v1:" off.
+const char *lyrics_text_at(const lyrics_t *lyrics, int32_t ms, bool strip_prefix);
+const char *lyrics_words(const char *text, bool strip_prefix);
+
 #endif /* LYRICS_H */

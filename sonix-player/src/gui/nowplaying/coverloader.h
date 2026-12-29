@@ -119,8 +119,7 @@ void coverloader_prefetch_album(const char *path, int w, int h, int bw, int bh);
 void coverloader_cancel_album_prefetch(void);
 
 // ---------------------------------------------------------------------------
-// The screensaver's photograph -- the full-screen picture and the blurred block
-// over its lower part.
+// The lock screen's photograph, from the card's Screensaver folder.
 //
 // Same job, same reason. The wake hook runs with the panel still blank and the
 // interface thread waiting, so nothing may be decoded there: the picture is
@@ -128,12 +127,12 @@ void coverloader_cancel_album_prefetch(void);
 // wake itself a pointer swap.
 // ---------------------------------------------------------------------------
 
-// Asks for `path` at w x h and its blurred strip at strip_w x strip_h. Returns
-// immediately; any earlier screensaver request is abandoned.
-void coverloader_request_screensaver(const char *path, int w, int h, int strip_w, int strip_h);
+// Asks for `path` at w x h. Returns immediately; any earlier request of this kind
+// is abandoned.
+void coverloader_request_screensaver(const char *path, int w, int h);
 
-// Collects the finished pair. `finished` goes true exactly once per request.
-bool coverloader_take_screensaver(cover_image_t *image, cover_image_t *strip, bool *finished);
+// Collects the finished picture. `finished` goes true exactly once per request.
+bool coverloader_take_screensaver(cover_image_t *image, bool *finished);
 
 // Abandons anything in flight and frees anything already decoded for it.
 void coverloader_release_screensaver(void);

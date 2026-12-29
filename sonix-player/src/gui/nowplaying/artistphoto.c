@@ -31,6 +31,7 @@
 #define PHOTO_FOLDERS_UP 2 // Artist/Album/CD 1
 
 typedef struct {
+	artistphoto_user_t user;
 	unsigned generation;
 	char artist[256];
 	char track[512];
@@ -38,18 +39,20 @@ typedef struct {
 	int w, h;
 	artistphoto_cb_t ready;
 	cover_image_t photo;
+	bool of_artist;
 } job_t;
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t wakeup = PTHREAD_COND_INITIALIZER;
 static bool started;
-static bool pending;
-static job_t next_job;
-static unsigned generation; // the latest request's; under the lock
+// One of each per user; under the lock.
+static bool pending[ARTISTPHOTO_USERS];
+static job_t next_job[ARTISTPHOTO_USERS];
+static unsigned generation[ARTISTPHOTO_USERS]; // the latest request's
 
 static bool still_wanted(const job_t *job) {
 	pthread_mutex_lock(&lock);
-	bool wanted = job->generation == generation;
+	bool wanted = job->generation == generation[job->user];
 	pthread_mutex_unlock(&lock);
 	return wanted;
 }
@@ -59,9 +62,9 @@ static bool settle(const job_t *job, int ms) {
 	struct timespec until;
 	deadline_in_ms(&until, ms);
 	pthread_mutex_lock(&lock);
-	while (job->generation == generation && pthread_cond_timedwait(&wakeup, &lock, &until) != ETIMEDOUT) {
+	while (job->generation == generation[job->user] && pthread_cond_timedwait(&wakeup, &lock, &until) != ETIMEDOUT) {
 	}
-	bool wanted = job->generation == generation;
+	bool wanted = job->generation == generation[job->user];
 	pthread_mutex_unlock(&lock);
 	return wanted;
 }
@@ -69,7 +72,11 @@ static bool settle(const job_t *job, int ms) {
 static bool wait_while_busy(void *job) { return settle(job, PHOTO_BUSY_MS); }
 
 static bool load(job_t *job, const char *path) {
-	return access(path, R_OK) == 0 && cover_load_photo_backdrop(path, job->w, job->h, &job->photo);
+	if (access(path, R_OK) != 0) {
+		return false;
+	}
+	return job->user == ARTISTPHOTO_LOCK ? cover_load_lock_picture(path, false, job->w, job->h, &job->photo)
+										 : cover_load_photo_backdrop(path, job->w, job->h, &job->photo);
 }
 
 // The user's own picture. Never from the root of the card, which is nobody's
@@ -191,7 +198,7 @@ static void deliver(void *user) {
 	job_t *job = user;
 	if (still_wanted(job)) {
 		job->photo.dsc.data = job->photo.pixels;
-		job->ready(&job->photo);
+		job->ready(&job->photo, job->of_artist);
 	} else {
 		cover_free(&job->photo);
 	}
@@ -210,14 +217,19 @@ static void *worker_main(void *arg) {
 			continue;
 		}
 		pthread_mutex_lock(&lock);
-		while (!pending) {
+		while (!pending[ARTISTPHOTO_PLAYER] && !pending[ARTISTPHOTO_LOCK]) {
 			pthread_cond_wait(&wakeup, &lock);
 		}
-		pending = false;
-		*job = next_job;
+		artistphoto_user_t user = pending[ARTISTPHOTO_PLAYER] ? ARTISTPHOTO_PLAYER : ARTISTPHOTO_LOCK;
+		pending[user] = false;
+		*job = next_job[user];
 		pthread_mutex_unlock(&lock);
 
-		if (find(job) && gui_post(deliver, job)) {
+		job->of_artist = job->artist[0] && find(job);
+		if (user == ARTISTPHOTO_LOCK && !job->of_artist && still_wanted(job)) {
+			cover_load_lock_picture(job->track, true, job->w, job->h, &job->photo);
+		}
+		if ((job->of_artist || user == ARTISTPHOTO_LOCK) && gui_post(deliver, job)) {
 			continue; // deliver() frees it
 		}
 		cover_free(&job->photo);
@@ -226,17 +238,19 @@ static void *worker_main(void *arg) {
 	return NULL;
 }
 
-void artistphoto_request(const char *artist, const char *track, int w, int h, artistphoto_cb_t ready) {
-	artistphoto_cancel();
-	if (!artist[0] || !storage_sd_ready()) {
+void artistphoto_request(artistphoto_user_t user, const char *artist, const char *track, int w, int h,
+						 artistphoto_cb_t ready) {
+	artistphoto_cancel(user);
+	if ((!artist[0] && user == ARTISTPHOTO_PLAYER) || !storage_sd_ready()) {
 		return;
 	}
 	pthread_mutex_lock(&lock);
-	next_job = (job_t){.generation = generation, .w = w, .h = h, .ready = ready};
-	snprintf(next_job.artist, sizeof(next_job.artist), "%s", artist);
-	snprintf(next_job.track, sizeof(next_job.track), "%s", track);
-	snprintf(next_job.root, sizeof(next_job.root), "%s", storage_sd_root());
-	pending = true;
+	job_t *job = &next_job[user];
+	*job = (job_t){.user = user, .generation = generation[user], .w = w, .h = h, .ready = ready};
+	snprintf(job->artist, sizeof(job->artist), "%s", artist);
+	snprintf(job->track, sizeof(job->track), "%s", track);
+	snprintf(job->root, sizeof(job->root), "%s", storage_sd_root());
+	pending[user] = true;
 	if (!started) {
 		pthread_t thread;
 		if (pthread_create(&thread, NULL, worker_main, NULL) == 0) {
@@ -248,10 +262,10 @@ void artistphoto_request(const char *artist, const char *track, int w, int h, ar
 	pthread_mutex_unlock(&lock);
 }
 
-void artistphoto_cancel(void) {
+void artistphoto_cancel(artistphoto_user_t user) {
 	pthread_mutex_lock(&lock);
-	generation++;
-	pending = false;
+	generation[user]++;
+	pending[user] = false;
 	pthread_cond_signal(&wakeup);
 	pthread_mutex_unlock(&lock);
 }
