@@ -166,7 +166,6 @@ ICONS = [
     ("caps-lock.svg", "caps_lock", 30),
     ("delete.svg", "delete", 30),
     ("space.svg", "space", 34),
-    ("chevron-up.svg", "chevron_up", 32), # built, and currently unused
     # The Music page's "more below", shown for a moment when the page opens.
     ("chevron-down.svg", "chevron_down", 36),
     # The control centre's round toggles.

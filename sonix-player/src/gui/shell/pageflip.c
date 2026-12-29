@@ -71,6 +71,7 @@ static int fade_level, fade_from, fade_target; // the target -1 under a finger
 
 static bool glass_ready;  // a frame has been shown since the start
 static bool glass_player; // and the last one was of the player
+static bool glass_signs;  // the status bar was in it
 static bool glass_moving; // or of a motion that has been cut short since
 
 static int fade_mix(void) { return fade_level * FLIP_FULL / PAGEFLIP_FADE_FULL; }
@@ -134,7 +135,7 @@ static void draw_chevron(uint16_t *on) {
 static bool copy_glass(lv_draw_buf_t *into) {
 	if (!display_copy_frame(pixels(into), width, height)) return false;
 	lv_area_t signs;
-	if (!topbar_signs(&signs) || signs.x1 < 1) return true;
+	if (!glass_signs || !topbar_signs(&signs) || signs.x1 < 1) return true;
 	for (int y = LV_MAX(signs.y1, 0); y <= LV_MIN(signs.y2, height - 1); y++) {
 		uint16_t *row = pixels(into) + y * width;
 		for (int x = signs.x1; x <= LV_MIN(signs.x2, width - 1); x++) row[x] = row[signs.x1 - 1];
@@ -453,6 +454,7 @@ static void refresh_done_cb(lv_event_t *e) {
 	glass_ready = true;
 	glass_moving = false;
 	glass_player = player_sheet_is_open();
+	glass_signs = !topbar_is_hidden();
 	// And on to the next frame, as soon as the display has taken this one.
 	if (step != STEP_NONE && cover && !(step == STEP_FADE && fade_target < 0)) lv_obj_invalidate(cover);
 }

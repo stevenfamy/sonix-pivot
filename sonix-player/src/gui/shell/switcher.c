@@ -786,8 +786,6 @@ lv_obj_t *back_ring_create(lv_obj_t *parent, lv_event_cb_t cb) {
 	ring_ink(ring, theme()->text_primary);
 
 	if (cb) {
-		topbar_attach_pull(ring);
-		lv_obj_add_event_cb(ring, ring_pulled_cb, LV_EVENT_CLICKED, NULL);
 		lv_obj_add_event_cb(ring, cb, LV_EVENT_CLICKED, NULL);
 	} else {
 		lv_obj_set_clickable(ring, false);
@@ -796,4 +794,12 @@ lv_obj_t *back_ring_create(lv_obj_t *parent, lv_event_cb_t cb) {
 }
 
 // The ring lives on the top layer, so one button serves every page.
-void back_btn_init(void) { back_btn = back_ring_create(lv_layer_top(), back_btn_cb); }
+// It also takes the pull of the bar it covers; the rings of the panels do not, as
+// those are up on the first boot too, where there is no control centre yet.
+void back_btn_init(void) {
+	back_btn = back_ring_create(lv_layer_top(), NULL);
+	lv_obj_set_clickable(back_btn, true);
+	topbar_attach_pull(back_btn);
+	lv_obj_add_event_cb(back_btn, ring_pulled_cb, LV_EVENT_CLICKED, NULL);
+	lv_obj_add_event_cb(back_btn, back_btn_cb, LV_EVENT_CLICKED, NULL);
+}

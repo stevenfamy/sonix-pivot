@@ -466,7 +466,8 @@ static void topbar_drag_cb(lv_event_t *e) {
 
 	if (code == LV_EVENT_PRESSING) {
 		if (!pulled) {
-			if (dy < 8) {
+			// On the ring a tap that slides a little is still a tap.
+			if (dy < (lv_event_get_current_target(e) == top_bar ? 8 : FLICK_OPEN_PX)) {
 				return; // still a press, not a pull
 			}
 			pulled = true;

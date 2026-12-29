@@ -429,7 +429,9 @@ static void slide_to(int y) {
 }
 
 bool screensaver_prepare(void) {
-	if (!saver || !enabled) {
+	// Drawn upright only: over the wide cassette it would lie on its side, so that
+	// one wakes as it was.
+	if (!saver || !enabled || lv_display_get_horizontal_resolution(NULL) != screen_w) {
 		return false;
 	}
 	// Called once as the panel goes dark and again as it lights up, and the two
@@ -483,6 +485,7 @@ void screensaver_release_artwork(void) {
 		device_state_t state;
 		device_state_get(&state);
 		back_sync(&state);
+		draw_back(); // which may have let go of the picture
 	}
 }
 
