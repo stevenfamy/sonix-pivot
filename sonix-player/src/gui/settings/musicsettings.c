@@ -1456,6 +1456,12 @@ static void coverflow_cb(lv_event_t *e) {
 	coverflow_set_enabled(lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
 }
 
+static lv_obj_t *artist_photos_switch;
+
+static void artist_photos_cb(lv_event_t *e) {
+	player_artist_photos_set(lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
+}
+
 static lv_obj_t *cover_accent_switch;
 
 static void cover_accent_cb(lv_event_t *e) {
@@ -1639,6 +1645,12 @@ static void build_nowplaying_page(gui_config_t *cfg) {
 	option_note(container, "musicsettings_cover_accent_note");
 	if (player_cover_accent()) {
 		lv_obj_add_state(cover_accent_switch, LV_STATE_CHECKED);
+	}
+
+	settingsrow_toggle(container, "musicsettings_artist_photos", &artist_photos_switch, artist_photos_cb);
+	option_note(container, "musicsettings_artist_photos_note");
+	if (player_artist_photos()) {
+		lv_obj_add_state(artist_photos_switch, LV_STATE_CHECKED);
 	}
 
 	// Whose name goes under the title on the now-playing page, in the control

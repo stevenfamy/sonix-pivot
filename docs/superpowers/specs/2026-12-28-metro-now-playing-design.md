@@ -65,8 +65,20 @@ From top to bottom:
 6. **The next three songs**, small and faded. A tap opens the queue.
 7. **Shuffle, repeat, heart** in white rings. Dim is off.
 
-Behind it all is the darkened, blurred cover the Alternative arrangement uses;
-black when there is no cover. (funeOS shows the artist's photo; Sonix has none.)
+Behind it all is the artist's photo, darkened, as on funeOS; the blurred cover
+the Alternative arrangement uses until it is found or where there is none; black
+when there is no cover either. The photo is, in this order: `artist.jpg`,
+`.jpeg` or `.png` beside the track or in the two folders above it; the one kept
+in `.local/artists`; with Wi-Fi up, Deezer's, asked for by the artist's name
+alone and only taken when the name is the same (case, accents, signs and a
+leading "the" aside). Deezer files many artists under a Latin name (周杰倫 is
+"Jay Chou"), so for one in another script and with no match MusicBrainz is asked
+for the artist's other names, and Deezer's same answer is read again with those.
+MusicBrainz is often busy: it is tried for about half a minute, not longer than
+the song is on, and otherwise again with the next song.
+That Deezer has none is remembered for 30 days. Music only,
+not podcasts, audiobooks or streams. On by default, off in music > settings >
+Now Playing.
 
 **A tap on the cover, or on any empty place,** darkens the page and brings the
 controls out from the middle to all of the screen, as funeOS does (Steven's photos

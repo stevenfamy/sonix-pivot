@@ -10,6 +10,7 @@
 #include "src/gui/library/browser.h"
 #include "src/gui/library/audiobookextras.h"
 #include "src/gui/nowplaying/chapters.h"
+#include "src/gui/nowplaying/artistphoto.h"
 #include "src/gui/nowplaying/cover.h"
 #include "src/gui/nowplaying/coverloader.h"
 #include "src/gui/nowplaying/lyricsearch.h"
@@ -1382,6 +1383,11 @@ static lv_obj_t *zune_ctl_artist;
 static lv_obj_t *zune_ctl_title;
 static lv_timer_t *zune_ctl_timer;
 static bool zune_up;
+static lv_obj_t *zune_photo; // the artist, over the blurred sleeve
+static cover_image_t zune_photo_pic;
+static char zune_photo_artist[256]; // whose was last asked for
+static char zune_photo_track[512];	// and for which track
+static bool artist_photos;			// the setting
 
 typedef struct {
 	int ring_x, ring_y, ring_size, ring_w;
@@ -3151,6 +3157,58 @@ static void zune_put(void) {
 	back_btn_player_draws_own(true);
 }
 
+#define ZUNE_PHOTO_FADE_MS 400
+
+static void zune_photo_opa_exec(void *obj, int32_t opa) { lv_obj_set_style_image_opa(obj, (lv_opa_t)opa, 0); }
+
+// Back to the blurred sleeve, and nobody's photo on the way.
+static void zune_photo_drop(void) {
+	artistphoto_cancel();
+	zune_photo_artist[0] = '\0';
+	zune_photo_track[0] = '\0';
+	if (!zune_photo_pic.pixels) {
+		return;
+	}
+	lv_anim_delete(zune_photo, zune_photo_opa_exec);
+	lv_obj_set_hidden(zune_photo, true);
+	lv_image_set_src(zune_photo, NULL);
+	cover_free(&zune_photo_pic);
+}
+
+static void zune_photo_ready(cover_image_t *photo) {
+	zune_photo_pic = *photo;
+	zune_photo_pic.dsc.data = zune_photo_pic.pixels;
+	lv_image_set_src(zune_photo, &zune_photo_pic.dsc);
+	zune_photo_opa_exec(zune_photo, LV_OPA_TRANSP);
+	lv_obj_set_hidden(zune_photo, false);
+	lv_anim_t a;
+	lv_anim_init(&a);
+	lv_anim_set_var(&a, zune_photo);
+	lv_anim_set_exec_cb(&a, zune_photo_opa_exec);
+	lv_anim_set_values(&a, LV_OPA_TRANSP, LV_OPA_COVER);
+	lv_anim_set_duration(&a, ZUNE_PHOTO_FADE_MS);
+	lv_anim_start(&a);
+}
+
+// Asks for the photo of whoever plays now. The one up stays for as long as the
+// artist does; where there is none, every track is another chance of one, since
+// Wi-Fi may have come up, or this folder may have a picture of its own.
+static void zune_photo_sync(const device_state_t *state) {
+	const char *artist = artist_photos && playing_local_file(state) ? metadata_shown_artist(&state->metadata) : "";
+	bool same_artist = strcmp(artist, zune_photo_artist) == 0;
+	if (same_artist && (!artist[0] || zune_photo_pic.pixels || strcmp(state->current_file, zune_photo_track) == 0)) {
+		return;
+	}
+	if (!same_artist) {
+		zune_photo_drop();
+	}
+	snprintf(zune_photo_artist, sizeof(zune_photo_artist), "%s", artist);
+	snprintf(zune_photo_track, sizeof(zune_photo_track), "%s", state->current_file);
+	if (artist[0]) {
+		artistphoto_request(artist, state->current_file, (int)lv_obj_get_width(zune_photo), (int)lv_obj_get_height(zune_photo), zune_photo_ready);
+	}
+}
+
 // Undoes zune_put(), down to what the other arrangements never set for
 // themselves. Where the pieces go next is theirs to say.
 static void zune_take_back(void) {
@@ -3158,6 +3216,7 @@ static void zune_take_back(void) {
 		return;
 	}
 	zune_up = false;
+	zune_photo_drop();
 	lv_obj_set_style_text_font(song_title_label, &font_ui_26, 0);
 	lv_obj_set_style_text_font(song_artist_label, &font_ui_24, 0);
 	lv_obj_set_pos(song_title_label, 0, 0);
@@ -4777,6 +4836,7 @@ static void zune_sync(const device_state_t *state) {
 		return;
 	}
 	zune_next_sync();
+	zune_photo_sync(state);
 
 	bool local = playing_local_file(state);
 	if (lv_obj_is_hidden(zune_lyrics) == local) {
@@ -5067,7 +5127,7 @@ static void zune_build(void) {
 		lv_label_set_long_mode(zune_next[i], LV_LABEL_LONG_CLIP);
 		lv_obj_set_pos(zune_next[i], 0, i * ZUNE_NEXT_STEP);
 		lv_obj_set_width(zune_next[i], lv_pct(100));
-		lv_obj_set_style_text_color(zune_next[i], lv_color_make(170, 170, 170), 0);
+		lv_obj_set_style_text_color(zune_next[i], lv_color_make(210, 210, 210), 0);
 	}
 
 	zune_foot = zune_layer(studio_box);
@@ -5637,6 +5697,15 @@ void player_cover_accent_set(bool on) {
 	config_set_bool("screen", "cover_accent", on);
 	config_save();
 	paint_transport_tint();
+}
+
+bool player_artist_photos(void) { return artist_photos; }
+
+// The next poll asks for the photo, or takes it down.
+void player_artist_photos_set(bool on) {
+	artist_photos = on;
+	config_set_bool("screen", "artist_photos", on);
+	config_save();
 }
 
 void player_layout_set(player_layout_t layout) {
@@ -6656,6 +6725,12 @@ void player_init(gui_config_t *cfg) {
 	lv_image_set_inner_align(studio_preview_reflection, LV_IMAGE_ALIGN_STRETCH);
 	lv_obj_move_to_index(studio_preview_reflection, 1);
 	lv_obj_set_hidden(studio_preview_reflection, true);
+	zune_photo = lv_image_create(player_screen);
+	lv_obj_set_ignore_layout(zune_photo, true);
+	lv_obj_set_size(zune_photo, cfg->screen_width, cfg->screen_height);
+	lv_obj_set_pos(zune_photo, 0, 0);
+	lv_obj_move_to_index(zune_photo, 2);
+	lv_obj_set_hidden(zune_photo, true);
 
 	studio_box_w = cover_size;
 	studio_box_h = (int)cfg->screen_height - STUDIO_CONTROLS_H - 2 * (menu_gap - PLAYER_MENU_GAP);
@@ -6773,6 +6848,7 @@ void player_init(gui_config_t *cfg) {
 					: (saved == (int)PLAYER_LAYOUT_STUDIO)		? PLAYER_LAYOUT_STUDIO
 																: PLAYER_LAYOUT_STANDARD;
 	cover_accent = config_get_bool("screen", "cover_accent", false);
+	artist_photos = config_get_bool("screen", "artist_photos", true);
 	layout_alt_now = false; // apply_layout() below puts the standard one up first
 	layout_studio_now = false;
 	apply_layout();

@@ -71,6 +71,11 @@ void player_layout_set(player_layout_t layout);
 bool player_cover_accent(void);
 void player_cover_accent_set(bool on);
 
+// Whether the Metro page has the artist's photo behind it, looked up on Deezer
+// when it is not on the card (artistphoto.h). On by default; saved in the config.
+bool player_artist_photos(void);
+void player_artist_photos_set(bool on);
+
 // The output the music was going to has just been unplugged -- a jack pulled
 // out, a USB-C DAC removed, headphones that walked out of range. Pauses, so
 // that taking the headphones off does not cost three tracks of an album, and

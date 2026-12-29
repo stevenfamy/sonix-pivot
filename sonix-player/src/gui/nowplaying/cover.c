@@ -38,6 +38,9 @@
 // How far the backdrop is pushed towards black (dark theme) or white (light
 // theme) so the text on top of it stays readable. 100 = untouched.
 #define BACKDROP_BRIGHTNESS_PCT 42
+// A photograph is darker still: it is not blurred, and small grey text has to
+// read over whatever edges and white shirts are in it.
+#define PHOTO_BRIGHTNESS_PCT 34
 
 static bool backdrop_light;
 
@@ -724,7 +727,7 @@ static bool pack_rgb565(const uint8_t *rgb, int w, int h, cover_image_t *out) {
 
 // Builds the visible picture: COVER_FIT_COVER crops to the box's aspect ratio,
 // anything else fits the whole image inside the box.
-static bool make_scaled(const raw_image_t *src, int box_w, int box_h, cover_fit_t fit, cover_image_t *out) {
+static bool make_scaled(const raw_image_t *src, int box_w, int box_h, cover_fit_t fit, bool dimmed, cover_image_t *out) {
 	memset(out, 0, sizeof(*out));
 	if (box_w < 1 || box_h < 1)
 		return false;
@@ -761,7 +764,15 @@ static bool make_scaled(const raw_image_t *src, int box_w, int box_h, cover_fit_
 	if (!rgb)
 		return false;
 
-	bool ok = pack_rgb565(rgb, dst_w, dst_h, out);
+	bool ok;
+	if (dimmed) {
+		for (int i = 0; i < dst_w * dst_h * 3; i++) {
+			rgb[i] = (uint8_t)(rgb[i] * PHOTO_BRIGHTNESS_PCT / 100);
+		}
+		ok = pack_rgb565_dithered(rgb, dst_w, dst_h, out); // few shades are left to a dark picture
+	} else {
+		ok = pack_rgb565(rgb, dst_w, dst_h, out);
+	}
 	free(rgb);
 	return ok;
 }
@@ -1465,6 +1476,7 @@ typedef struct {
 	// a mirrored centre crop would read as a different photograph.
 	bool from_bottom;
 	bool upright;
+	bool dimmed; // a plain scale, darkened for text to go over
 	bool quiet; // a background batch reports its totals
 	cover_player_ready_cb_t ready;
 	void *ready_ctx;
@@ -1509,7 +1521,7 @@ static bool build_images(const uint8_t *data, size_t size, const image_request_t
 			ok = make_backdrop(&raw, reqs[i].w, reqs[i].h, reqs[i].from_bottom, reqs[i].upright,
 							   BACKDROP_BLUR_RADIUS, &outs[i]);
 		} else {
-			ok = make_scaled(&raw, reqs[i].w, reqs[i].h, reqs[i].fit, &outs[i]);
+			ok = make_scaled(&raw, reqs[i].w, reqs[i].h, reqs[i].fit, reqs[i].dimmed, &outs[i]);
 		}
 		if (i == 0) {
 			first_ok = ok;
@@ -1666,7 +1678,7 @@ bool cover_load_for_dir(const char *dirpath, int box_w, int box_h, cover_fit_t f
 // A picture that is simply a file, with no track and no folder behind it.
 // AirPlay is the caller: shairport writes the artwork the phone sent to
 // /tmp/cover-<md5>.jpg and reports the path, so there is nothing to look up.
-bool cover_load_image_file(const char *path, int box_w, int box_h, cover_fit_t fit, cover_image_t *out) {
+static bool load_file(const char *path, const image_request_t *req, cover_image_t *out) {
 	memset(out, 0, sizeof(*out));
 
 	if (!path || !path[0])
@@ -1699,10 +1711,19 @@ bool cover_load_image_file(const char *path, int box_w, int box_h, cover_fit_t f
 		return false;
 	}
 
-	image_request_t req = {.w = box_w, .h = box_h, .fit = fit, .backdrop = false};
-	bool ok = build_images_safely(data, got, &req, 1, out);
+	bool ok = build_images_safely(data, got, req, 1, out);
 	free(data);
 	return ok;
+}
+
+bool cover_load_image_file(const char *path, int box_w, int box_h, cover_fit_t fit, cover_image_t *out) {
+	image_request_t req = {.w = box_w, .h = box_h, .fit = fit, .backdrop = false};
+	return load_file(path, &req, out);
+}
+
+bool cover_load_photo_backdrop(const char *path, int w, int h, cover_image_t *out) {
+	image_request_t req = {.w = w, .h = h, .fit = COVER_FIT_COVER, .dimmed = true};
+	return load_file(path, &req, out);
 }
 
 // A picture that is already in memory. The EPUB shelf is the caller: a book's
@@ -1982,7 +2003,7 @@ bool cover_load_shared(const char *filepath, int player_w, int player_h, int siz
 	if (!ok) {
 		return false;
 	}
-	ok = make_scaled(&raw, size, size, COVER_FIT_COVER, out);
+	ok = make_scaled(&raw, size, size, COVER_FIT_COVER, false, out);
 	raw_free(&raw);
 	if (ok) {
 		out->has_tone = tones.has_tone;
@@ -1999,7 +2020,7 @@ bool cover_scaled_copy(const cover_image_t *src, int size, cover_image_t *out) {
 	if (size <= 0 || !raw_from_cover(src, &raw)) {
 		return false;
 	}
-	bool ok = make_scaled(&raw, size, size, COVER_FIT_COVER, out);
+	bool ok = make_scaled(&raw, size, size, COVER_FIT_COVER, false, out);
 	raw_free(&raw);
 	if (ok) {
 		out->has_tone = src->has_tone;
@@ -2454,7 +2475,7 @@ static bool thumb_shrink_cached(uint64_t id, int size, cover_image_t *out) {
 	}
 
 	raw_image_t raw;
-	bool ok = raw_from_cover(&big, &raw) && make_scaled(&raw, size, size, COVER_FIT_CONTAIN, out);
+	bool ok = raw_from_cover(&big, &raw) && make_scaled(&raw, size, size, COVER_FIT_CONTAIN, false, out);
 	raw_free(&raw);
 	cover_free(&big);
 	return ok;
@@ -2568,7 +2589,7 @@ bool cover_album_tile(const char *path, int size, cover_image_t *out) {
 	}
 
 	raw_image_t raw;
-	bool ok = raw_from_cover(&album, &raw) && make_scaled(&raw, size, size, COVER_FIT_COVER, out);
+	bool ok = raw_from_cover(&album, &raw) && make_scaled(&raw, size, size, COVER_FIT_COVER, false, out);
 	raw_free(&raw);
 	cover_free(&album);
 	return ok;

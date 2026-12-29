@@ -54,6 +54,17 @@ with Microsoft or HiBy.
   - **Swipe the cover** left for the next song, right for the previous one.
   - **Hold the cover** for the menu.
   - Swipe right anywhere else, or tap the ring, to go back.
+  - **Artist photos**: a darkened photo of the artist is the background, and
+    the blurred cover where there is none. An `artist.jpg` (or `.png`) beside
+    the track or up to two folders above it comes first. Otherwise, with Wi-Fi
+    connected, the artist's name is looked up on Deezer (no account needed) and
+    the photo is kept in `.local/artists` on the card, so it is downloaded
+    once. Deezer files many Japanese, Chinese and Korean artists under a Latin
+    name, so for names in another script MusicBrainz (also without an account)
+    is asked what else the artist is called. Only an exact name counts; the
+    wrong one of two artists with the same name is put right with an
+    `artist.jpg`. In Music, settings >
+    Now Playing > Artist photos turns it off, and nothing is sent.
 
   Waveform and Alternative can still be chosen, and the radio keeps its globe.
 - Dark, Light and SimpleDark are unchanged.
@@ -895,7 +906,7 @@ sonix-player/
 │   │   │   ├── input/               key mapping, keyboard layouts, Japanese kana and kanji input
 │   │   │   ├── lastfm/              scrobbling
 │   │   │   ├── library/             index, tag reading, cover art, playlists, audiobooks, lyrics and
-│   │   │   │                        LRCLIB, play counts
+│   │   │   │                        LRCLIB, artist photos, play counts
 │   │   │   ├── net/                 HTTP, TLS, HLS, mDNS, transfer page
 │   │   │   ├── playback/            queue, play history, device state, audiobooks, sleep timers
 │   │   │   ├── remote/              AirPlay, DLNA, SonixLink
