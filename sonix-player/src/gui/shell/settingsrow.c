@@ -203,6 +203,18 @@ static void name_changed_cb(lv_event_t *e) {
 	}
 }
 
+lv_obj_t *settingsrow_name(lv_obj_t *parent, const char *name) {
+	lv_obj_t *label = lv_label_create(parent);
+	lv_obj_set_width(label, lv_pct(100));
+	lv_obj_add_style(label, &theme_style_text, 0);
+	lv_obj_set_style_text_font(label, fonts_metro_row(), 0);
+	settingsrow_set_name(label, name);
+	lv_obj_add_event_cb(label, name_changed_cb, LV_EVENT_SIZE_CHANGED, NULL);
+	lv_obj_add_event_cb(label, name_changed_cb, LV_EVENT_STYLE_CHANGED, NULL);
+	lv_obj_add_event_cb(label, name_changed_cb, LV_EVENT_REFRESH, NULL);
+	return label;
+}
+
 // Reduces the heading width on pages that keep more than one control in the
 // top right corner.
 //
@@ -268,15 +280,7 @@ static lv_obj_t *make_row(lv_obj_t *row, const char *name, int room) {
 	lv_obj_set_flex_flow(row, LV_FLEX_FLOW_COLUMN);
 	lv_obj_set_flex_align(row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
 
-	lv_obj_t *label = lv_label_create(row);
-	lv_obj_set_width(label, lv_pct(100));
-	lv_obj_add_style(label, &theme_style_text, 0);
-	lv_obj_set_style_text_font(label, fonts_metro_row(), 0);
-	lv_obj_set_style_pad_right(label, room, 0);
-	settingsrow_set_name(label, name);
-	lv_obj_add_event_cb(label, name_changed_cb, LV_EVENT_SIZE_CHANGED, NULL);
-	lv_obj_add_event_cb(label, name_changed_cb, LV_EVENT_STYLE_CHANGED, NULL);
-	lv_obj_add_event_cb(label, name_changed_cb, LV_EVENT_REFRESH, NULL);
+	lv_obj_set_style_pad_right(settingsrow_name(row, name), room, 0);
 
 	lv_obj_add_event_cb(row, row_child_cb, LV_EVENT_CHILD_CREATED, NULL);
 	return row;
@@ -357,7 +361,7 @@ static void switch_tap_cb(lv_event_t *e) {
 	if (!sw || lv_obj_has_state(sw, LV_STATE_DISABLED)) {
 		return;
 	}
-	if (player_sheet_drag_active() || switcher_back_drag_active()) {
+	if (player_sheet_drag_active() || switcher_back_drag_active() || pivothead_swiped()) {
 		return;
 	}
 	if (lv_obj_has_state(sw, LV_STATE_CHECKED)) {
@@ -386,6 +390,8 @@ lv_obj_t *settingsrow_switch(lv_obj_t *parent, lv_event_cb_t cb) {
 	const int32_t narrow = BAR_WIDTH - SWITCH_HEIGHT;
 	lv_obj_set_style_bg_color(sw, theme()->text_primary, LV_PART_KNOB);
 	lv_obj_set_style_bg_opa(sw, LV_OPA_COVER, LV_PART_KNOB);
+	lv_obj_set_style_border_color(sw, theme()->text_secondary, LV_STATE_DISABLED);
+	lv_obj_set_style_bg_color(sw, theme()->text_secondary, LV_PART_KNOB | LV_STATE_DISABLED);
 	lv_obj_set_style_pad_ver(sw, (SWITCH_BAR_HEIGHT - SWITCH_HEIGHT) / 2, LV_PART_KNOB);
 	lv_obj_set_style_pad_right(sw, narrow, LV_PART_KNOB);
 	lv_obj_set_style_pad_left(sw, narrow, LV_PART_KNOB | LV_STATE_CHECKED);
@@ -474,7 +480,7 @@ static void row_clicked_cb(lv_event_t *e) {
 	if (!action || !action->cb) {
 		return;
 	}
-	if (player_sheet_drag_active() || switcher_back_drag_active()) {
+	if (player_sheet_drag_active() || switcher_back_drag_active() || pivothead_swiped()) {
 		return; // a swipe across the row, not a tap on it
 	}
 	// Swap in the caller's user data so the wrapped callback sees what it was

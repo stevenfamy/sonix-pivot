@@ -10,6 +10,7 @@
 #include "src/gui/ebook/ebookbar.h"
 #include "src/gui/ebook/ebookfonts.h"
 #include "src/gui/fonts/fonts.h"
+#include "src/gui/shell/dialog.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/switcher.h"
@@ -1416,7 +1417,7 @@ static void chapter_button(lv_obj_t *parent, const char *tag, int step) {
 	lv_obj_set_user_data(btn, (void *)(uintptr_t)NOT_A_BLOCK);
 	lv_obj_set_style_bg_color(btn, ink_colour(), 0);
 	lv_obj_set_style_bg_opa(btn, LV_OPA_10, 0);
-	lv_obj_set_style_radius(btn, 12, 0);
+	lv_obj_set_style_radius(btn, 0, 0);
 	lv_obj_set_style_border_width(btn, 0, 0);
 	lv_obj_set_style_shadow_width(btn, 0, 0);
 	lv_obj_set_style_margin_ver(btn, 10, 0);
@@ -1932,7 +1933,6 @@ static void page_pressed_cb(lv_event_t *e) {
 // How far the menu stays off the edges of the screen. A bar that runs to the
 // bottom and to both sides reads as a panel that has fallen off the page rather
 // than one that has come up.
-#define MENU_INSET 16
 
 typedef enum {
 	SECTION_CHAPTERS = 0,
@@ -2016,7 +2016,7 @@ static void section_open(lv_event_t *e) {
 	lv_obj_clean(menu_body);
 	chapters_built = 0;
 	menu_section = which;
-	lv_label_set_text(menu_heading, tr(SECTION_TITLES[which]));
+	settingsrow_set_name(menu_heading, SECTION_TITLES[which]);
 	switch (which) {
 	case SECTION_CHAPTERS:
 		build_chapters();
@@ -2072,7 +2072,7 @@ static void chapter_entry(const char *title, uint32_t spine, uint8_t depth) {
 	lv_obj_set_height(row, LV_SIZE_CONTENT);
 	lv_obj_add_style(row, &theme_style_card, 0);
 	lv_obj_add_style(row, &theme_style_card_pressed, LV_STATE_PRESSED);
-	lv_obj_set_style_radius(row, 12, 0);
+	lv_obj_set_style_radius(row, 0, 0);
 	lv_obj_set_style_border_width(row, 0, 0);
 	lv_obj_set_style_shadow_width(row, 0, 0);
 	lv_obj_set_style_pad_hor(row, 20, 0);
@@ -2402,7 +2402,7 @@ static void turn_row(lv_obj_t *parent, int index, const lv_image_dsc_t *icon, co
 	lv_obj_set_height(row, 76);
 	lv_obj_add_style(row, &theme_style_card_pressed, LV_STATE_PRESSED);
 	lv_obj_set_style_bg_color(row, theme()->accent, 0);
-	lv_obj_set_style_radius(row, 12, 0);
+	lv_obj_set_style_radius(row, 0, 0);
 	lv_obj_set_style_border_width(row, 0, 0);
 	lv_obj_set_style_shadow_width(row, 0, 0);
 	lv_obj_set_style_pad_hor(row, 16, 0);
@@ -2440,9 +2440,9 @@ static void build_theme(void) {
 	theme_refresh();
 
 	lv_obj_t *heading = lv_label_create(menu_body);
-	lv_label_set_text(heading, tr("ebookreader_page_turn"));
-	lv_obj_add_style(heading, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(heading, &font_ui_20, 0);
+	settingsrow_set_name(heading, "ebookreader_page_turn");
+	lv_obj_add_style(heading, &theme_style_text, 0);
+	lv_obj_set_style_text_font(heading, fonts_metro_row(), 0);
 	lv_obj_set_style_margin_top(heading, 10, 0);
 
 	turn_row(menu_body, TURN_INSTANT, &icon_ebook_turn_fast, "ebookreader_turn_instant");
@@ -2462,7 +2462,7 @@ static void bar_button(lv_obj_t *parent, const lv_image_dsc_t *icon, const char 
 	lv_obj_set_flex_grow(btn, 1);
 	lv_obj_set_style_bg_opa(btn, LV_OPA_TRANSP, 0);
 	lv_obj_add_style(btn, &theme_style_card_pressed, LV_STATE_PRESSED);
-	lv_obj_set_style_radius(btn, 14, 0);
+	lv_obj_set_style_radius(btn, 0, 0);
 	lv_obj_set_style_border_width(btn, 0, 0);
 	lv_obj_set_style_shadow_width(btn, 0, 0);
 	lv_obj_set_style_pad_ver(btn, 14, 0);
@@ -2478,9 +2478,9 @@ static void bar_button(lv_obj_t *parent, const lv_image_dsc_t *icon, const char 
 	remember_glyph(glyph);
 
 	lv_obj_t *name = lv_label_create(btn);
-	lv_label_set_text(name, tr(tag));
+	settingsrow_set_name(name, tag);
 	lv_obj_add_style(name, &theme_style_text, 0);
-	lv_obj_set_style_text_font(name, &font_ui_18, 0);
+	lv_obj_set_style_text_font(name, fonts_metro_line(), 0);
 }
 
 static void build_menu(gui_config_t *cfg) {
@@ -2499,9 +2499,9 @@ static void build_menu(gui_config_t *cfg) {
 	// --- the bar along the bottom
 	menu_bar = lv_obj_create(menu_veil);
 	lv_obj_add_style(menu_bar, &theme_style_panel, 0);
-	lv_obj_set_size(menu_bar, cfg->screen_width - 2 * MENU_INSET, LV_SIZE_CONTENT);
-	lv_obj_align(menu_bar, LV_ALIGN_BOTTOM_MID, 0, -MENU_INSET);
-	lv_obj_set_style_radius(menu_bar, 18, 0);
+	lv_obj_set_size(menu_bar, cfg->screen_width, LV_SIZE_CONTENT);
+	lv_obj_align(menu_bar, LV_ALIGN_BOTTOM_MID, 0, 0);
+	lv_obj_set_style_radius(menu_bar, 0, 0);
 	lv_obj_set_style_border_width(menu_bar, 0, 0);
 	lv_obj_set_style_shadow_width(menu_bar, 0, 0);
 	lv_obj_set_style_pad_all(menu_bar, 10, 0);
@@ -2521,21 +2521,7 @@ static void build_menu(gui_config_t *cfg) {
 	// Under the three, separated: leaving is not a fourth thing to look at
 	// while reading, but it has to be somewhere and this is the only panel the
 	// reader has.
-	lv_obj_t *close_row = lv_btn_create(menu_bar);
-	lv_obj_set_size(close_row, lv_pct(100), 68);
-	// The page colour, as the card below.
-	lv_obj_add_style(close_row, &theme_style_screen, 0);
-	lv_obj_add_style(close_row, &theme_style_card_pressed, LV_STATE_PRESSED);
-	lv_obj_set_style_radius(close_row, 12, 0);
-	lv_obj_set_style_border_width(close_row, 0, 0);
-	lv_obj_set_style_shadow_width(close_row, 0, 0);
-	lv_obj_add_event_cb(close_row, close_book_cb, LV_EVENT_CLICKED, NULL);
-
-	lv_obj_t *close_label = lv_label_create(close_row);
-	lv_label_set_text(close_label, tr("ebookreader_close_the_book"));
-	lv_obj_add_style(close_label, &theme_style_text, 0);
-	lv_obj_set_style_text_font(close_label, &font_ui_22, 0);
-	lv_obj_center(close_label);
+	dialog_button(menu_bar, "ebookreader_close_the_book", false, close_book_cb, NULL);
 
 	// --- the card each of the three opens
 	menu_card = lv_obj_create(menu_veil);
@@ -2543,12 +2529,13 @@ static void build_menu(gui_config_t *cfg) {
 	// setting rows, and a setting row is drawn as a card. Every other page in the player has that same relationship --
 	// cards on the page colour -- so this is the shape, not a workaround.
 	lv_obj_add_style(menu_card, &theme_style_screen, 0);
-	lv_obj_set_size(menu_card, cfg->screen_width - 2 * MENU_INSET, cfg->screen_height * 3 / 4);
+	lv_obj_set_size(menu_card, cfg->screen_width, cfg->screen_height * 3 / 4);
 	lv_obj_center(menu_card);
-	lv_obj_set_style_radius(menu_card, 18, 0);
+	lv_obj_set_style_radius(menu_card, 0, 0);
 	lv_obj_set_style_border_width(menu_card, 0, 0);
 	lv_obj_set_style_shadow_width(menu_card, 0, 0);
 	lv_obj_set_style_pad_all(menu_card, 12, 0);
+	lv_obj_set_style_pad_hor(menu_card, SETTINGSROW_LEFT, 0);
 	lv_obj_set_flex_flow(menu_card, LV_FLEX_FLOW_COLUMN);
 	lv_obj_set_style_pad_row(menu_card, 10, 0);
 	// Only the body scrolls. Left scrollable the card scrolls too, and the
@@ -2583,7 +2570,7 @@ static void build_menu(gui_config_t *cfg) {
 	menu_heading = lv_label_create(header);
 	lv_label_set_text(menu_heading, "");
 	lv_obj_add_style(menu_heading, &theme_style_text, 0);
-	lv_obj_set_style_text_font(menu_heading, &font_ui_24, 0);
+	lv_obj_set_style_text_font(menu_heading, fonts_metro_row(), 0);
 
 	menu_body = lv_obj_create(menu_card);
 	lv_obj_remove_style_all(menu_body);

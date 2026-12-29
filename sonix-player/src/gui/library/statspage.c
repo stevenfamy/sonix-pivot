@@ -738,6 +738,7 @@ void statspage_init(gui_config_t *cfg) {
 		lv_obj_add_style(screens[p], &theme_style_screen, 0);
 		lv_obj_set_scrollable(screens[p], false); // or a page swiped right takes its heading along
 		pivothead_build(&heads[p], screens[p], cfg, p ? NULL : "stats", cfg->screen_width - edge_padding);
+		player_sheet_attach_drag(heads[p].heading, true);
 		for (int i = 0; i < 4; i++)
 			pivothead_add_word(&heads[p], word_clicked, (void *)(intptr_t)i);
 		lv_obj_t *body = bodies[p] = lv_obj_create(screens[p]);

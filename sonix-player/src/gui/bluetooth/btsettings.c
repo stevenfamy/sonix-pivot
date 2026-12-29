@@ -289,9 +289,9 @@ static void build_rename_layer(gui_config_t *cfg) {
 	lv_obj_set_hidden(rename_layer, true);
 
 	lv_obj_t *heading = lv_label_create(rename_layer);
-	lv_label_set_text(heading, tr("rename"));
+	settingsrow_set_name(heading, "rename");
 	lv_obj_add_style(heading, &theme_style_text, 0);
-	lv_obj_set_style_text_font(heading, &font_ui_24, 0);
+	lv_obj_set_style_text_font(heading, fonts_metro_row(), 0);
 	lv_obj_align(heading, LV_ALIGN_TOP_LEFT, cfg->padding, cfg->padding + cfg->top_bar_height + 10);
 
 	lv_obj_t *cancel = lv_btn_create(rename_layer);
@@ -318,7 +318,7 @@ static void build_rename_layer(gui_config_t *cfg) {
 	lv_obj_set_scrollbar_mode(rename_field, LV_SCROLLBAR_MODE_OFF);
 	lv_obj_align(rename_field, LV_ALIGN_TOP_LEFT, cfg->padding, cfg->padding + cfg->top_bar_height + 60);
 	lv_obj_add_style(rename_field, &theme_style_card, 0);
-	lv_obj_set_style_radius(rename_field, 12, 0);
+	lv_obj_set_style_radius(rename_field, 0, 0);
 	lv_obj_set_style_border_width(rename_field, 0, 0);
 	lv_obj_set_style_shadow_width(rename_field, 0, 0);
 	lv_obj_set_style_pad_all(rename_field, 14, 0);

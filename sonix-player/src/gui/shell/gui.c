@@ -80,6 +80,8 @@
 #include "src/gui/shell/switcher.h"
 #include "src/gui/settings/timeset.h"
 #include "src/gui/fonts/fonts.h"
+#include "src/gui/shell/dialog.h"
+#include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/shell/theme.h"
 #include "src/gui/shell/toast.h"
@@ -230,31 +232,6 @@ static void post_drain_cb(lv_timer_t *timer) {
 	}
 }
 
-// The dimmed screen every notice card sits on: black at 60%, no drop shadow
-// anywhere. Dimming the page separates the card from it without drawing a dark
-// smear around the corners that reads as a border.
-//
-// `dismissable` decides whether it eats taps and stops there (the pairing
-// notice, which has to stay until the headphones are up) or whether the caller
-// hangs a click handler on it.
-static lv_obj_t *veil_create(bool dismissable) {
-	(void)dismissable; // both kinds swallow taps; only the handler differs
-
-	lv_obj_t *veil = lv_obj_create(lv_layer_top());
-	lv_obj_set_hidden(veil, true);
-	lv_obj_set_size(veil, lv_pct(100), lv_pct(100));
-	lv_obj_set_pos(veil, 0, 0);
-	lv_obj_set_style_bg_color(veil, lv_color_black(), 0);
-	lv_obj_set_style_bg_opa(veil, LV_OPA_60, 0);
-	lv_obj_set_style_border_width(veil, 0, 0);
-	lv_obj_set_style_radius(veil, 0, 0);
-	lv_obj_set_style_shadow_width(veil, 0, 0);
-	lv_obj_set_style_pad_all(veil, 0, 0);
-	lv_obj_set_scrollable(veil, false);
-	lv_obj_set_clickable(veil, true);
-	return veil;
-}
-
 static void popup_dismiss(void) {
 	if (popup_veil) {
 		lv_obj_set_hidden(popup_veil, true);
@@ -301,10 +278,6 @@ static void popup_show_icon(const char *text, const lv_image_dsc_t *icon, lv_col
 	}
 
 	lv_label_set_text(popup_label, tr(text));
-	// The card grows to whatever it has to say, rather than being a fixed box
-	// a longer message spills out of.
-	lv_obj_update_layout(popup);
-	lv_obj_center(popup);
 	lv_obj_move_foreground(popup_veil);
 	lv_obj_set_hidden(popup_veil, false);
 	lv_timer_reset(popup_timer);
@@ -384,7 +357,7 @@ void gui_modal_show(const lv_image_dsc_t *icon, lv_color_t color, const char *ti
 		lv_obj_set_hidden(modal_icon, true);
 	}
 
-	lv_label_set_text(modal_title, title ? tr(title) : "");
+	settingsrow_set_name(modal_title, title ? title : "");
 
 	if (subtitle && subtitle[0]) {
 		lv_label_set_text(modal_subtitle, tr(subtitle));
@@ -455,50 +428,25 @@ bool gui_obj_alive(const lv_obj_t *obj) {
 static void modal_init(gui_config_t *cfg) {
 	// No click handler on this one: it is the notice that has to stay until
 	// what it is about is finished, so a stray tap must not take it away.
-	modal_backdrop = veil_create(false);
+	modal_backdrop = lv_obj_create(lv_layer_top());
+	dialog_veil(modal_backdrop);
 
 	lv_obj_t *card = lv_obj_create(modal_backdrop);
-	lv_obj_set_width(card, cfg->screen_width - 4 * cfg->padding);
-	lv_obj_set_height(card, LV_SIZE_CONTENT);
-	lv_obj_add_style(card, &theme_style_card, 0);
-	lv_obj_set_style_radius(card, 16, 0);
-	lv_obj_set_style_border_width(card, 0, 0);
-	lv_obj_set_style_shadow_width(card, 0, 0);
-	lv_obj_set_style_pad_all(card, 26, 0);
-	lv_obj_set_style_pad_row(card, 14, 0);
-	lv_obj_set_scrollable(card, false);
-	lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_flex_align(card, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-	lv_obj_center(card);
+	dialog_band(card);
 
 	modal_icon = lv_image_create(card);
 	lv_image_set_src(modal_icon, &icon_bluetooth_connecting);
 	lv_obj_add_style(modal_icon, &theme_style_icon, 0);
 
-	modal_title = lv_label_create(card);
-	lv_obj_set_width(modal_title, lv_pct(100));
-	lv_label_set_long_mode(modal_title, LV_LABEL_LONG_WRAP);
-	lv_obj_add_style(modal_title, &theme_style_text, 0);
-	lv_obj_set_style_text_font(modal_title, &font_ui_24, 0);
-	lv_obj_set_style_text_align(modal_title, LV_TEXT_ALIGN_CENTER, 0);
-
-	modal_subtitle = lv_label_create(card);
-	lv_obj_set_width(modal_subtitle, lv_pct(100));
-	lv_label_set_long_mode(modal_subtitle, LV_LABEL_LONG_WRAP);
-	lv_obj_add_style(modal_subtitle, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(modal_subtitle, &font_ui_20, 0);
-	lv_obj_set_style_text_align(modal_subtitle, LV_TEXT_ALIGN_CENTER, 0);
+	modal_title = dialog_title(card, "");
+	modal_subtitle = dialog_text(card, "");
 
 	// Hidden until something asks for it, and hidden rather than absent so a
 	// job that has a length does not have to build one mid-flight.
 	modal_bar = lv_bar_create(card);
-	lv_obj_set_width(modal_bar, lv_pct(100));
-	lv_obj_set_height(modal_bar, 8);
+	dialog_bar(modal_bar);
 	lv_bar_set_range(modal_bar, 0, 100);
 	lv_bar_set_value(modal_bar, 0, LV_ANIM_OFF);
-	lv_obj_set_style_radius(modal_bar, 4, 0);
-	lv_obj_set_style_radius(modal_bar, 4, LV_PART_INDICATOR);
-	lv_obj_set_style_bg_color(modal_bar, theme()->accent, LV_PART_INDICATOR);
 	lv_obj_set_hidden(modal_bar, true);
 }
 
@@ -800,35 +748,19 @@ void gui_init(gui_config_t *cfg) {
 	// black at 60%, the same one the confirmation dialog uses, so a notice reads
 	// as a notice across the whole interface. The veil is also what makes "tap
 	// anywhere else to dismiss" possible.
-	popup_veil = veil_create(true);
+	popup_veil = lv_obj_create(lv_layer_top());
+	dialog_veil(popup_veil);
 	lv_obj_add_event_cb(popup_veil, popup_veil_cb, LV_EVENT_CLICKED, NULL);
 
 	popup = lv_obj_create(popup_veil);
-	lv_obj_set_width(popup, cfg->screen_width - 4 * cfg->padding);
-	lv_obj_set_height(popup, LV_SIZE_CONTENT);
-	lv_obj_add_style(popup, &theme_style_card, 0);
-	lv_obj_set_style_radius(popup, 16, 0);
-	lv_obj_set_style_border_width(popup, 0, 0);
-	lv_obj_set_style_shadow_width(popup, 0, 0);
-	lv_obj_set_style_pad_all(popup, 22, 0);
-	lv_obj_set_scrollable(popup, false);
-	lv_obj_set_clickable(popup, true); // so a tap on the card is not a tap outside
-	lv_obj_set_flex_flow(popup, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_flex_align(popup, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-	lv_obj_set_style_pad_row(popup, 12, 0);
-	lv_obj_center(popup);
+	dialog_notice(popup);
 
 	popup_icon = lv_image_create(popup);
 	lv_image_set_src(popup_icon, &icon_headphones_big);
 	lv_obj_add_style(popup_icon, &theme_style_icon, 0);
 	lv_obj_set_hidden(popup_icon, true);
 
-	popup_label = lv_label_create(popup);
-	lv_obj_set_width(popup_label, lv_pct(100));
-	lv_label_set_long_mode(popup_label, LV_LABEL_LONG_WRAP);
-	lv_obj_add_style(popup_label, &theme_style_text, 0);
-	lv_obj_set_style_text_font(popup_label, &font_ui_22, 0);
-	lv_obj_set_style_text_align(popup_label, LV_TEXT_ALIGN_CENTER, 0);
+	popup_label = dialog_notice_text(popup);
 
 	// Three seconds: long enough to read a whole sentence, not just a two-word
 	// notice.

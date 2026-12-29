@@ -33,6 +33,10 @@ lv_obj_t *settingsrow_body(lv_obj_t *screen, gui_config_t *cfg, int top);
 // as tall as what is in it, drawing nothing.
 void settingsrow_plain(lv_obj_t *row);
 
+// A name as the rows write it: as wide as `parent`, smaller or on two lines when
+// it is too long.
+lv_obj_t *settingsrow_name(lv_obj_t *parent, const char *name);
+
 // Writes a tag on a label the way the rows do.
 void settingsrow_set_name(lv_obj_t *label, const char *name);
 

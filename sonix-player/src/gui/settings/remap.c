@@ -12,6 +12,7 @@
 #include "lvgl/lvgl.h"
 
 #include "src/gui/fonts/fonts.h"
+#include "src/gui/shell/dialog.h"
 #include "src/gui/shell/metrotext.h"
 #include "src/gui/shell/popover.h"
 #include "src/gui/shell/settingsrow.h"
@@ -121,7 +122,6 @@ static lv_obj_t *double_veil;
 static lv_obj_t *double_button_pills[KEYMAP_BTN_COUNT];
 static lv_obj_t *double_action_pills[KEYMAP_ACTION_COUNT];
 static keymap_button_t double_pick_button = KEYMAP_BTN_COUNT;
-static lv_obj_t *double_done;
 
 static int row_h;
 static const lv_font_t *row_font;
@@ -296,9 +296,6 @@ static void refresh_double(void) {
 		lv_label_set_text(double_value, lower);
 	}
 
-	if (double_done) {
-		lv_obj_set_style_bg_color(double_done, theme()->surface_pressed, 0);
-	}
 	for (int i = 0; i < KEYMAP_BTN_COUNT; i++) {
 		settingsrow_pill_active(double_button_pills[i], (keymap_button_t)i == double_pick_button);
 	}
@@ -350,103 +347,37 @@ static void double_open_cb(lv_event_t *e) {
 	lv_obj_move_foreground(double_veil);
 }
 
-static lv_obj_t *dialog_heading(lv_obj_t *parent, const char *text) {
-	lv_obj_t *label = lv_label_create(parent);
-	lv_label_set_text(label, tr(text));
-	lv_obj_add_style(label, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(label, &font_ui_20, 0);
-	return label;
-}
-
-// Pills a size down from the settings pages' own: the dialog holds ten of them.
-static lv_obj_t *dialog_pill(lv_obj_t *parent, const char *text, int value, lv_event_cb_t cb) {
-	lv_obj_t *pill = settingsrow_pill(parent, text, value, cb);
-	lv_obj_set_height(pill, 46);
-	lv_obj_set_style_text_font(lv_obj_get_child(pill, 0), &font_ui_20, 0);
-	return pill;
-}
-
-static lv_obj_t *dialog_pills(lv_obj_t *parent) {
-	lv_obj_t *pills = lv_obj_create(parent);
-	lv_obj_remove_style_all(pills);
-	lv_obj_set_size(pills, lv_pct(100), LV_SIZE_CONTENT);
-	lv_obj_set_style_pad_column(pills, 20, 0);
-	lv_obj_set_scrollable(pills, false);
-	lv_obj_set_flex_flow(pills, LV_FLEX_FLOW_ROW_WRAP);
-	return pills;
-}
-
 // The dialog: the buttons this model has, the actions, and a close button.
 // Every tap is saved at once.
 static void build_double_dialog(gui_config_t *cfg, const hit_t *hits, int hit_count) {
 	double_veil = lv_obj_create(lv_layer_top());
-	lv_obj_set_size(double_veil, lv_pct(100), lv_pct(100));
-	lv_obj_set_style_bg_color(double_veil, lv_color_black(), 0);
-	lv_obj_set_style_bg_opa(double_veil, LV_OPA_60, 0);
-	lv_obj_set_style_border_width(double_veil, 0, 0);
-	lv_obj_set_style_radius(double_veil, 0, 0);
-	lv_obj_set_style_pad_all(double_veil, 0, 0);
-	lv_obj_set_scrollable(double_veil, false);
-	lv_obj_set_clickable(double_veil, true);
-	lv_obj_set_hidden(double_veil, true);
+	dialog_veil(double_veil);
 	lv_obj_add_event_cb(double_veil, double_close_cb, LV_EVENT_CLICKED, NULL);
 
 	lv_obj_t *card = lv_obj_create(double_veil);
-	lv_obj_set_size(card, cfg->screen_width - 2 * cfg->padding, LV_SIZE_CONTENT);
-	lv_obj_add_style(card, &theme_style_card, 0);
-	lv_obj_set_style_radius(card, 16, 0);
-	lv_obj_set_style_border_width(card, 0, 0);
-	lv_obj_set_style_shadow_width(card, 0, 0);
-	lv_obj_set_style_pad_all(card, 20, 0);
-	lv_obj_set_style_pad_row(card, 10, 0);
+	dialog_band(card);
 	// Scrolls rather than running off the panel with large text or a long
 	// language.
-	lv_obj_set_style_max_height(card, cfg->screen_height - 2 * cfg->padding, 0);
-	lv_obj_set_scrollbar_mode(card, LV_SCROLLBAR_MODE_OFF);
-	lv_obj_set_clickable(card, true);
-	lv_obj_set_event_bubble(card, false);
-	lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
-	lv_obj_center(card);
+	lv_obj_set_scrollable(card, true);
+	lv_obj_set_style_max_height(card, cfg->screen_height - cfg->top_bar_height, 0);
+	dialog_title(card, "remap_double_click");
+	dialog_text(card, "remap_double_click_note");
 
-	lv_obj_t *title = lv_label_create(card);
-	lv_label_set_text(title, tr("remap_double_click"));
-	lv_obj_add_style(title, &theme_style_text, 0);
-	lv_obj_set_style_text_font(title, &font_ui_24, 0);
-
-	lv_obj_t *note = lv_label_create(card);
-	lv_label_set_text(note, tr("remap_double_click_note"));
-	lv_label_set_long_mode(note, LV_LABEL_LONG_WRAP);
-	lv_obj_set_width(note, lv_pct(100));
-	lv_obj_add_style(note, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(note, &font_ui_18, 0);
-
-	dialog_heading(card, "remap_double_click_button");
-	lv_obj_t *buttons = dialog_pills(card);
+	lv_obj_t *buttons;
+	settingsrow_pills(card, "remap_double_click_button", &buttons);
 	for (int i = 0; i < hit_count; i++) {
 		keymap_button_t button = hits[i].button;
 		double_button_pills[button] =
-			dialog_pill(buttons, BUTTON_NAMES[button], (int)button, double_button_cb);
+			settingsrow_pill(buttons, BUTTON_NAMES[button], (int)button, double_button_cb);
 	}
 
-	dialog_heading(card, "remap_double_click_action");
-	lv_obj_t *actions = dialog_pills(card);
+	lv_obj_t *actions;
+	settingsrow_pills(card, "remap_double_click_action", &actions);
 	for (int i = 0; i < KEYMAP_ACTION_COUNT; i++) {
-		double_action_pills[i] = dialog_pill(actions, keymap_action_name((keymap_action_t)i), i, double_action_cb);
+		double_action_pills[i] = settingsrow_pill(actions, keymap_action_name((keymap_action_t)i), i, double_action_cb);
 	}
 
-	lv_obj_t *done = lv_btn_create(card);
-	double_done = done;
-	lv_obj_set_size(done, lv_pct(100), 50);
-	lv_obj_set_style_radius(done, LV_RADIUS_CIRCLE, 0);
-	lv_obj_set_style_shadow_width(done, 0, 0);
-	lv_obj_set_style_border_width(done, 0, 0);
-	lv_obj_set_style_bg_color(done, theme()->surface_pressed, 0);
-	lv_obj_add_event_cb(done, double_close_cb, LV_EVENT_CLICKED, (void *)1);
-	lv_obj_t *done_label = lv_label_create(done);
-	lv_label_set_text(done_label, tr("done"));
-	lv_obj_add_style(done_label, &theme_style_text, 0);
-	lv_obj_set_style_text_font(done_label, &font_ui_22, 0);
-	lv_obj_center(done_label);
+	dialog_button(dialog_buttons(card), "done", true, double_close_cb, (void *)1);
 }
 
 // The row, in the free space under the last button's row.

@@ -18,6 +18,8 @@ lv_style_t theme_style_switch_checked; // switch indicator, on state
 lv_style_t theme_style_accent_bg;	   // anything that must follow the accent
 lv_style_t theme_style_accent_text;	   // the names of groups of settings
 lv_style_t theme_style_slider_track;   // a slider's unfilled part
+lv_style_t theme_style_tile;		   // blocks to tap
+lv_style_t theme_style_tile_pressed;
 
 // Metro: the Zune's black, on every page. The cards that remain -- settings
 // rows, dialogs -- stay just clear of it, in greys that stay grey in RGB565.
@@ -117,6 +119,12 @@ void theme_init(void) {
 	lv_style_init(&theme_style_accent_bg);
 	lv_style_set_bg_opa(&theme_style_accent_bg, LV_OPA_COVER);
 	lv_style_init(&theme_style_accent_text);
+	lv_style_init(&theme_style_tile);
+	lv_style_set_bg_opa(&theme_style_tile, LV_OPA_COVER);
+	lv_style_set_bg_color(&theme_style_tile, lv_color_hex(0x4b5058));
+	lv_style_init(&theme_style_tile_pressed);
+	lv_style_set_bg_opa(&theme_style_tile_pressed, LV_OPA_COVER);
+	lv_style_set_bg_color(&theme_style_tile_pressed, lv_color_hex(0x6b7078));
 	lv_style_init(&theme_style_slider_track);
 	lv_style_set_bg_opa(&theme_style_slider_track, LV_OPA_40);
 

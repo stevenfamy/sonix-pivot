@@ -535,7 +535,7 @@ static void entry_open(entry_kind_t kind) {
 	entry_kind = kind;
 	switch (kind) {
 	case ENTRY_GAIN: {
-		lv_label_set_text(entry_heading, tr("gain"));
+		settingsrow_set_name(entry_heading, "gain");
 		int t = b.gain_tenths < 0 ? -b.gain_tenths : b.gain_tenths;
 		snprintf(entry_text, sizeof(entry_text), "%s%d,%d", b.gain_tenths < 0 ? "-" : "", t / 10, t % 10);
 		break;
@@ -608,7 +608,7 @@ static void build_entry_layer(gui_config_t *cfg) {
 
 	entry_heading = lv_label_create(entry_layer);
 	lv_obj_add_style(entry_heading, &theme_style_text, 0);
-	lv_obj_set_style_text_font(entry_heading, &font_ui_24, 0);
+	lv_obj_set_style_text_font(entry_heading, fonts_metro_row(), 0);
 	lv_obj_align(entry_heading, LV_ALIGN_TOP_LEFT, cfg->padding + 6, top + 10);
 
 	lv_obj_t *cancel = lv_btn_create(entry_layer);

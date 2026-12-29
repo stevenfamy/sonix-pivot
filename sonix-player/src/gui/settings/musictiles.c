@@ -29,7 +29,6 @@ lv_obj_t *musictiles_screen;
 #define ROW_HEIGHT 72
 #define ROW_GAP 8
 #define ROW_PITCH (ROW_HEIGHT + ROW_GAP)
-#define ROW_RADIUS 12
 #define ROW_PAD 20
 #define ICON_BOX 56
 // The tiles' own pictures are 112 px: shown at half that.

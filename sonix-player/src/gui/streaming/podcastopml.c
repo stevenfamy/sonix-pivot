@@ -8,6 +8,8 @@
 #include <sys/stat.h>
 
 #include "src/gui/fonts/fonts.h"
+#include "src/gui/shell/metrotext.h"
+#include "src/gui/shell/dialog.h"
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/shell/confirm.h"
 #include "src/gui/shell/icons.h"
@@ -154,11 +156,10 @@ static void paint_totals(void) {
 	} else {
 		lv_label_set_text_fmt(feeds_status, tr("podcast_opml_to_follow"), checked, feed_count);
 	}
-	if (checked == 1) {
-		lv_label_set_text(follow_label, tr("podcast_opml_follow_one"));
-	} else {
-		lv_label_set_text_fmt(follow_label, tr("podcast_opml_follow_n"), checked);
-	}
+	char follow[128], lower[128];
+	snprintf(follow, sizeof(follow), tr(checked == 1 ? "podcast_opml_follow_one" : "podcast_opml_follow_n"), checked);
+	metro_lower(follow, lower, sizeof(lower));
+	lv_label_set_text(follow_label, lower);
 	if (checked > 0) {
 		lv_obj_remove_state(follow_btn, LV_STATE_DISABLED);
 		lv_obj_set_style_bg_opa(follow_btn, LV_OPA_COVER, 0);
@@ -560,19 +561,8 @@ static void follow_cb(lv_event_t *e) {
 		lv_obj_add_style(full, &theme_style_text_dim, 0);
 		lv_obj_set_style_text_font(full, &font_ui_18, 0);
 	}
-	lv_obj_t *open = lv_btn_create(result_list);
-	lv_obj_set_size(open, lv_pct(100), 60);
-	lv_obj_set_style_radius(open, LV_RADIUS_CIRCLE, 0);
-	lv_obj_set_style_shadow_width(open, 0, 0);
-	lv_obj_set_style_border_width(open, 0, 0);
-	lv_obj_add_style(open, &theme_style_accent_bg, 0);
+	lv_obj_t *open = dialog_button(result_list, "podcast_opml_open_followed", true, open_followed_cb, NULL);
 	lv_obj_set_style_margin_top(open, 10, 0);
-	lv_obj_add_event_cb(open, open_followed_cb, LV_EVENT_CLICKED, NULL);
-	lv_obj_t *open_label = lv_label_create(open);
-	lv_label_set_text(open_label, tr("podcast_opml_open_followed"));
-	lv_obj_set_style_text_font(open_label, &font_ui_22, 0);
-	lv_obj_set_style_text_color(open_label, lv_color_white(), 0);
-	lv_obj_center(open_label);
 
 	switch_screen(result_screen);
 }
@@ -882,19 +872,10 @@ void podcastopml_init(gui_config_t *cfg) {
 	lv_obj_align(feeds_note, LV_ALIGN_TOP_MID, 0, top + 90);
 	lv_obj_set_hidden(feeds_note, true);
 
-	follow_btn = lv_btn_create(feeds_screen);
-	lv_obj_set_size(follow_btn, cfg->screen_width - 2 * cfg->padding, 60);
+	follow_btn = dialog_button(feeds_screen, "", true, follow_cb, NULL);
+	lv_obj_set_width(follow_btn, cfg->screen_width - 2 * cfg->padding);
 	lv_obj_align(follow_btn, LV_ALIGN_BOTTOM_MID, 0, -cfg->padding);
-	lv_obj_set_style_radius(follow_btn, LV_RADIUS_CIRCLE, 0);
-	lv_obj_set_style_shadow_width(follow_btn, 0, 0);
-	lv_obj_set_style_border_width(follow_btn, 0, 0);
-	lv_obj_add_style(follow_btn, &theme_style_accent_bg, 0);
-	lv_obj_add_event_cb(follow_btn, follow_cb, LV_EVENT_CLICKED, NULL);
-	follow_label = lv_label_create(follow_btn);
-	lv_label_set_text(follow_label, "");
-	lv_obj_set_style_text_font(follow_label, &font_ui_22, 0);
-	lv_obj_set_style_text_color(follow_label, lv_color_white(), 0);
-	lv_obj_center(follow_label);
+	follow_label = lv_obj_get_child(follow_btn, 0);
 
 	switcher_attach_back_gesture(feeds_screen);
 	lv_obj_add_event_cb(feeds_screen, feeds_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);

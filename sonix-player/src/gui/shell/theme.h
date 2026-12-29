@@ -38,6 +38,11 @@ extern lv_style_t theme_style_switch_checked; // image_recolor for monochrome ic
 extern lv_style_t theme_style_accent_bg;
 extern lv_style_t theme_style_accent_text;
 
+// A flat block that can be tapped: the quick panel's tiles, and the menus and
+// buttons of every pop-up.
+extern lv_style_t theme_style_tile;
+extern lv_style_t theme_style_tile_pressed;
+
 // The unfilled part of a slider's track: the secondary text colour at low
 // opacity, which reads as a quiet groove.
 extern lv_style_t theme_style_slider_track;

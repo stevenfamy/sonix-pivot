@@ -126,7 +126,10 @@ static void build_words(void) {
 }
 
 void musicpivot_show(lv_obj_t *screen, gui_config_t *cfg, library_list_t kind) {
-	if (!head.strip) pivothead_build(&head, screen, cfg, "music", MUSICPIVOT_HEAD_RIGHT);
+	if (!head.strip) {
+		pivothead_build(&head, screen, cfg, "music", MUSICPIVOT_HEAD_RIGHT);
+		player_sheet_attach_drag(head.heading, true);
+	}
 	bool on_screen = lv_obj_get_parent(head.strip) == screen && lv_screen_active() == screen &&
 					 !lv_obj_is_hidden(head.strip);
 	pivothead_move(&head, screen);

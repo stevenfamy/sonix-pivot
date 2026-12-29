@@ -6,6 +6,9 @@
 #include "lvgl/lvgl.h"
 
 #include "src/gui/fonts/fonts.h"
+#include "src/gui/shell/metrotext.h"
+#include "src/gui/shell/dialog.h"
+#include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/gui.h"
 #include "src/gui/shell/theme.h"
 #include "src/system/core/lang.h"
@@ -14,8 +17,6 @@
 #include "src/system/device/power.h"
 #include "src/system/device/sysinfo.h"
 
-#define CARD_W 420
-#define BUTTON_H 64
 #define BUTTONS 3
 #define POLL_MS 200
 
@@ -40,7 +41,6 @@ static lv_obj_t *notes_content;
 static int32_t notes_max_h;
 static lv_obj_t *bar;
 static lv_obj_t *buttons[BUTTONS];
-static lv_obj_t *button_labels[BUTTONS];
 static action_fn button_actions[BUTTONS];
 
 static lv_timer_t *poll_timer;
@@ -65,48 +65,16 @@ static void button_cb(lv_event_t *e) {
 static void veil_cb(lv_event_t *e) { (void)e; }
 
 static void build(void) {
-	int32_t screen_w = lv_display_get_horizontal_resolution(lv_display_get_default());
 	int32_t screen_h = lv_display_get_vertical_resolution(lv_display_get_default());
 
 	veil = lv_obj_create(lv_layer_top());
-	lv_obj_set_size(veil, lv_pct(100), lv_pct(100));
-	lv_obj_set_pos(veil, 0, 0);
-	lv_obj_set_style_bg_color(veil, lv_color_black(), 0);
-	lv_obj_set_style_bg_opa(veil, LV_OPA_60, 0);
-	lv_obj_set_style_border_width(veil, 0, 0);
-	lv_obj_set_style_radius(veil, 0, 0);
-	lv_obj_set_style_pad_all(veil, 0, 0);
-	lv_obj_set_scrollable(veil, false);
-	lv_obj_set_hidden(veil, true);
+	dialog_veil(veil);
 	lv_obj_add_event_cb(veil, veil_cb, LV_EVENT_CLICKED, NULL);
 
 	card = lv_obj_create(veil);
-	lv_obj_set_width(card, CARD_W < screen_w - 40 ? CARD_W : screen_w - 40);
-	lv_obj_set_height(card, LV_SIZE_CONTENT);
-	lv_obj_center(card);
-	lv_obj_add_style(card, &theme_style_card, 0);
-	lv_obj_set_style_radius(card, 18, 0);
-	lv_obj_set_style_border_width(card, 0, 0);
-	lv_obj_set_style_shadow_width(card, 0, 0);
-	lv_obj_set_style_pad_all(card, 22, 0);
-	lv_obj_set_style_pad_gap(card, 14, 0);
-	lv_obj_set_scrollable(card, false);
-	lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_flex_align(card, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-
-	title_label = lv_label_create(card);
-	lv_label_set_long_mode(title_label, LV_LABEL_LONG_WRAP);
-	lv_obj_set_width(title_label, lv_pct(100));
-	lv_obj_add_style(title_label, &theme_style_text, 0);
-	lv_obj_set_style_text_font(title_label, &font_ui_26, 0);
-	lv_obj_set_style_text_align(title_label, LV_TEXT_ALIGN_CENTER, 0);
-
-	message_label = lv_label_create(card);
-	lv_label_set_long_mode(message_label, LV_LABEL_LONG_WRAP);
-	lv_obj_set_width(message_label, lv_pct(100));
-	lv_obj_add_style(message_label, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(message_label, &font_ui_22, 0);
-	lv_obj_set_style_text_align(message_label, LV_TEXT_ALIGN_CENTER, 0);
+	dialog_band(card);
+	title_label = dialog_title(card, "");
+	message_label = dialog_text(card, "");
 
 	// A fixed height, set in fit_notes(): with LV_SIZE_CONTENT the box is
 	// measured with its scroll offset, and dragging past the end of the notes
@@ -133,12 +101,8 @@ static void build(void) {
 	lv_obj_set_flex_flow(notes_content, LV_FLEX_FLOW_COLUMN);
 
 	bar = lv_bar_create(card);
-	lv_obj_set_width(bar, lv_pct(100));
-	lv_obj_set_height(bar, 12);
+	dialog_bar(bar);
 	lv_bar_set_range(bar, 0, 1000);
-	lv_obj_set_style_radius(bar, LV_RADIUS_CIRCLE, LV_PART_MAIN);
-	lv_obj_set_style_bg_opa(bar, LV_OPA_40, LV_PART_MAIN);
-	lv_obj_set_style_radius(bar, LV_RADIUS_CIRCLE, LV_PART_INDICATOR);
 
 	lv_obj_t *column = lv_obj_create(card);
 	lv_obj_set_width(column, lv_pct(100));
@@ -146,43 +110,21 @@ static void build(void) {
 	lv_obj_set_style_bg_opa(column, 0, 0);
 	lv_obj_set_style_border_width(column, 0, 0);
 	lv_obj_set_style_pad_all(column, 0, 0);
-	lv_obj_set_style_pad_gap(column, 12, 0);
+	lv_obj_set_style_pad_gap(column, 4, 0);
 	lv_obj_set_scrollable(column, false);
 	lv_obj_set_flex_flow(column, LV_FLEX_FLOW_COLUMN);
 
 	for (int i = 0; i < BUTTONS; i++) {
-		lv_obj_t *btn = lv_btn_create(column);
-		lv_obj_set_width(btn, lv_pct(100));
-		lv_obj_set_height(btn, BUTTON_H);
-		lv_obj_set_style_radius(btn, 12, 0);
-		lv_obj_set_style_border_width(btn, 0, 0);
-		lv_obj_set_style_shadow_width(btn, 0, 0);
-		lv_obj_add_event_cb(btn, button_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
-
-		lv_obj_t *label = lv_label_create(btn);
-		lv_obj_set_style_text_font(label, &font_ui_24, 0);
-		lv_obj_center(label);
-
+		lv_obj_t *btn = dialog_button(column, "", false, button_cb, (void *)(intptr_t)i);
 		buttons[i] = btn;
-		button_labels[i] = label;
 	}
 }
 
 // Button `i` with the text of `key`, the accent fill or the neutral one.
 static void set_button(int i, const char *key, bool accent, action_fn action) {
 	lv_obj_t *btn = buttons[i];
-	lv_obj_remove_style(btn, &theme_style_switch, 0);
-	lv_obj_remove_local_style_prop(btn, LV_STYLE_BG_COLOR, 0);
-	lv_obj_remove_local_style_prop(btn, LV_STYLE_BG_OPA, 0);
-	if (accent) {
-		lv_obj_set_style_bg_color(btn, theme()->accent, 0);
-		lv_obj_set_style_bg_opa(btn, LV_OPA_COVER, 0);
-	} else {
-		lv_obj_add_style(btn, &theme_style_switch, 0);
-	}
-
-	lv_label_set_text(button_labels[i], tr(key));
-	lv_obj_set_style_text_color(button_labels[i], accent ? lv_color_white() : theme()->text_primary, 0);
+	dialog_block_accent(btn, accent);
+	settingsrow_set_name(lv_obj_get_child(btn, 0), key);
 	button_actions[i] = action;
 	lv_obj_set_hidden(btn, false);
 }
@@ -206,13 +148,13 @@ static void set_visible(lv_obj_t *obj, bool visible) {
 // Title and message are plain text, already translated; a NULL message hides
 // the line.
 static void layout(const char *title, const char *message, bool notes, bool progress) {
-	lv_label_set_text(title_label, title ? title : "");
+	char lower[256];
+	metro_lower(title ? title : "", lower, sizeof(lower));
+	lv_label_set_text(title_label, lower);
 	lv_label_set_text(message_label, message ? message : "");
 	set_visible(message_label, message && message[0]);
 	set_visible(notes_box, notes);
 	set_visible(bar, progress);
-	lv_obj_set_style_bg_color(bar, theme()->text_secondary, LV_PART_MAIN);
-	lv_obj_set_style_bg_color(bar, theme()->accent, LV_PART_INDICATOR);
 }
 
 static void stop_polling(void) {

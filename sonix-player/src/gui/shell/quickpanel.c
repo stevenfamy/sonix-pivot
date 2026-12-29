@@ -188,8 +188,6 @@ static np_widgets_t np;
 #define TILE_GAP 4
 #define TILE_TOP 62
 #define TILE_MAX_H 104
-#define TILE_BG lv_color_hex(0x4b5058)
-#define TILE_BG_PRESSED lv_color_hex(0x6b7078)
 #define TILE_OFF lv_color_hex(0x8d929a)
 #define TILES_RING 124
 #define TILES_RING_BOTTOM 51
@@ -553,6 +551,7 @@ static void brightness_tile_cb(lv_event_t *e) {
 	if (lv_event_get_code(e) == LV_EVENT_CLICKED) { // comes last, after a tap and after a hold
 		config_set_int("screen", "brightness", (int)power_get_brightness());
 		config_save();
+		lv_obj_send_event(lv_screen_active(), LV_EVENT_REFRESH, NULL); // as in toggled()
 		return;
 	}
 	if (press_dragged) {
@@ -1083,9 +1082,8 @@ static lv_obj_t *make_button(const lv_image_dsc_t *glyph) {
 	lv_obj_add_event_cb(btn, button_guard_cb, LV_EVENT_LONG_PRESSED, NULL);
 	lv_obj_set_style_radius(btn, 0, 0);
 	lv_obj_set_style_pad_all(btn, 0, 0);
-	lv_obj_set_style_bg_color(btn, TILE_BG, 0);
-	lv_obj_set_style_bg_color(btn, TILE_BG_PRESSED, LV_STATE_PRESSED);
-	lv_obj_set_style_bg_opa(btn, LV_OPA_COVER, 0);
+	lv_obj_add_style(btn, &theme_style_tile, 0);
+	lv_obj_add_style(btn, &theme_style_tile_pressed, LV_STATE_PRESSED);
 	lv_obj_set_style_shadow_width(btn, 0, 0);
 	lv_obj_set_style_border_width(btn, 0, 0);
 
@@ -1190,10 +1188,7 @@ static void refresh_audio_buttons(void) {
 // settings answer LV_EVENT_REFRESH by reading it again; the rest ignore it.
 static void toggled(void) {
 	refresh_audio_buttons();
-	lv_obj_t *page = lv_screen_active();
-	if (page) {
-		lv_obj_send_event(page, LV_EVENT_REFRESH, NULL);
-	}
+	lv_obj_send_event(lv_screen_active(), LV_EVENT_REFRESH, NULL);
 }
 
 // Line out: the jack driven for an amplifier, at the fixed level the stock
@@ -1627,8 +1622,7 @@ static void names_clicked_cb(lv_event_t *e) {
 static lv_obj_t *make_tile(const char *text, lv_obj_t **value) {
 	lv_obj_t *tile = lv_obj_create(panel);
 	lv_obj_remove_style_all(tile);
-	lv_obj_set_style_bg_color(tile, TILE_BG, 0);
-	lv_obj_set_style_bg_opa(tile, LV_OPA_COVER, 0);
+	lv_obj_add_style(tile, &theme_style_tile, 0);
 	lv_obj_set_scrollable(tile, false);
 	lv_obj_set_event_bubble(tile, true);
 	*value = lv_label_create(tile);
@@ -1642,7 +1636,7 @@ static lv_obj_t *make_tile(const char *text, lv_obj_t **value) {
 static lv_obj_t *make_brightness_step(const char *text, bool up) {
 	lv_obj_t *sign;
 	lv_obj_t *tile = make_tile(text, &sign);
-	lv_obj_set_style_bg_color(tile, TILE_BG_PRESSED, LV_STATE_PRESSED);
+	lv_obj_add_style(tile, &theme_style_tile_pressed, LV_STATE_PRESSED);
 	lv_obj_add_event_cb(tile, brightness_tile_cb, LV_EVENT_SHORT_CLICKED, (void *)(uintptr_t)up);
 	lv_obj_add_event_cb(tile, brightness_tile_cb, LV_EVENT_LONG_PRESSED_REPEAT, (void *)(uintptr_t)up);
 	lv_obj_add_event_cb(tile, brightness_tile_cb, LV_EVENT_CLICKED, NULL);

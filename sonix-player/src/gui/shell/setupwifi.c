@@ -7,6 +7,7 @@
 #include "lvgl/lvgl.h"
 
 #include "src/gui/fonts/fonts.h"
+#include "src/gui/shell/dialog.h"
 #include "src/gui/settings/timeset.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/shell/keyboard.h"
@@ -318,7 +319,7 @@ static void build_password_panel(gui_config_t *cfg) {
 	lv_obj_set_scrollbar_mode(pw_field, LV_SCROLLBAR_MODE_OFF);
 	lv_obj_align(pw_field, LV_ALIGN_TOP_LEFT, cfg->padding, top + 36);
 	lv_obj_add_style(pw_field, &theme_style_card, 0);
-	lv_obj_set_style_radius(pw_field, 12, 0);
+	lv_obj_set_style_radius(pw_field, 0, 0);
 	lv_obj_set_style_border_width(pw_field, 0, 0);
 	lv_obj_set_style_shadow_width(pw_field, 0, 0);
 	lv_obj_set_style_pad_all(pw_field, 14, 0);
@@ -369,19 +370,7 @@ void setupwifi_init(gui_config_t *cfg) {
 	lv_obj_set_scroll_dir(list, LV_DIR_VER);
 	lv_obj_set_scrollbar_mode(list, LV_SCROLLBAR_MODE_AUTO);
 
-	lv_obj_t *skip = lv_btn_create(panel);
-	lv_obj_set_size(skip, 228, 64);
-	lv_obj_add_style(skip, &theme_style_card, 0);
-	lv_obj_add_style(skip, &theme_style_card_pressed, LV_STATE_PRESSED);
-	lv_obj_set_style_radius(skip, LV_RADIUS_CIRCLE, 0);
-	lv_obj_set_style_border_width(skip, 0, 0);
-	lv_obj_set_style_shadow_width(skip, 0, 0);
-	lv_obj_add_event_cb(skip, skip_cb, LV_EVENT_CLICKED, NULL);
-	lv_obj_t *skip_label = lv_label_create(skip);
-	lv_label_set_text(skip_label, tr("setupwifi_skip"));
-	lv_obj_add_style(skip_label, &theme_style_text, 0);
-	lv_obj_set_style_text_font(skip_label, &font_ui_24, 0);
-	lv_obj_center(skip_label);
+	lv_obj_set_width(dialog_button(panel, "setupwifi_skip", false, skip_cb, NULL), 228);
 
 	build_password_panel(cfg);
 }

@@ -9,6 +9,7 @@
 #include <unistd.h>
 
 #include "src/gui/fonts/fonts.h"
+#include "src/gui/shell/dialog.h"
 #include "src/system/playback/sleeptimer.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/shell/keyboard.h"
@@ -2202,7 +2203,7 @@ static bool dl_start_next(void) {
 			snprintf(count, sizeof(count), tr("podcast_download_count"), dl_queue_next, dl_queue_count);
 			lv_label_set_text_fmt(dl_title, "%s \xC2\xB7 %s", tr("podcast_downloading"), count);
 		} else {
-			lv_label_set_text(dl_title, tr("podcast_downloading"));
+			settingsrow_set_name(dl_title, "podcast_downloading");
 		}
 		dl_paint(0, 0);
 		return true;
@@ -2263,64 +2264,21 @@ static void dl_cancel_cb(lv_event_t *e) {
 
 static void dl_build(gui_config_t *cfg) {
 	dl_veil = lv_obj_create(lv_layer_top());
-	lv_obj_set_size(dl_veil, lv_pct(100), lv_pct(100));
-	lv_obj_set_style_bg_color(dl_veil, lv_color_black(), 0);
-	lv_obj_set_style_bg_opa(dl_veil, LV_OPA_60, 0);
-	lv_obj_set_style_border_width(dl_veil, 0, 0);
-	lv_obj_set_style_radius(dl_veil, 0, 0);
-	lv_obj_set_scrollable(dl_veil, false);
-	lv_obj_set_clickable(dl_veil, true);
-	lv_obj_set_hidden(dl_veil, true);
+	dialog_veil(dl_veil);
 
 	lv_obj_t *card = lv_obj_create(dl_veil);
-	lv_obj_set_size(card, cfg->screen_width - 2 * cfg->padding, LV_SIZE_CONTENT);
-	lv_obj_add_style(card, &theme_style_card, 0);
-	lv_obj_set_style_radius(card, 16, 0);
-	lv_obj_set_style_border_width(card, 0, 0);
-	lv_obj_set_style_shadow_width(card, 0, 0);
-	lv_obj_set_style_pad_all(card, 20, 0);
-	lv_obj_set_style_pad_row(card, 14, 0);
-	lv_obj_set_scrollable(card, false);
-	lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
-	lv_obj_align(card, LV_ALIGN_CENTER, 0, cfg->top_bar_height / 2);
-
-	dl_title = lv_label_create(card);
-	lv_label_set_text(dl_title, tr("podcast_downloading"));
-	lv_obj_add_style(dl_title, &theme_style_text, 0);
-	lv_obj_set_style_text_font(dl_title, &font_ui_24, 0);
-
-	dl_name = lv_label_create(card);
+	dialog_band(card);
+	dl_title = dialog_title(card, "podcast_downloading");
+	dl_name = dialog_text(card, "");
 	lv_label_set_long_mode(dl_name, LV_LABEL_LONG_DOT);
-	lv_obj_set_width(dl_name, lv_pct(100));
-	lv_obj_set_style_max_height(dl_name, 2 * lv_font_get_line_height(&font_ui_20), 0);
-	lv_obj_add_style(dl_name, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(dl_name, &font_ui_20, 0);
+	lv_obj_set_style_max_height(dl_name, 2 * lv_font_get_line_height(fonts_metro_line()), 0);
 
 	dl_bar = lv_bar_create(card);
-	lv_obj_set_size(dl_bar, lv_pct(100), 12);
+	dialog_bar(dl_bar);
 	lv_bar_set_range(dl_bar, 0, 1000);
-	lv_obj_set_style_bg_color(dl_bar, theme()->surface_pressed, LV_PART_MAIN);
-	lv_obj_set_style_bg_opa(dl_bar, LV_OPA_COVER, LV_PART_MAIN);
-	lv_obj_set_style_bg_color(dl_bar, theme()->accent, LV_PART_INDICATOR);
-	lv_obj_set_style_radius(dl_bar, LV_RADIUS_CIRCLE, LV_PART_MAIN);
-	lv_obj_set_style_radius(dl_bar, LV_RADIUS_CIRCLE, LV_PART_INDICATOR);
 
-	dl_amount = lv_label_create(card);
-	lv_obj_add_style(dl_amount, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(dl_amount, &font_ui_18, 0);
-
-	lv_obj_t *cancel = lv_btn_create(card);
-	lv_obj_set_size(cancel, lv_pct(100), 56);
-	lv_obj_set_style_radius(cancel, LV_RADIUS_CIRCLE, 0);
-	lv_obj_set_style_shadow_width(cancel, 0, 0);
-	lv_obj_set_style_border_width(cancel, 0, 0);
-	lv_obj_set_style_bg_color(cancel, theme()->surface_pressed, 0);
-	lv_obj_add_event_cb(cancel, dl_cancel_cb, LV_EVENT_CLICKED, NULL);
-	lv_obj_t *cancel_label = lv_label_create(cancel);
-	lv_label_set_text(cancel_label, tr("cancel"));
-	lv_obj_set_style_text_font(cancel_label, &font_ui_22, 0);
-	lv_obj_set_style_text_color(cancel_label, theme()->text_primary, 0);
-	lv_obj_center(cancel_label);
+	dl_amount = dialog_text(card, "");
+	dialog_button(dialog_buttons(card), "cancel", false, dl_cancel_cb, NULL);
 
 	dl_timer = lv_timer_create(dl_poll_cb, DL_POLL_MS, NULL);
 	lv_timer_pause(dl_timer);
@@ -3196,7 +3154,7 @@ static void build_search_page(gui_config_t *cfg) {
 	lv_obj_set_scrollbar_mode(search_field, LV_SCROLLBAR_MODE_OFF);
 	lv_obj_align(search_field, LV_ALIGN_TOP_LEFT, cfg->padding, top);
 	lv_obj_add_style(search_field, &theme_style_card, 0);
-	lv_obj_set_style_radius(search_field, 12, 0);
+	lv_obj_set_style_radius(search_field, 0, 0);
 	lv_obj_set_style_border_width(search_field, 0, 0);
 	lv_obj_set_style_shadow_width(search_field, 0, 0);
 	lv_obj_set_style_pad_all(search_field, 14, 0);

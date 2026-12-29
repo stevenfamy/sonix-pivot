@@ -116,7 +116,6 @@
 #define CF_BACK_LIST_MAX 400
 #define CF_BACK_ROW_H 62
 #define CF_BACK_ROWS 64
-#define CF_BACK_RADIUS 16
 
 // The scroll position is kept in 16.16 of a place, so a drag moves the column
 // by fractions of a record and every record's angle moves with it.
@@ -2175,7 +2174,7 @@ void coverflow_init(gui_config_t *cfg) {
 	back_card = lv_obj_create(back_veil);
 	lv_obj_add_style(back_card, &theme_style_card, 0);
 	lv_obj_set_size(back_card, CF_BACK_H_MIN, back_width);
-	lv_obj_set_style_radius(back_card, CF_BACK_RADIUS, 0);
+	lv_obj_set_style_radius(back_card, 0, 0);
 	// theme_style_card sets three colours and nothing else, so what LVGL's own
 	// default put on the object -- a two-pixel border, a five-pixel radius, an
 	// outline on focus -- is still there until it is taken off by hand.

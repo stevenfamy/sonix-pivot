@@ -11,6 +11,7 @@
 #include "lvgl/lvgl.h"
 
 #include "src/gui/fonts/fonts.h"
+#include "src/gui/shell/dialog.h"
 #include "src/gui/library/music.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/shell/main_menu.h"
@@ -114,7 +115,7 @@ void libraryscan_begin(void) {
 // Which folders: the card's top-level folders, ticked, before the scan starts
 // ---------------------------------------------------------------------------
 
-#define PICK_CHROME_H 250 // the card's title, note, buttons and padding
+#define PICK_CHROME_H 330 // the band's title, note, buttons and padding
 // Rows are made this many at a time, more as the list nears its end.
 #define PICK_BATCH 30
 
@@ -270,67 +271,18 @@ static void pick_scan_cb(lv_event_t *e) {
 	switch_screen(libraryscan_screen);
 }
 
-static lv_obj_t *pick_button(lv_obj_t *parent, const char *text, bool accent, lv_event_cb_t cb) {
-	lv_obj_t *btn = lv_btn_create(parent);
-	lv_obj_set_height(btn, 56);
-	lv_obj_set_flex_grow(btn, 1);
-	lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0);
-	lv_obj_set_style_shadow_width(btn, 0, 0);
-	lv_obj_set_style_border_width(btn, 0, 0);
-	lv_obj_set_style_bg_color(btn, accent ? theme()->accent : theme()->surface_pressed, 0);
-	lv_obj_add_event_cb(btn, cb, LV_EVENT_CLICKED, NULL);
-	lv_obj_t *label = lv_label_create(btn);
-	lv_label_set_text(label, tr(text));
-	lv_obj_set_style_text_font(label, &font_ui_22, 0);
-	lv_obj_set_style_text_color(label, accent ? lv_color_white() : theme()->text_primary, 0);
-	lv_obj_center(label);
-	return btn;
-}
-
 static void pick_scroll_cb(lv_event_t *e);
 
 static void pick_build(void) {
 	gui_config_t *cfg = pick_cfg;
 	pick_veil = lv_obj_create(lv_layer_top());
-	lv_obj_set_size(pick_veil, lv_pct(100), lv_pct(100));
-	lv_obj_set_style_bg_color(pick_veil, lv_color_black(), 0);
-	lv_obj_set_style_bg_opa(pick_veil, LV_OPA_60, 0);
-	lv_obj_set_style_border_width(pick_veil, 0, 0);
-	lv_obj_set_style_radius(pick_veil, 0, 0);
-	lv_obj_set_style_pad_all(pick_veil, 0, 0);
-	lv_obj_set_scrollable(pick_veil, false);
-	lv_obj_set_clickable(pick_veil, true);
-	lv_obj_set_hidden(pick_veil, true);
+	dialog_veil(pick_veil);
 	lv_obj_add_event_cb(pick_veil, pick_veil_cb, LV_EVENT_CLICKED, NULL);
 
 	lv_obj_t *card = lv_obj_create(pick_veil);
-	lv_obj_set_size(card, cfg->screen_width - 2 * cfg->padding, LV_SIZE_CONTENT);
-	lv_obj_set_style_max_height(card, cfg->screen_height - cfg->top_bar_height - 2 * cfg->padding, 0);
-	lv_obj_add_style(card, &theme_style_card, 0);
-	lv_obj_set_style_radius(card, 16, 0);
-	lv_obj_set_style_border_width(card, 0, 0);
-	lv_obj_set_style_shadow_width(card, 0, 0);
-	lv_obj_set_style_pad_all(card, 20, 0);
-	lv_obj_set_style_pad_row(card, 12, 0);
-	lv_obj_set_scrollable(card, false);
-	lv_obj_set_clickable(card, true);
-	lv_obj_set_event_bubble(card, false);
-	lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
-	lv_obj_align(card, LV_ALIGN_CENTER, 0, cfg->top_bar_height / 2);
-
-	lv_obj_t *title = lv_label_create(card);
-	lv_label_set_text(title, tr("musicsettings_scan_the_music_library"));
-	lv_label_set_long_mode(title, LV_LABEL_LONG_WRAP);
-	lv_obj_set_width(title, lv_pct(100));
-	lv_obj_add_style(title, &theme_style_text, 0);
-	lv_obj_set_style_text_font(title, &font_ui_24, 0);
-
-	lv_obj_t *note = lv_label_create(card);
-	lv_label_set_text(note, tr("libraryscan_choose_folders_note"));
-	lv_label_set_long_mode(note, LV_LABEL_LONG_WRAP);
-	lv_obj_set_width(note, lv_pct(100));
-	lv_obj_add_style(note, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(note, &font_ui_18, 0);
+	dialog_band(card);
+	dialog_title(card, "musicsettings_scan_the_music_library");
+	dialog_text(card, "libraryscan_choose_folders_note");
 
 	// The folders scroll; the title and the buttons stay put.
 	pick_list = lv_obj_create(card);
@@ -338,21 +290,16 @@ static void pick_build(void) {
 	lv_obj_set_width(pick_list, lv_pct(100));
 	lv_obj_set_height(pick_list, LV_SIZE_CONTENT);
 	// What the panel leaves once the title, the note and the buttons are in.
-	lv_obj_set_style_max_height(pick_list, cfg->screen_height - cfg->top_bar_height - 2 * cfg->padding - PICK_CHROME_H,
-								0);
-	lv_obj_set_style_pad_row(pick_list, 6, 0);
+	lv_obj_set_style_max_height(pick_list, cfg->screen_height - cfg->top_bar_height - PICK_CHROME_H, 0);
+	lv_obj_set_style_pad_row(pick_list, 4, 0);
 	lv_obj_set_flex_flow(pick_list, LV_FLEX_FLOW_COLUMN);
 	lv_obj_set_scroll_dir(pick_list, LV_DIR_VER);
 	lv_obj_set_scrollbar_mode(pick_list, LV_SCROLLBAR_MODE_AUTO);
 	lv_obj_add_event_cb(pick_list, pick_scroll_cb, LV_EVENT_SCROLL, NULL);
 
-	lv_obj_t *buttons = lv_obj_create(card);
-	lv_obj_remove_style_all(buttons);
-	lv_obj_set_size(buttons, lv_pct(100), LV_SIZE_CONTENT);
-	lv_obj_set_style_pad_column(buttons, 12, 0);
-	lv_obj_set_flex_flow(buttons, LV_FLEX_FLOW_ROW);
-	pick_button(buttons, "cancel", false, pick_cancel_cb);
-	pick_scan_btn = pick_button(buttons, "scan", true, pick_scan_cb);
+	lv_obj_t *buttons = dialog_buttons(card);
+	dialog_button(buttons, "cancel", false, pick_cancel_cb, NULL);
+	pick_scan_btn = dialog_button(buttons, "scan", true, pick_scan_cb, NULL);
 }
 
 // Makes up to `n` more rows, after the ones already there.
@@ -360,11 +307,8 @@ static void pick_append(int n) {
 	int last = pick_built + n < pick_count ? pick_built + n : pick_count;
 	for (int i = pick_built; i < last; i++) {
 		lv_obj_t *row = lv_btn_create(pick_list);
+		dialog_block(row, false);
 		lv_obj_set_size(row, lv_pct(100), 60);
-		lv_obj_set_style_bg_color(row, theme()->surface_pressed, 0);
-		lv_obj_set_style_radius(row, 10, 0);
-		lv_obj_set_style_shadow_width(row, 0, 0);
-		lv_obj_set_style_border_width(row, 0, 0);
 		lv_obj_set_style_pad_hor(row, 16, 0);
 		lv_obj_set_style_pad_column(row, 10, 0);
 		lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
@@ -380,15 +324,13 @@ static void pick_append(int n) {
 		lv_label_set_text(label, pick_names[i]);
 		lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
 		lv_obj_set_flex_grow(label, 1);
-		lv_obj_set_height(label, lv_font_get_line_height(&font_ui_22));
+		lv_obj_set_height(label, lv_font_get_line_height(fonts_metro_line()));
 		lv_obj_add_style(label, &theme_style_text, 0);
-		lv_obj_set_style_text_font(label, &font_ui_22, 0);
+		lv_obj_set_style_text_font(label, fonts_metro_line(), 0);
 
 		pick_marks[i] = lv_image_create(row);
 		lv_image_set_src(pick_marks[i], &icon_check);
 		lv_obj_add_style(pick_marks[i], &theme_style_icon, 0);
-		lv_obj_set_style_image_recolor(pick_marks[i], theme()->accent, 0);
-		lv_obj_set_style_image_recolor_opa(pick_marks[i], LV_OPA_COVER, 0);
 		lv_obj_set_style_image_opa(pick_marks[i], pick_on[i] ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
 	}
 	pick_built = last;
@@ -423,24 +365,10 @@ void libraryscan_choose_folders(void) {
 
 // Both buttons sit at the same place at the bottom of the screen; only one is
 // ever visible.
-static lv_obj_t *make_button(lv_obj_t *parent, const char *text, lv_color_t colour, lv_event_cb_t cb,
-							 gui_config_t *cfg) {
-	lv_obj_t *button = lv_btn_create(parent);
-	lv_obj_set_size(button, 240, 68);
+static lv_obj_t *make_button(const char *text, lv_event_cb_t cb, gui_config_t *cfg) {
+	lv_obj_t *button = dialog_button(libraryscan_screen, text, true, cb, NULL);
+	lv_obj_set_width(button, 240);
 	lv_obj_align(button, LV_ALIGN_BOTTOM_MID, 0, -(cfg->padding * 2));
-	lv_obj_add_style(button, &theme_style_card_pressed, LV_STATE_PRESSED);
-	lv_obj_set_style_bg_color(button, colour, 0);
-	lv_obj_set_style_bg_opa(button, LV_OPA_COVER, 0);
-	lv_obj_set_style_radius(button, LV_RADIUS_CIRCLE, 0); // Adwaita pill button
-	lv_obj_set_style_shadow_width(button, 0, 0);
-	lv_obj_add_event_cb(button, cb, LV_EVENT_CLICKED, NULL);
-
-	lv_obj_t *label = lv_label_create(button);
-	lv_label_set_text(label, tr(text));
-	lv_obj_set_style_text_font(label, &font_ui_24, 0);
-	lv_obj_set_style_text_color(label, lv_color_white(), 0);
-	lv_obj_center(label);
-
 	return button;
 }
 
@@ -579,8 +507,9 @@ void libraryscan_init(gui_config_t *cfg) {
 
 	// The two buttons share the foot of the page: cancel while the scan runs, OK
 	// once it is done.
-	cancel_button = make_button(libraryscan_screen, "cancel", lv_color_make(210, 66, 58), cancel_cb, cfg);
-	ok_button = make_button(libraryscan_screen, "ok", theme()->accent, ok_cb, cfg);
+	cancel_button = make_button("cancel", cancel_cb, cfg);
+	lv_obj_set_style_bg_color(cancel_button, lv_color_make(210, 66, 58), 0);
+	ok_button = make_button("ok", ok_cb, cfg);
 	lv_obj_set_hidden(ok_button, true);
 
 	poll_timer = lv_timer_create(poll_cb, SCAN_POLL_MS, NULL);

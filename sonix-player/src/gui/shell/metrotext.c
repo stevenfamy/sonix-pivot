@@ -3,12 +3,10 @@
 #include <stdio.h>
 #include <string.h>
 
-// ponytail: ASCII and the accented Latin-1 letters only, other capitals stay as
-// they are; use a Unicode table if a language needs it.
-// The two-byte letters the interface's languages use, as code points. Latin-1
+// ponytail: the two-byte letters the interface's languages use, as code points. Latin-1
 // has its cases 0x20 apart, like A and a; so does the main row of Cyrillic. In
 // Latin Extended-A they alternate, the capital even in most of it and odd from
-// U+0139 to U+0148 and from U+0179.
+// U+0139 to U+0148 and from U+0179. Other capitals stay as they are; a Unicode table if a language needs it.
 static unsigned map_letter(unsigned c, bool lower) {
 	if (c >= 0xC0 && c <= 0xFE) {
 		if (c == 0xD7 || c == 0xF7 || c == 0xDF) return c; // x, division, sharp s

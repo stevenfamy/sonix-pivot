@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "src/gui/fonts/fonts.h"
+#include "src/gui/shell/dialog.h"
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/switcher.h"
@@ -308,22 +309,9 @@ void lyricsearch_init(gui_config_t *cfg) {
 	lv_obj_align(apply_bar, LV_ALIGN_BOTTOM_MID, 0, 0);
 	lv_obj_set_scrollable(apply_bar, false);
 
-	lv_obj_t *apply = lv_btn_create(apply_bar);
+	lv_obj_t *apply = dialog_button(apply_bar, "lyrics_apply", true, apply_cb, NULL);
 	lv_obj_set_size(apply, APPLY_W, APPLY_H);
 	lv_obj_center(apply);
-	lv_obj_add_style(apply, &theme_style_card, 0);
-	lv_obj_add_style(apply, &theme_style_accent_bg, 0);
-	lv_obj_add_style(apply, &theme_style_card_pressed, LV_STATE_PRESSED);
-	lv_obj_set_style_radius(apply, LV_RADIUS_CIRCLE, 0);
-	lv_obj_set_style_border_width(apply, 0, 0);
-	lv_obj_set_style_shadow_width(apply, 0, 0);
-	lv_obj_add_event_cb(apply, apply_cb, LV_EVENT_CLICKED, NULL);
-
-	lv_obj_t *apply_label = lv_label_create(apply);
-	lv_label_set_text(apply_label, tr("lyrics_apply"));
-	lv_obj_set_style_text_font(apply_label, &font_ui_24, 0);
-	lv_obj_set_style_text_color(apply_label, lv_color_white(), 0);
-	lv_obj_center(apply_label);
 
 	show_list();
 

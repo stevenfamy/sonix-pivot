@@ -94,6 +94,9 @@ static void screensaver_refresh(void) {
 		lv_obj_remove_state(screensaver_switch, LV_STATE_CHECKED);
 		lv_obj_set_hidden(screensaver_pills, true);
 	}
+	// In lower case the English is also that of another tag, so a change of
+	// language can pick the wrong one.
+	settingsrow_set_name(lv_obj_get_child(screensaver_album_pill, 0), "queue_now_playing");
 	screensaver_source_t source = screensaver_source();
 	settingsrow_pill_active(screensaver_album_pill, source == SCREENSAVER_SOURCE_ALBUM);
 	settingsrow_pill_active(screensaver_images_pill, source == SCREENSAVER_SOURCE_IMAGES);
@@ -225,6 +228,7 @@ static void screensettings_loaded_cb(lv_event_t *e) {
 	}
 	lv_slider_set_value(brightness_slider, (int32_t)value, LV_ANIM_OFF);
 	brightness_show_value(value, max);
+	screensaver_refresh();
 }
 
 static void build_screen_page(gui_config_t *cfg) {
@@ -472,6 +476,7 @@ lv_obj_t *settings_body(gui_config_t *cfg, bool music) {
 	bodies[word] = settingsrow_body(screen, cfg, settingsrow_content_top(cfg) + PIVOTHEAD_HEIGHT);
 	pivothead_swipe(bodies[word], turn);
 	lv_obj_add_event_cb(screen, words_loaded_cb, LV_EVENT_SCREEN_LOADED, (void *)(intptr_t)word);
+	lv_obj_add_event_cb(screen, words_loaded_cb, LV_EVENT_REFRESH, (void *)(intptr_t)word);
 	return bodies[word];
 }
 
@@ -527,6 +532,7 @@ void settings_init(gui_config_t *cfg) {
 	settingsrow_add(container, "power", &lines.power, switch_screen_cb, powersettings_screen);
 	settingsrow_add(container, "system", &lines.system, switch_screen_cb, systempage_screen);
 	lv_obj_add_event_cb(settings_screen, settings_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
+	lv_obj_add_event_cb(settings_screen, settings_loaded_cb, LV_EVENT_REFRESH, NULL);
 
 	// Hidden until the build number in System > Info is tapped five times.
 	// Built regardless, so unlocking is a visibility change rather than a

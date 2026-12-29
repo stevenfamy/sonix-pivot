@@ -65,4 +65,19 @@ Pages under Settings that drew a card of their own use the shared row shell.
 - Date and time: the two tabs became one switch, *automatic*, with the wheels
   under it, dimmed while it is on.
 - Lists outside settings that draw their own cards (podcasts, audiobooks,
-  files, the pop-ups) are not part of this.
+  files) are not part of this.
+
+## Pop-ups
+
+Added on request after the settings: menus, questions and notices in the same
+look. `dialog.c` holds it, and every pop-up is built from it.
+
+- A menu is a column of separate flat blocks in the grey of the quick panel's
+  tiles, a small gap between them, light lowercase text. Where the menu is a
+  choice, the chosen block is filled in the accent colour; no ticks.
+- A question or a notice is a flat band across the full width over the dimmed
+  page: a light lowercase title, grey text, all at the left, and square buttons
+  sharing the width, the one that goes ahead in the accent colour.
+- The volume bar, the power-off sliders, the ebook reader's menu, the game menu,
+  text fields and buttons on full pages (scan, first start, podcasts) lost their
+  rounded corners with it. The keys of the keyboard keep their colours.

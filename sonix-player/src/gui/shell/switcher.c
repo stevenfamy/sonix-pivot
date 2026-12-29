@@ -108,8 +108,7 @@ void switch_screen_no_history(lv_obj_t *target_screen) { load_screen(target_scre
 void switch_screen_beside(lv_obj_t *target_screen) {
 	if (player_return_screen == lv_screen_active()) {
 		player_return_screen = target_screen;
-	}
-	if (screen_history_len > 0 && screen_history[screen_history_len - 1] == target_screen) {
+	} else if (screen_history_len > 0 && screen_history[screen_history_len - 1] == target_screen) {
 		screen_history_len--; // or going back would stay on this page
 	}
 	load_screen(target_screen);
@@ -250,6 +249,7 @@ static void back_underlay_build(void) {
 		// Its titles and spinners are parked while it is out of sight; in the
 		// picture they must look as they will once the drag lands there.
 		animpark_wake(target);
+		lv_obj_send_event(target, LV_EVENT_REFRESH, NULL); // what it shows may have been set since
 		back_snapshot = lv_snapshot_take(target, LV_COLOR_FORMAT_RGB565);
 		if (was_hidden) {
 			lv_obj_set_hidden(target, true);

@@ -30,7 +30,6 @@ lv_obj_t *btaudio_screen;
 static lv_obj_t *volume_switch;
 static lv_obj_t *airpods_row;
 static lv_obj_t *airpods_icon;
-static lv_obj_t *codec_row;
 static lv_obj_t *codec_value;
 static lv_timer_t *poll_timer;
 
@@ -248,7 +247,6 @@ static void codec_row_cb(lv_event_t *e) {
 // value would use on any other row.
 // ---------------------------------------------------------------------------
 
-#define AIRPODS_ICON_INSET 48 // clears the chevron at the row's right edge
 
 static void airpods_row_cb(lv_event_t *e) {
 	(void)e;
@@ -478,9 +476,9 @@ static void build_name_layer(gui_config_t *cfg) {
 	lv_obj_set_hidden(name_layer, true);
 
 	lv_obj_t *heading = lv_label_create(name_layer);
-	lv_label_set_text(heading, tr("bt_rename"));
+	settingsrow_set_name(heading, "bt_rename");
 	lv_obj_add_style(heading, &theme_style_text, 0);
-	lv_obj_set_style_text_font(heading, &font_ui_24, 0);
+	lv_obj_set_style_text_font(heading, fonts_metro_row(), 0);
 	lv_obj_align(heading, LV_ALIGN_TOP_LEFT, cfg->padding, cfg->padding + cfg->top_bar_height + 10);
 
 	lv_obj_t *cancel = lv_btn_create(name_layer);
@@ -507,7 +505,7 @@ static void build_name_layer(gui_config_t *cfg) {
 	lv_obj_set_scrollbar_mode(name_field, LV_SCROLLBAR_MODE_OFF);
 	lv_obj_align(name_field, LV_ALIGN_TOP_LEFT, cfg->padding, cfg->padding + cfg->top_bar_height + 60);
 	lv_obj_add_style(name_field, &theme_style_card, 0);
-	lv_obj_set_style_radius(name_field, 12, 0);
+	lv_obj_set_style_radius(name_field, 0, 0);
 	lv_obj_set_style_border_width(name_field, 0, 0);
 	lv_obj_set_style_shadow_width(name_field, 0, 0);
 	lv_obj_set_style_pad_all(name_field, 14, 0);
@@ -536,11 +534,11 @@ void btaudio_init(gui_config_t *cfg) {
 	airpods_icon = lv_image_create(airpods_row);
 	lv_obj_add_style(airpods_icon, &theme_style_icon, 0);
 	lv_image_set_src(airpods_icon, airpodspage_model_icon(AIRPODS_MODEL_UNKNOWN));
-	lv_obj_align(airpods_icon, LV_ALIGN_RIGHT_MID, -AIRPODS_ICON_INSET, 0);
+	lv_obj_align(airpods_icon, LV_ALIGN_RIGHT_MID, 0, 0);
 	lv_obj_set_hidden(airpods_row, true);
 
 	// The codec in use, and the list of what the sink offered.
-	codec_row = settingsrow_add(container, "btaudio_codecs", &codec_value, codec_row_cb, NULL);
+	settingsrow_add(container, "btaudio_codecs", &codec_value, codec_row_cb, NULL);
 
 	// One level or two, on by default. On, the keys here move the headphones
 	// over AVRCP absolute volume and their own buttons move the number on the

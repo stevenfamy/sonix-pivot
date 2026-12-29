@@ -10,6 +10,7 @@
 
 #include "src/gui/shell/gui.h"
 #include "src/gui/fonts/fonts.h"
+#include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/shell/theme.h"
 #include "src/system/device/clock.h"
@@ -23,8 +24,8 @@
 #include "src/system/streaming/radio.h"
 
 // ---------------------------------------------------------------------------
-// The power menu, iOS-style: two slide-to-confirm pills over a near-opaque
-// black veil, and a round cancel button at the bottom that turns red under the
+// The power menu: two slide-to-confirm blocks over a near-opaque black veil,
+// and a round cancel button at the bottom that turns red under the
 // finger. Sliding is the point: powering off a music player in a pocket must
 // take a deliberate gesture, not a stray tap.
 // ---------------------------------------------------------------------------
@@ -175,7 +176,7 @@ static void slide_event_cb(lv_event_t *e) {
 	}
 }
 
-// One pill: a rounded container carrying the hint text, with a transparent
+// One block: a flat container carrying the hint text, with a transparent
 // slider inside it that is half a knob narrower on each side -- LVGL runs the
 // knob's centre from slider edge to slider edge, so insetting the slider is
 // what keeps the white disc inside the pill at both extremes.
@@ -183,24 +184,20 @@ static void make_slide(lv_obj_t *parent, slide_t *s, const lv_image_dsc_t *icon,
 					   const char *text, void (*action)(void)) {
 	s->action = action;
 
-	// The visible pill: translucent white over the blur, like iOS.
 	s->pill = lv_obj_create(parent);
+	lv_obj_remove_style_all(s->pill);
 	lv_obj_set_size(s->pill, SLIDE_WIDTH, SLIDE_HEIGHT);
-	lv_obj_set_style_radius(s->pill, LV_RADIUS_CIRCLE, 0);
-	lv_obj_set_style_bg_color(s->pill, lv_color_white(), 0);
-	lv_obj_set_style_bg_opa(s->pill, LV_OPA_20, 0);
-	lv_obj_set_style_border_width(s->pill, 0, 0);
-	lv_obj_set_style_pad_all(s->pill, 0, 0);
+	lv_obj_add_style(s->pill, &theme_style_tile, 0);
 	lv_obj_set_scrollable(s->pill, false);
 
 	// The instruction, centred on the pill; it fades as the knob advances.
 	s->label = lv_label_create(s->pill);
-	lv_label_set_text(s->label, tr(text));
-	lv_obj_set_style_text_font(s->label, &font_ui_24, 0);
+	settingsrow_set_name(s->label, text);
+	lv_obj_set_style_text_font(s->label, fonts_metro_line(), 0);
 	lv_obj_set_style_text_color(s->label, lv_color_white(), 0);
 	lv_obj_center(s->label);
 
-	// The working part: invisible track, white disc knob.
+	// The working part: invisible track, white square knob.
 	s->slider = lv_slider_create(s->pill);
 	lv_obj_set_size(s->slider, SLIDE_WIDTH - SLIDE_HEIGHT, SLIDE_HEIGHT);
 	lv_obj_center(s->slider);
@@ -212,13 +209,11 @@ static void make_slide(lv_obj_t *parent, slide_t *s, const lv_image_dsc_t *icon,
 	lv_obj_set_style_bg_opa(s->slider, LV_OPA_TRANSP, LV_PART_MAIN);
 	lv_obj_set_style_bg_opa(s->slider, LV_OPA_TRANSP, LV_PART_INDICATOR);
 
-	lv_obj_set_style_radius(s->slider, LV_RADIUS_CIRCLE, LV_PART_KNOB);
+	lv_obj_set_style_radius(s->slider, 0, LV_PART_KNOB);
 	lv_obj_set_style_bg_color(s->slider, lv_color_white(), LV_PART_KNOB);
 	lv_obj_set_style_bg_opa(s->slider, LV_OPA_COVER, LV_PART_KNOB);
 	lv_obj_set_style_pad_all(s->slider, (SLIDE_KNOB - SLIDE_HEIGHT) / 2, LV_PART_KNOB);
-	lv_obj_set_style_shadow_width(s->slider, 10, LV_PART_KNOB);
-	lv_obj_set_style_shadow_opa(s->slider, LV_OPA_40, LV_PART_KNOB);
-	lv_obj_set_style_shadow_color(s->slider, lv_color_black(), LV_PART_KNOB);
+	lv_obj_set_style_shadow_width(s->slider, 0, LV_PART_KNOB);
 
 	// Drag only, never tap. A plain LVGL slider jumps its value to wherever the
 	// finger presses, so one tap near the far end of the track would pass the
@@ -289,11 +284,11 @@ void powermenu_init(gui_config_t *cfg) {
 	lv_obj_set_size(cancel, CANCEL_SIZE, CANCEL_SIZE);
 	lv_obj_align(cancel, LV_ALIGN_BOTTOM_MID, 0, -84);
 	lv_obj_set_style_radius(cancel, LV_RADIUS_CIRCLE, 0);
-	lv_obj_set_style_bg_color(cancel, lv_color_white(), 0);
-	lv_obj_set_style_bg_opa(cancel, LV_OPA_30, 0);
+	lv_obj_set_style_bg_opa(cancel, LV_OPA_TRANSP, 0);
 	lv_obj_set_style_bg_color(cancel, lv_color_make(224, 27, 36), LV_STATE_PRESSED);
 	lv_obj_set_style_bg_opa(cancel, LV_OPA_COVER, LV_STATE_PRESSED);
-	lv_obj_set_style_border_width(cancel, 0, 0);
+	lv_obj_set_style_border_width(cancel, 3, 0); // a ring, like the way back
+	lv_obj_set_style_border_color(cancel, lv_color_white(), 0);
 	lv_obj_set_style_shadow_width(cancel, 0, 0);
 	lv_obj_add_event_cb(cancel, cancel_cb, LV_EVENT_CLICKED, NULL);
 
@@ -304,8 +299,8 @@ void powermenu_init(gui_config_t *cfg) {
 	lv_obj_center(cancel_icon);
 
 	lv_obj_t *cancel_label = lv_label_create(panel);
-	lv_label_set_text(cancel_label, tr("cancel"));
-	lv_obj_set_style_text_font(cancel_label, &font_ui_24, 0);
+	settingsrow_set_name(cancel_label, "cancel");
+	lv_obj_set_style_text_font(cancel_label, fonts_metro_line(), 0);
 	lv_obj_set_style_text_color(cancel_label, lv_color_white(), 0);
 	lv_obj_align(cancel_label, LV_ALIGN_BOTTOM_MID, 0, -44);
 

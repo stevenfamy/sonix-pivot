@@ -15,6 +15,7 @@
 
 #include "src/gui/nowplaying/coverloader.h"
 #include "src/gui/fonts/fonts.h"
+#include "src/gui/shell/dialog.h"
 #include "src/gui/shell/gui.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/settings/musicsettings.h"
@@ -3896,60 +3897,21 @@ static void play_menu_dismiss_cb(lv_event_t *e) {
 	play_menu_hide();
 }
 
-static lv_obj_t *play_menu_row(lv_obj_t *parent, const char *text, lv_event_cb_t cb) {
-	lv_obj_t *row = lv_btn_create(parent);
-	lv_obj_set_size(row, lv_pct(100), 76);
-	lv_obj_add_style(row, &theme_style_card, 0);
-	lv_obj_add_style(row, &theme_style_card_pressed, LV_STATE_PRESSED);
-	lv_obj_set_style_radius(row, 12, 0);
-	lv_obj_set_style_border_width(row, 0, 0);
-	lv_obj_set_style_shadow_width(row, 0, 0);
-	lv_obj_set_style_pad_hor(row, 16, 0);
-	lv_obj_set_scrollable(row, false);
-	lv_obj_add_event_cb(row, cb, LV_EVENT_CLICKED, NULL);
-
-	lv_obj_t *label = lv_label_create(row);
-	lv_label_set_text(label, tr(text));
-	lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
-	lv_obj_set_width(label, lv_pct(100));
-	lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
-	lv_obj_add_style(label, &theme_style_text, 0);
-	lv_obj_set_style_text_font(label, &font_ui_22, 0);
-	lv_obj_center(label);
-
-	return row;
-}
-
 // Built once, on the artist-records screen, and shown and hidden from there.
 static void play_menu_build(panel_t *p) {
 	p->play_menu = lv_obj_create(p->screen);
-	lv_obj_remove_style_all(p->play_menu);
-	lv_obj_set_size(p->play_menu, lv_pct(100), lv_pct(100));
-	lv_obj_set_style_bg_color(p->play_menu, lv_color_black(), 0);
-	lv_obj_set_style_bg_opa(p->play_menu, LV_OPA_60, 0);
-	lv_obj_set_clickable(p->play_menu, true);
-	lv_obj_set_scrollable(p->play_menu, false);
-	lv_obj_set_hidden(p->play_menu, true);
+	dialog_veil(p->play_menu);
 	lv_obj_add_event_cb(p->play_menu, play_menu_dismiss_cb, LV_EVENT_CLICKED, NULL);
 
 	lv_obj_t *card = lv_obj_create(p->play_menu);
-	lv_obj_set_size(card, 380, LV_SIZE_CONTENT);
+	dialog_menu(card);
 	lv_obj_center(card);
-	lv_obj_add_style(card, &theme_style_screen, 0);
-	lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
-	lv_obj_set_style_radius(card, 18, 0);
-	lv_obj_set_style_border_width(card, 0, 0);
-	lv_obj_set_style_shadow_width(card, 0, 0);
-	lv_obj_set_style_pad_all(card, 16, 0);
-	lv_obj_set_style_pad_gap(card, 10, 0);
-	lv_obj_set_scrollable(card, false);
-	lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_flex_align(card, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
-	play_menu_row(card, "medialist_play_in_random_order", play_menu_shuffle_cb);
-	play_menu_row(card, "medialist_play_in_sequence", play_menu_sequence_cb);
-	p->play_menu_random_album = play_menu_row(card, "medialist_play_albums_in_random_order", play_menu_random_album_cb);
-	play_menu_row(card, "medialist_queue_random_track", play_menu_random_track_cb);
+	dialog_menu_row(card, "medialist_play_in_random_order", false, play_menu_shuffle_cb, NULL);
+	dialog_menu_row(card, "medialist_play_in_sequence", false, play_menu_sequence_cb, NULL);
+	p->play_menu_random_album =
+		dialog_menu_row(card, "medialist_play_albums_in_random_order", false, play_menu_random_album_cb, NULL);
+	dialog_menu_row(card, "medialist_queue_random_track", false, play_menu_random_track_cb, NULL);
 }
 
 static void play_menu_clicked_cb(lv_event_t *e) {

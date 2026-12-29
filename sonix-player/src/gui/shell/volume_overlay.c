@@ -3,14 +3,14 @@
 #include "lvgl/lvgl.h"
 
 #include "src/gui/fonts/fonts.h"
+#include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/settings/screensaver.h"
 #include "src/gui/shell/theme.h"
 #include "src/system/audio/alsa-controls.h"
 
-// GNOME's OSD look: a rounded pill, icon on the left, a slim scale, the number
-// on the right. The scale is a real slider, so the level can be dragged with a
+// A flat block: icon on the left, the number, and a slim scale. The scale is a real slider, so the level can be dragged with a
 // finger while the pill is up.
 //
 // The pill follows the theme rather than being dark in both: it sits over the
@@ -19,7 +19,6 @@
 #define OVERLAY_WIDTH 340
 #define OVERLAY_HEIGHT 72
 #define OVERLAY_TOP_Y 96 // clear of the artwork
-#define OVERLAY_RADIUS (OVERLAY_HEIGHT / 2)
 #define OVERLAY_HIDE_MS 1600
 
 // Where the icon changes: silent, quiet, loud.
@@ -63,13 +62,6 @@ static void apply_theme(void) {
 
 	apply_label_color(shown_percent);
 
-	// The unfilled part of the scale: the text colour at low opacity reads as
-	// a quiet groove.
-	lv_obj_set_style_bg_color(overlay_slider, theme()->text_primary, LV_PART_MAIN);
-	lv_obj_set_style_bg_opa(overlay_slider, LV_OPA_20, LV_PART_MAIN);
-
-	lv_obj_set_style_bg_color(overlay_slider, theme()->accent, LV_PART_INDICATOR);
-	theme_apply_slider_knob(overlay_slider);
 }
 
 static void hide_cb(lv_timer_t *timer) {
@@ -172,7 +164,7 @@ void volume_overlay_init(gui_config_t *cfg) {
 	overlay = lv_obj_create(veil);
 	lv_obj_set_size(overlay, OVERLAY_WIDTH, OVERLAY_HEIGHT);
 	lv_obj_align(overlay, LV_ALIGN_TOP_MID, 0, OVERLAY_TOP_Y);
-	lv_obj_set_style_radius(overlay, OVERLAY_RADIUS, 0);
+	lv_obj_set_style_radius(overlay, 0, 0);
 	lv_obj_set_style_border_width(overlay, 0, 0);
 	lv_obj_set_style_shadow_width(overlay, 0, 0);
 	lv_obj_set_style_pad_hor(overlay, 22, 0);
@@ -190,28 +182,16 @@ void volume_overlay_init(gui_config_t *cfg) {
 	// The number rides right beside the glyph; the scale takes the rest.
 	overlay_label = lv_label_create(overlay);
 	lv_label_set_text(overlay_label, "0");
-	lv_obj_set_style_text_font(overlay_label, &font_ui_24, 0);
+	lv_obj_set_style_text_font(overlay_label, fonts_metro_line(), 0);
 	lv_obj_set_width(overlay_label, 42);
 	lv_obj_set_style_text_align(overlay_label, LV_TEXT_ALIGN_CENTER, 0);
 
-	// The scale: an Adwaita slider (slim trough, accent fill, white knob) that
-	// takes the finger directly.
+	// The scale takes the finger directly.
 	overlay_slider = lv_slider_create(overlay);
-	lv_obj_set_height(overlay_slider, 10);
+	settingsrow_flat_slider(overlay_slider);
+	lv_obj_set_style_margin_ver(overlay_slider, 0, 0);
 	lv_obj_set_flex_grow(overlay_slider, 1);
 	lv_slider_set_range(overlay_slider, 0, 100);
-
-	lv_obj_set_style_radius(overlay_slider, LV_RADIUS_CIRCLE, LV_PART_MAIN);
-	lv_obj_set_style_radius(overlay_slider, LV_RADIUS_CIRCLE, LV_PART_INDICATOR);
-	lv_obj_set_style_bg_opa(overlay_slider, LV_OPA_COVER, LV_PART_INDICATOR);
-
-	lv_obj_set_style_radius(overlay_slider, LV_RADIUS_CIRCLE, LV_PART_KNOB);
-	lv_obj_set_style_bg_color(overlay_slider, lv_color_white(), LV_PART_KNOB);
-	lv_obj_set_style_bg_opa(overlay_slider, LV_OPA_COVER, LV_PART_KNOB);
-	lv_obj_set_style_pad_all(overlay_slider, 7, LV_PART_KNOB);
-	lv_obj_set_style_shadow_width(overlay_slider, 6, LV_PART_KNOB);
-	lv_obj_set_style_shadow_opa(overlay_slider, LV_OPA_30, LV_PART_KNOB);
-	lv_obj_set_style_shadow_color(overlay_slider, lv_color_black(), LV_PART_KNOB);
 
 	// A slim trough is a hard touch target; give the finger the pill's whole
 	// height to land on.

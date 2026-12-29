@@ -54,7 +54,6 @@ void pivothead_build(pivothead_t *head, lv_obj_t *screen, gui_config_t *cfg, con
 	lv_obj_add_style(heading, &theme_style_text, 0);
 	lv_obj_set_clickable(heading, true);
 	lv_obj_add_event_cb(heading, heading_clicked_cb, LV_EVENT_CLICKED, NULL);
-	player_sheet_attach_drag(heading, true);
 	switcher_attach_back_gesture(heading);
 }
 
@@ -124,6 +123,11 @@ static bool tracking; // a press that may be one, or is
 
 bool pivothead_swiped(void) { return swiped; }
 
+static void swiped_clear_cb(void *unused) {
+	(void)unused;
+	swiped = false;
+}
+
 static void slide_x(void *obj, int32_t x) { lv_obj_set_style_translate_x(obj, x, 0); }
 
 void pivothead_slide(lv_obj_t *body, int from) {
@@ -182,6 +186,7 @@ static void swipe_cb(lv_event_t *e) {
 	}
 	tracking = false;
 	if (!swiped) return;
+	lv_async_call(swiped_clear_cb, NULL); // the CLICKED of this same gesture still has to see it
 	if (there && LV_ABS(dx) > lv_obj_get_width(body) / SWIPE_FRACTION) {
 		slide_x(body, 0);
 		turn(step, true);

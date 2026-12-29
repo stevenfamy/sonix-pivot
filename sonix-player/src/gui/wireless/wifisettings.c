@@ -738,7 +738,7 @@ static void build_password_page(gui_config_t *cfg) {
 	lv_obj_set_scrollbar_mode(password_field, LV_SCROLLBAR_MODE_OFF);
 	lv_obj_align(password_field, LV_ALIGN_TOP_LEFT, cfg->padding, top + 36);
 	lv_obj_add_style(password_field, &theme_style_card, 0);
-	lv_obj_set_style_radius(password_field, 12, 0);
+	lv_obj_set_style_radius(password_field, 0, 0);
 	lv_obj_set_style_border_width(password_field, 0, 0);
 	lv_obj_set_style_shadow_width(password_field, 0, 0);
 	lv_obj_set_style_pad_all(password_field, 14, 0);

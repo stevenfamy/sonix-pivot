@@ -59,6 +59,9 @@ with Microsoft or HiBy.
   cards or arrows, the value in grey under its name, square switches and sliders,
   and choices as words with the chosen one lit. Date and time has one
   **automatic** switch instead of two tabs.
+- **Pop-ups** are blocks: menus are separate flat squares with the chosen one in
+  the accent colour, and questions and notices are a band across the screen with
+  square buttons.
 - **Page motion**, after funeOS: pages and Now Playing turn on their
   left edge, "music" and "stats" grow from their place on Home into the heading of
   their page and shrink back, and any other Home word grows and fades into its page.

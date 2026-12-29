@@ -11,6 +11,7 @@
 
 #include "src/gb/gbcore.h"
 #include "src/gui/fonts/fonts.h"
+#include "src/gui/shell/dialog.h"
 #include "src/gui/gearboy/gearboysettings.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/shell/switcher.h"
@@ -518,57 +519,20 @@ static void menu_settings_cb(lv_event_t *e) {
 	switch_screen(gearboysettings_screen);
 }
 
-static lv_obj_t *menu_row(lv_obj_t *parent, const char *text, lv_event_cb_t cb) {
-	lv_obj_t *row = lv_btn_create(parent);
-	lv_obj_set_size(row, lv_pct(100), 76);
-	lv_obj_add_style(row, &theme_style_card, 0);
-	lv_obj_add_style(row, &theme_style_card_pressed, LV_STATE_PRESSED);
-	lv_obj_set_style_radius(row, 12, 0);
-	lv_obj_set_style_border_width(row, 0, 0);
-	lv_obj_set_style_shadow_width(row, 0, 0);
-	lv_obj_set_style_pad_hor(row, 20, 0);
-	lv_obj_set_scrollable(row, false);
-	lv_obj_add_event_cb(row, cb, LV_EVENT_CLICKED, NULL);
-
-	lv_obj_t *label = lv_label_create(row);
-	lv_label_set_text(label, tr(text));
-	lv_obj_add_style(label, &theme_style_text, 0);
-	lv_obj_set_style_text_font(label, &font_ui_24, 0);
-	lv_obj_center(label);
-
-	return row;
-}
-
 static void build_menu(void) {
 	menu_layer = lv_obj_create(gearboyplay_screen);
-	lv_obj_remove_style_all(menu_layer);
+	dialog_veil(menu_layer);
 	lv_obj_set_size(menu_layer, GAME_W, panel_h);
-	lv_obj_set_pos(menu_layer, 0, 0);
-	lv_obj_set_style_bg_color(menu_layer, lv_color_black(), 0);
-	lv_obj_set_style_bg_opa(menu_layer, LV_OPA_60, 0);
-	lv_obj_set_clickable(menu_layer, true);
-	lv_obj_set_scrollable(menu_layer, false);
-	lv_obj_set_hidden(menu_layer, true);
 	lv_obj_add_event_cb(menu_layer, menu_dismiss_cb, LV_EVENT_CLICKED, NULL);
 
 	lv_obj_t *card = lv_obj_create(menu_layer);
-	lv_obj_set_size(card, 360, LV_SIZE_CONTENT);
+	dialog_menu(card);
 	lv_obj_center(card);
-	lv_obj_add_style(card, &theme_style_screen, 0);
-	lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
-	lv_obj_set_style_radius(card, 18, 0);
-	lv_obj_set_style_border_width(card, 0, 0);
-	lv_obj_set_style_shadow_width(card, 0, 0);
-	lv_obj_set_style_pad_all(card, 16, 0);
-	lv_obj_set_style_pad_gap(card, 10, 0);
-	lv_obj_set_scrollable(card, false);
-	lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_flex_align(card, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
-	menu_row(card, "gearboy_create_save_state", menu_savestate_cb);
-	menu_row(card, "gearboy_load_save_state", menu_loadstate_cb);
-	menu_row(card, "settings", menu_settings_cb);
-	menu_row(card, "gearboy_quit_the_game", menu_exit_cb);
+	dialog_menu_row(card, "gearboy_create_save_state", false, menu_savestate_cb, NULL);
+	dialog_menu_row(card, "gearboy_load_save_state", false, menu_loadstate_cb, NULL);
+	dialog_menu_row(card, "settings", false, menu_settings_cb, NULL);
+	dialog_menu_row(card, "gearboy_quit_the_game", false, menu_exit_cb, NULL);
 }
 
 // The badge: a 56-pixel disc in the corner with the icon inside. It takes no

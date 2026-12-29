@@ -7,6 +7,7 @@
 #include "lvgl/lvgl.h"
 
 #include "src/gui/fonts/fonts.h"
+#include "src/gui/shell/dialog.h"
 #include "src/gui/shell/confirm.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/shell/settingsrow.h"
@@ -37,7 +38,6 @@ static lv_obj_t *roller_year;
 static lv_obj_t *roller_hour;
 static lv_obj_t *roller_minute;
 static lv_obj_t *roller_ampm; // only in the 12-hour format
-static lv_obj_t *confirm_btn;
 static lv_obj_t *h24_switch;
 static lv_obj_t *tz_value;	// the label at the right of the "Time zone" row
 static lv_obj_t *dst_pills[2]; // 0 = standard time, 1 = daylight saving
@@ -835,12 +835,6 @@ static void timeset_refresh_theme(void) {
 		lv_obj_set_style_text_color(rollers[i], theme()->accent, LV_PART_SELECTED);
 	}
 
-	// And the pill: its fill is set by hand when the page is built, so it holds
-	// whichever accent was live then.
-	if (confirm_btn) {
-		lv_obj_set_style_bg_color(confirm_btn, theme()->accent, 0);
-	}
-
 	// Standard time and daylight saving, for the same reason. Those two carry
 	// no shared style at all -- both the fill and the ink are decided in
 	// dst_paint() -- so each is a snapshot of the palette at the moment the page
@@ -1089,21 +1083,7 @@ void timeset_init(gui_config_t *cfg) {
 		lv_obj_add_state(h24_switch, LV_STATE_CHECKED);
 	}
 
-	lv_obj_t *confirm = lv_btn_create(content);
-	confirm_btn = confirm;
-	lv_obj_set_size(confirm, 230, 64);
-	lv_obj_add_style(confirm, &theme_style_card, 0);
-	lv_obj_add_style(confirm, &theme_style_card_pressed, LV_STATE_PRESSED);
-	lv_obj_set_style_bg_color(confirm, theme()->accent, 0);
-	lv_obj_set_style_radius(confirm, 0, 0);
-	lv_obj_set_style_shadow_width(confirm, 0, 0);
-	lv_obj_add_event_cb(confirm, confirm_cb, LV_EVENT_CLICKED, NULL);
-
-	lv_obj_t *confirm_label = lv_label_create(confirm);
-	settingsrow_set_name(confirm_label, "confirm");
-	lv_obj_set_style_text_font(confirm_label, &font_ui_24, 0);
-	lv_obj_set_style_text_color(confirm_label, lv_color_white(), 0);
-	lv_obj_center(confirm_label);
+	lv_obj_set_width(dialog_button(content, "confirm", true, confirm_cb, NULL), 230);
 
 	build_timezone_panel(cfg);
 	tz_paint();

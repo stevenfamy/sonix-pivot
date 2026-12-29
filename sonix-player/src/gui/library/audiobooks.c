@@ -8,6 +8,7 @@
 #include "lvgl/lvgl.h"
 
 #include "src/gui/fonts/fonts.h"
+#include "src/gui/shell/dialog.h"
 #include "src/gui/library/audiobookextras.h"
 #include "src/gui/nowplaying/coverloader.h"
 #include "src/gui/nowplaying/player.h"
@@ -1412,23 +1413,10 @@ static void scan_row_cb(lv_event_t *e) {
 				 "scan", start_scan, NULL);
 }
 
-static lv_obj_t *scan_make_button(const char *text, lv_color_t colour, lv_event_cb_t cb, gui_config_t *cfg) {
-	lv_obj_t *button = lv_btn_create(audiobookscan_screen);
-	lv_obj_set_size(button, 240, 68);
+static lv_obj_t *scan_make_button(const char *text, lv_event_cb_t cb, gui_config_t *cfg) {
+	lv_obj_t *button = dialog_button(audiobookscan_screen, text, true, cb, NULL);
+	lv_obj_set_width(button, 240);
 	lv_obj_align(button, LV_ALIGN_BOTTOM_MID, 0, -(cfg->padding * 2));
-	lv_obj_add_style(button, &theme_style_card_pressed, LV_STATE_PRESSED);
-	lv_obj_set_style_bg_color(button, colour, 0);
-	lv_obj_set_style_bg_opa(button, LV_OPA_COVER, 0);
-	lv_obj_set_style_radius(button, LV_RADIUS_CIRCLE, 0);
-	lv_obj_set_style_shadow_width(button, 0, 0);
-	lv_obj_add_event_cb(button, cb, LV_EVENT_CLICKED, NULL);
-
-	lv_obj_t *label = lv_label_create(button);
-	lv_label_set_text(label, tr(text));
-	lv_obj_set_style_text_font(label, &font_ui_24, 0);
-	lv_obj_set_style_text_color(label, lv_color_white(), 0);
-	lv_obj_center(label);
-
 	return button;
 }
 
@@ -1473,8 +1461,9 @@ static void build_scan_page(gui_config_t *cfg) {
 	lv_obj_add_style(scan_status_label, &theme_style_text, 0);
 	lv_obj_set_style_text_font(scan_status_label, &font_ui_26, 0);
 
-	scan_cancel_button = scan_make_button("cancel", lv_color_make(210, 66, 58), scan_cancel_cb, cfg);
-	scan_ok_button = scan_make_button("ok", theme()->accent, scan_ok_cb, cfg);
+	scan_cancel_button = scan_make_button("cancel", scan_cancel_cb, cfg);
+	lv_obj_set_style_bg_color(scan_cancel_button, lv_color_make(210, 66, 58), 0);
+	scan_ok_button = scan_make_button("ok", scan_ok_cb, cfg);
 	lv_obj_set_hidden(scan_ok_button, true);
 
 	scan_poll_timer = lv_timer_create(scan_poll_cb, SCAN_POLL_MS, NULL);
