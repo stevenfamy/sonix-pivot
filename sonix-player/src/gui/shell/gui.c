@@ -650,7 +650,7 @@ void gui_init(gui_config_t *cfg) {
 	topbar_init(cfg);
 
 	// Persistent back button that hides when on the main page
-	back_btn_init(cfg);
+	back_btn_init();
 
 	// Before the settings pages: the display page draws its screensaver switch
 	// from screensaver_get_enabled(), which is only true once this has read the

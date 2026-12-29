@@ -4275,8 +4275,7 @@ static void build_panel(panel_t *p, gui_config_t *cfg, bool is_tracks, int slot_
 		lv_obj_remove_style_all(p->head_bar);
 		lv_obj_add_style(p->head_bar, &theme_style_screen, 0);
 		lv_obj_set_style_bg_opa(p->head_bar, LV_OPA_COVER, 0);
-		lv_obj_set_size(p->head_bar, cfg->screen_width, content_top - cfg->top_bar_height);
-		lv_obj_align(p->head_bar, LV_ALIGN_TOP_LEFT, 0, cfg->top_bar_height);
+		lv_obj_set_size(p->head_bar, cfg->screen_width, content_top);
 		lv_obj_set_scrollable(p->head_bar, false);
 		// It takes the presses on it, so a row passing under the heading is not
 		// tapped through it; the page's own gestures still start there.
@@ -4990,11 +4989,7 @@ static void page_paint(panel_t *p) {
 
 	back_btn_tint_on_screen(p->screen, t, p->tint_ink);
 
-	// The status bar a shade darker than the page, as the theme's own is, with
-	// its ink worked out for that shade.
-	lv_color_t bar = lv_color_darken(p->tint_bg, LV_OPA_20);
-	lv_color_t bar_ink = tint_luma(bar) >= TINT_LIGHT_FROM ? lv_color_hex(0x161616) : lv_color_white();
-	topbar_tint_on_screen(p->screen, t, bar, bar_ink);
+	topbar_tint_on_screen(p->screen, t, p->tint_ink);
 	if (p->head && p->head_titled) {
 	}
 

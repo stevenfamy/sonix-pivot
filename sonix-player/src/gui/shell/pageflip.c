@@ -13,6 +13,7 @@
 #include "src/gui/shell/quickpanel.h"
 #include "src/gui/shell/switcher.h"
 #include "src/gui/shell/theme.h"
+#include "src/gui/shell/topbar.h"
 #include "src/system/device/power.h"
 
 // How far a page turns: at the end of it nothing is left to see (flipmap.h).
@@ -101,7 +102,7 @@ static void conceal(lv_obj_t *obj, bool on) {
 	}
 }
 
-// The chevron is one floating button for every page. On a picture it belongs
+// The ring is one floating button for every page. On a picture it belongs
 // to the page.
 static void draw_chevron(uint16_t *on) {
 	lv_obj_t *button = back_btn_object();
@@ -125,6 +126,20 @@ static void draw_chevron(uint16_t *on) {
 		}
 	}
 	lv_draw_buf_destroy(shot);
+}
+
+// What is on the glass, without the signs of the status bar: those stay where
+// they are over every frame, and would be there twice. What the page has behind
+// them is not known; the row goes on as it was up to them.
+static bool copy_glass(lv_draw_buf_t *into) {
+	if (!display_copy_frame(pixels(into), width, height)) return false;
+	lv_area_t signs;
+	if (!topbar_signs(&signs) || signs.x1 < 1) return true;
+	for (int y = LV_MAX(signs.y1, 0); y <= LV_MIN(signs.y2, height - 1); y++) {
+		uint16_t *row = pixels(into) + y * width;
+		for (int x = signs.x1; x <= LV_MIN(signs.x2, width - 1); x++) row[x] = row[signs.x1 - 1];
+	}
+	return true;
 }
 
 // The page as it is now, whether or not it can be seen.
@@ -370,7 +385,7 @@ static void start(step_t first) {
 static void begin_page_change(void) {
 	lv_obj_t *page = lv_screen_active();
 	bool player = player_sheet_is_open();
-	if (!display_copy_frame(pixels(picture), width, height)) {
+	if (!copy_glass(picture)) {
 		give_up();
 		return;
 	}
@@ -396,7 +411,7 @@ static void no_fade(void) {
 static void begin_fade(void) {
 	// The glass shows one of the two pictures; the other is drawn out of sight.
 	lv_draw_buf_t *seen = fade_opening ? fade_page : picture;
-	bool ready = fade_opening && glass_moving ? take_page(seen) : display_copy_frame(pixels(seen), width, height);
+	bool ready = fade_opening && glass_moving ? take_page(seen) : copy_glass(seen);
 	if (ready && fade_opening) {
 		lv_obj_update_layout(fade_panel);
 		ready = lv_snapshot_take_to_draw_buf(fade_panel, LV_COLOR_FORMAT_RGB565, picture) == LV_RESULT_OK;

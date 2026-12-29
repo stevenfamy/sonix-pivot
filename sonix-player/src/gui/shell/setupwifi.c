@@ -10,6 +10,8 @@
 #include "src/gui/settings/timeset.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/shell/keyboard.h"
+#include "src/gui/shell/settingsrow.h"
+#include "src/gui/shell/switcher.h"
 #include "src/gui/shell/theme.h"
 #include "src/gui/shell/toast.h"
 #include "src/system/core/lang.h"
@@ -293,27 +295,16 @@ static void build_password_panel(gui_config_t *cfg) {
 	pw_panel = top_panel(cfg);
 	lv_obj_set_style_pad_all(pw_panel, 0, 0);
 
-	lv_obj_t *back = lv_btn_create(pw_panel);
-	lv_obj_set_size(back, HEADER_BTN, HEADER_BTN);
-	lv_obj_align(back, LV_ALIGN_TOP_LEFT, cfg->padding, cfg->padding);
-	lv_obj_set_style_bg_opa(back, LV_OPA_TRANSP, 0);
-	lv_obj_set_style_border_width(back, 0, 0);
-	lv_obj_set_style_shadow_width(back, 0, 0);
-	lv_obj_set_style_pad_all(back, 0, 0);
-	lv_obj_add_event_cb(back, pw_back_cb, LV_EVENT_CLICKED, NULL);
-	lv_obj_t *back_icon = lv_image_create(back);
-	lv_image_set_src(back_icon, &icon_chevron_left);
-	lv_obj_add_style(back_icon, &theme_style_icon, 0);
-	lv_obj_center(back_icon);
+	back_ring_create(pw_panel, pw_back_cb);
 
 	pw_title = lv_label_create(pw_panel);
 	lv_label_set_long_mode(pw_title, LV_LABEL_LONG_DOT);
-	lv_obj_set_width(pw_title, cfg->screen_width - 2 * cfg->padding - HEADER_BTN - 14);
+	lv_obj_set_width(pw_title, cfg->screen_width - BACK_TITLE_X - cfg->padding);
 	lv_obj_add_style(pw_title, &theme_style_text, 0);
 	lv_obj_set_style_text_font(pw_title, &font_ui_32, 0);
-	lv_obj_align(pw_title, LV_ALIGN_TOP_LEFT, cfg->padding + HEADER_BTN + 14, cfg->padding + (HEADER_BTN - lv_font_get_line_height(&font_ui_32)) / 2);
+	lv_obj_align(pw_title, LV_ALIGN_TOP_LEFT, BACK_TITLE_X, cfg->top_bar_height + cfg->padding + (HEADER_BTN - lv_font_get_line_height(&font_ui_32)) / 2);
 
-	int top = cfg->padding + HEADER_BTN + cfg->padding;
+	int top = settingsrow_content_top(cfg); // under the ring
 	lv_obj_t *hint = lv_label_create(pw_panel);
 	lv_label_set_text(hint, tr("wifi_network_password"));
 	lv_obj_add_style(hint, &theme_style_text_dim, 0);

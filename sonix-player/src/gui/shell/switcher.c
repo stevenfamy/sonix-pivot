@@ -21,17 +21,10 @@
 #include "src/gui/shell/topbar.h"
 #include "src/gui/nowplaying/trackmenu.h"
 
-// Diameter of the round back button. Small enough to stay out of the way of
-// the artwork, big enough to still be a comfortable touch target.
-#define BACK_BTN_SIZE 56
-
 static lv_obj_t *back_btn;
-static lv_obj_t *back_btn_icon;
-
-// Chevron colour state: white only when it sits over the player's dark
-// artwork backdrop (see back_btn_over_cover / back_btn_player_mode).
+// Ring colour state: in the ink of a tinted page, unless the player is over it.
 static bool chevron_in_player;
-static bool chevron_over_cover;
+static bool chevron_dim; // back_btn_dim()
 
 // A page painted in a colour of its own -- an album in the colours of its
 // sleeve -- and the colour the chevron takes on it so it stays readable.
@@ -40,29 +33,6 @@ static bool chevron_over_cover;
 static lv_obj_t *chevron_tint_screen;
 static lv_color_t chevron_tint;
 static lv_obj_t *chevron_page;
-
-// Where the back button sits depends on whether the page below it shows the
-// status bar: normally it tucks in underneath, on the player (status bar
-// hidden, artwork at the top) it moves up to the top edge.
-static int8_t back_btn_padding;
-static int8_t back_btn_top_bar_height;
-
-// On the player the status bar is hidden, so there is no row of its own for the
-// chevron to line up with and it would sit against the top edge. This is the
-// air it keeps instead, and what the player's own header row is aligned to.
-#define BACK_BTN_PLAYER_TOP 14
-
-// Whether the player has its own way back on it (back_btn_player_draws_own).
-static bool player_draws_own;
-
-static void place_back_btn(bool below_top_bar) {
-	// Same offsets as the corner buttons on the right (playlists, settings,
-	// options): the whole header row of round buttons sits on one line. On
-	// the player (below_top_bar false) the status bar is not there to sit
-	// under, so the chevron takes the offset above.
-	int y = back_btn_padding + (below_top_bar ? back_btn_top_bar_height : BACK_BTN_PLAYER_TOP);
-	lv_obj_align(back_btn, LV_ALIGN_TOP_LEFT, back_btn_padding, y);
-}
 
 // Where the back button goes. A page can be reached by more than one route --
 // the player from the Musica page or from a track in the browser -- so the way
@@ -116,6 +86,7 @@ static lv_obj_t *history_pop(void) {
 static void load_screen(lv_obj_t *target_screen);
 static void load_previous(lv_obj_t *previous);
 static void chevron_apply_color(void);
+static void ring_ink(lv_obj_t *ring, lv_color_t ink);
 
 // Forgets the whole back-stack: the next chevron press lands on the main
 // menu. For pages that end a one-way flow (a finished scan) where walking
@@ -195,10 +166,10 @@ static void back_btn_set_drag_offset(int32_t x) {
 // sheet while it is dragged or animated in and out.
 void back_btn_translate(int32_t x) {
 	back_btn_set_drag_offset(x);
-	// The sheet is on its way in or out with its own ring on it. Once it is
-	// away, back_btn_sync_visibility() gives the page its chevron back.
-	if (x != 0 && player_draws_own && back_btn) {
-		lv_obj_set_hidden(back_btn, true);
+	// It is the sheet's for as long as the sheet moves, over a page with no way
+	// back as well; back_btn_sync_visibility() settles it afterwards.
+	if (x != 0 && back_btn) {
+		lv_obj_set_hidden(back_btn, false);
 	}
 }
 
@@ -233,7 +204,6 @@ static void back_underlay_build(void) {
 	lv_obj_set_clickable(back_underlay, false);
 
 	lv_obj_t *target = NULL;
-	bool going_to_player = false;
 	if (lv_screen_active() == browser_screen && browser_can_go_up()) {
 		target = NULL; // parent folder: no ready-made page to show
 	} else if (back_stays_in_page()) {
@@ -249,7 +219,6 @@ static void back_underlay_build(void) {
 		// underneath. It is parked hidden while closed; unhide it just for
 		// the offscreen render.
 		target = player_screen;
-		going_to_player = true;
 	} else if (history_top()) {
 		target = history_top();
 		if (target == music_screen) {
@@ -283,18 +252,8 @@ static void back_underlay_build(void) {
 	// floating button is busy riding the page being dragged, so the underlay
 	// carries a plain copy at the same spot.
 	if (target != main_menu_screen && !(target && musicpivot_heading(target, NULL, NULL, NULL))) {
-		lv_obj_t *chevron = lv_image_create(back_underlay);
-		lv_image_set_src(chevron, &icon_chevron_left);
-		// The same two placements as place_back_btn(): the player's own offset
-		// where there is no status bar, the status bar's height everywhere else.
-		int y = back_btn_padding + (going_to_player ? BACK_BTN_PLAYER_TOP : back_btn_top_bar_height);
-		lv_obj_set_pos(chevron, back_btn_padding + 10, y + 10);
-		if (going_to_player && chevron_over_cover) {
-			lv_obj_set_style_image_recolor(chevron, lv_color_white(), 0);
-		} else {
-			lv_obj_set_style_image_recolor(chevron, theme()->text_primary, 0);
-		}
-		lv_obj_set_style_image_recolor_opa(chevron, LV_OPA_COVER, 0);
+		ring_ink(back_ring_create(back_underlay, NULL),
+				 target && target == chevron_tint_screen ? chevron_tint : theme()->text_primary);
 	}
 
 	// The iOS dimming: the parked page sits in shadow until it comes forward.
@@ -536,13 +495,7 @@ static void load_screen(lv_obj_t *target_screen) {
 	if (back_btn) {
 		// The scan pages have their own way out (cancel / OK) and must not be
 		// left halfway through by the chevron.
-		if (page_has_no_chevron(target_screen) || (player_draws_own && player_sheet_is_open())) {
-			lv_obj_set_hidden(back_btn, true);
-		} else {
-			lv_obj_set_hidden(back_btn, false);
-		}
-
-		place_back_btn(true);
+		lv_obj_set_hidden(back_btn, page_has_no_chevron(target_screen) && !player_sheet_is_open());
 	}
 	chevron_page = target_screen;
 	chevron_apply_color();
@@ -722,28 +675,22 @@ void switch_screen_cb(lv_event_t *e) {
 	switch_screen(target_screen);
 }
 
-// The chevron sits over the artwork when the player is open with a cover
-// loaded, and the artwork backdrop is always the dark treatment, so there it
-// must be light regardless of the theme. Both halves of that condition are
-// tracked, because either can change while the other holds.
-static void chevron_apply_color(void) {
-	if (!back_btn_icon) {
-		return;
-	}
-	if (chevron_in_player && chevron_over_cover) {
-		lv_obj_set_style_image_recolor(back_btn_icon, lv_color_white(), 0);
-		lv_obj_set_style_image_recolor_opa(back_btn_icon, LV_OPA_COVER, 0);
-	} else if (!chevron_in_player && chevron_tint_screen && chevron_page == chevron_tint_screen) {
-		lv_obj_set_style_image_recolor(back_btn_icon, chevron_tint, 0);
-		lv_obj_set_style_image_recolor_opa(back_btn_icon, LV_OPA_COVER, 0);
-	} else {
-		lv_obj_remove_local_style_prop(back_btn_icon, LV_STYLE_IMAGE_RECOLOR, 0);
-		lv_obj_remove_local_style_prop(back_btn_icon, LV_STYLE_IMAGE_RECOLOR_OPA, 0);
-	}
+static void ring_ink(lv_obj_t *ring, lv_color_t ink) {
+	lv_obj_set_style_border_color(ring, ink, 0);
+	lv_obj_set_style_image_recolor(lv_obj_get_child(ring, 0), ink, 0);
 }
 
-void back_btn_over_cover(bool over_cover) {
-	chevron_over_cover = over_cover;
+static void chevron_apply_color(void) {
+	if (!back_btn) {
+		return;
+	}
+	bool tinted = !chevron_in_player && chevron_tint_screen && chevron_page == chevron_tint_screen;
+	ring_ink(back_btn, tinted ? chevron_tint : theme()->text_primary);
+	lv_obj_set_style_opa(back_btn, chevron_in_player && chevron_dim ? LV_OPA_20 : LV_OPA_COVER, 0);
+}
+
+void back_btn_dim(bool dim) {
+	chevron_dim = dim;
 	chevron_apply_color();
 }
 
@@ -795,7 +742,7 @@ void back_btn_sync_visibility(void) {
 		return;
 	}
 	if (player_sheet_is_open()) {
-		lv_obj_set_hidden(back_btn, player_draws_own);
+		lv_obj_set_hidden(back_btn, false);
 		return;
 	}
 	if (page_has_no_chevron(lv_screen_active())) {
@@ -806,52 +753,47 @@ void back_btn_sync_visibility(void) {
 	}
 }
 
-// The player hides the status bar and has no title row, so its chevron sits
-// right up in the corner; every other page centres it on the title beside it.
-// The button is also forced visible there: the sheet can be pulled in from the
-// main menu, where the chevron is normally hidden, and the player must always
-// offer the way back regardless of what page it slid over.
+// The sheet can be pulled in from the main menu, where there is no way back, and
+// the player must always offer one regardless of what page it slid over.
 void back_btn_player_mode(bool in_player) {
-	if (!back_btn) {
-		return;
-	}
-
-	if (chevron_forced_hidden) {
-		lv_obj_set_hidden(back_btn, true);
-	} else if (in_player) {
-		lv_obj_set_hidden(back_btn, player_draws_own);
-	} else if (page_has_no_chevron(lv_screen_active())) {
-		lv_obj_set_hidden(back_btn, true);
-	}
 	chevron_in_player = in_player;
 	chevron_apply_color();
-	place_back_btn(!in_player);
-}
-
-void back_btn_player_draws_own(bool own) {
-	player_draws_own = own;
 	back_btn_sync_visibility();
 }
 
-// The chevron lives on the top layer, so one button serves every page.
-void back_btn_init(gui_config_t *cfg) {
-	back_btn_padding = cfg->padding;
-	back_btn_top_bar_height = cfg->top_bar_height;
-
-	back_btn = lv_btn_create(lv_layer_top());
-	lv_obj_set_size(back_btn, BACK_BTN_SIZE, BACK_BTN_SIZE);
-	// Bare chevron, no disc behind it. The button stays the full size so it is
-	// still an easy target; it just does not draw itself.
-	lv_obj_set_style_bg_opa(back_btn, LV_OPA_TRANSP, 0);
-	lv_obj_set_style_border_width(back_btn, 0, 0);
-	lv_obj_set_style_shadow_width(back_btn, 0, 0);
-	lv_obj_set_style_pad_all(back_btn, 0, 0);
-	lv_obj_add_event_cb(back_btn, back_btn_cb, LV_EVENT_CLICKED, NULL);
-
-	place_back_btn(true);
-
-	back_btn_icon = lv_image_create(back_btn);
-	lv_image_set_src(back_btn_icon, &icon_chevron_left);
-	lv_obj_add_style(back_btn_icon, &theme_style_icon, 0);
-	lv_obj_center(back_btn_icon);
+// The finger came down on the ring and pulled the control centre in.
+static void ring_pulled_cb(lv_event_t *e) {
+	if (topbar_pulled()) {
+		lv_event_stop_processing(e);
+	}
 }
+
+lv_obj_t *back_ring_create(lv_obj_t *parent, lv_event_cb_t cb) {
+	lv_obj_t *ring = lv_btn_create(parent);
+	lv_obj_remove_style_all(ring);
+	lv_obj_set_floating(ring, true); // out of any layout, and over the padding
+	lv_obj_set_size(ring, BACK_RING_SIZE, BACK_RING_SIZE);
+	lv_obj_set_pos(ring, BACK_RING_X - lv_obj_get_style_pad_left(parent, 0),
+				   BACK_RING_Y - lv_obj_get_style_pad_top(parent, 0));
+	lv_obj_set_style_radius(ring, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_border_width(ring, BACK_RING_WIDTH, 0);
+	lv_obj_set_style_border_opa(ring, LV_OPA_COVER, 0);
+
+	lv_obj_t *arrow = lv_image_create(ring);
+	lv_image_set_src(arrow, &icon_ring_back);
+	lv_obj_set_style_image_recolor_opa(arrow, LV_OPA_COVER, 0);
+	lv_obj_center(arrow);
+	ring_ink(ring, theme()->text_primary);
+
+	if (cb) {
+		topbar_attach_pull(ring);
+		lv_obj_add_event_cb(ring, ring_pulled_cb, LV_EVENT_CLICKED, NULL);
+		lv_obj_add_event_cb(ring, cb, LV_EVENT_CLICKED, NULL);
+	} else {
+		lv_obj_set_clickable(ring, false);
+	}
+	return ring;
+}
+
+// The ring lives on the top layer, so one button serves every page.
+void back_btn_init(void) { back_btn = back_ring_create(lv_layer_top(), back_btn_cb); }

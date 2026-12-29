@@ -11,6 +11,7 @@
 #include "src/gui/shell/icons.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/tabbar.h"
+#include "src/gui/shell/switcher.h"
 #include "src/gui/shell/theme.h"
 #include "src/gui/shell/topbar.h"
 #include "src/system/device/clock.h"
@@ -792,6 +793,7 @@ static void show(bool setup) {
 	// moved by hand, the row is told how to lay out what it has left. With the
 	// chevron hidden LVGL skips it, and centring the row centres the title.
 	if (header_row) {
+		lv_obj_set_style_pad_left(header_row, first_boot ? 0 : BACK_TITLE_X, 0);
 		lv_obj_set_flex_align(header_row, first_boot ? LV_FLEX_ALIGN_CENTER : LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 	}
 
@@ -880,30 +882,18 @@ static void build_timezone_panel(gui_config_t *cfg) {
 	lv_obj_set_flex_align(tz_panel, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 	lv_obj_set_style_pad_gap(tz_panel, 0, 0);
 
+	back_ring_create(tz_panel, tz_back_cb);
+
 	lv_obj_t *head = lv_obj_create(tz_panel);
 	lv_obj_set_size(head, lv_pct(100), TIMESET_HEADER_BTN);
 	lv_obj_set_style_bg_opa(head, LV_OPA_TRANSP, 0);
 	lv_obj_set_style_border_width(head, 0, 0);
 	lv_obj_set_style_pad_all(head, 0, 0);
-	lv_obj_set_style_pad_hor(head, cfg->padding, 0);
-	lv_obj_set_style_pad_column(head, 14, 0);
+	lv_obj_set_style_pad_left(head, BACK_TITLE_X, 0);
 	lv_obj_set_scrollable(head, false);
 	lv_obj_set_clickable(head, false);
 	lv_obj_set_flex_flow(head, LV_FLEX_FLOW_ROW);
 	lv_obj_set_flex_align(head, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-
-	lv_obj_t *back = lv_btn_create(head);
-	lv_obj_set_size(back, TIMESET_HEADER_BTN, TIMESET_HEADER_BTN);
-	lv_obj_set_style_bg_opa(back, LV_OPA_TRANSP, 0);
-	lv_obj_set_style_border_width(back, 0, 0);
-	lv_obj_set_style_shadow_width(back, 0, 0);
-	lv_obj_set_style_pad_all(back, 0, 0);
-	lv_obj_add_event_cb(back, tz_back_cb, LV_EVENT_CLICKED, NULL);
-
-	lv_obj_t *back_icon = lv_image_create(back);
-	lv_image_set_src(back_icon, &icon_chevron_left);
-	lv_obj_add_style(back_icon, &theme_style_icon, 0);
-	lv_obj_center(back_icon);
 
 	lv_obj_t *head_title = lv_label_create(head);
 	lv_label_set_text(head_title, tr("timeset_time_zone"));
@@ -1016,29 +1006,13 @@ void timeset_init(gui_config_t *cfg) {
 	lv_obj_set_style_bg_opa(header_row, LV_OPA_TRANSP, 0);
 	lv_obj_set_style_border_width(header_row, 0, 0);
 	lv_obj_set_style_pad_all(header_row, 0, 0);
-	lv_obj_set_style_pad_hor(header_row, cfg->padding, 0);
-	lv_obj_set_style_pad_column(header_row, 14, 0);
 	lv_obj_set_scrollable(header_row, false);
 	lv_obj_set_clickable(header_row, false);
 	lv_obj_set_flex_flow(header_row, LV_FLEX_FLOW_ROW);
 	lv_obj_set_flex_align(header_row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
-	// The chevron comes first in the row, so the title places itself beside it
-	// -- and when it disappears (first boot) it frees the space instead of
-	// leaving a hole.
-	cancel_btn = lv_btn_create(header_row);
-	lv_obj_set_size(cancel_btn, TIMESET_HEADER_BTN, TIMESET_HEADER_BTN);
-	lv_obj_set_style_bg_opa(cancel_btn, LV_OPA_TRANSP, 0);
-	lv_obj_set_style_border_width(cancel_btn, 0, 0);
-	lv_obj_set_style_shadow_width(cancel_btn, 0, 0);
-	lv_obj_set_style_pad_all(cancel_btn, 0, 0);
+	cancel_btn = back_ring_create(panel, cancel_cb);
 	lv_obj_set_hidden(cancel_btn, true);
-	lv_obj_add_event_cb(cancel_btn, cancel_cb, LV_EVENT_CLICKED, NULL);
-
-	lv_obj_t *cancel_icon = lv_image_create(cancel_btn);
-	lv_image_set_src(cancel_icon, &icon_chevron_left);
-	lv_obj_add_style(cancel_icon, &theme_style_icon, 0);
-	lv_obj_center(cancel_icon);
 
 	title_label = lv_label_create(header_row);
 	lv_label_set_text(title_label, tr("date_and_time"));

@@ -181,7 +181,7 @@ This is everything Sonix Player can do today, on both the **R1** and the **R3 Pr
 
 ## Screen and appearance
 
-- **Metro** look: black pages, large lowercase words, and six accent colours.
+- **Metro** look: black pages, large lowercase words, a big back ring in the corner, and six accent colours.
 - **Text size** normal or large, and **rounded corners**.
 - **Brightness** down to 1%, **screen-off time**, **double tap to wake**, and **rotate the screen** by 180°.
 - **Screensaver** - shows the cover of what is playing, or pictures from the `Screensaver` folder.

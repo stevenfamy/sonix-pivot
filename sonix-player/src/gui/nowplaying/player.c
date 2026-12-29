@@ -842,8 +842,6 @@ static void set_over_cover(bool on) {
 		lv_obj_set_style_image_recolor_opa(play_btn_icon, LV_OPA_COVER, 0);
 	}
 
-	// The floating chevron parks over the artwork's top-left corner.
-	back_btn_over_cover(on);
 }
 
 // Told before the loaded track's artwork is freed. The screensaver borrows
@@ -1035,7 +1033,6 @@ static lv_obj_t *zune_lyrics;
 static lv_obj_t *zune_next_box;
 static lv_obj_t *zune_next[ZUNE_NEXT];
 static lv_obj_t *zune_foot; // the three rings at the bottom and the line at the top
-static lv_obj_t *zune_back;
 static lv_obj_t *zune_ctl; // the controls: play, skip, volume, the menu
 static lv_obj_t *zune_louder;
 static lv_obj_t *zune_softer;
@@ -1051,18 +1048,12 @@ static char zune_photo_track[512];	// and for which track
 static bool artist_photos;			// the setting
 
 typedef struct {
-	int ring_x, ring_y, ring_size, ring_w;
 	int names_y, cover_y, cover_size, bar_y, title_y, next_y, foot_y;
 } zune_places_t;
 
 static zune_places_t zune_places(void) {
 	zune_places_t z;
-	// Cut by the corner of the screen.
-	z.ring_size = 134;
-	z.ring_w = 11;
-	z.ring_x = -14;
-	z.ring_y = -27;
-	z.names_y = z.ring_y + z.ring_size + ZUNE_GAP;
+	z.names_y = BACK_RING_Y + BACK_RING_SIZE + ZUNE_GAP; // under the way back
 
 	// The rest from the bottom up, and the sleeve gets what is left.
 	z.foot_y = page_h - ZUNE_FOOT - ZUNE_RING;
@@ -2123,9 +2114,6 @@ static void zune_place(void) {
 		lv_obj_align(feet[i], sides[i], insets[i], z.foot_y);
 	}
 
-	lv_obj_set_pos(zune_back, z.ring_x, z.ring_y);
-	lv_obj_set_size(zune_back, z.ring_size, z.ring_size);
-	lv_obj_set_style_border_width(zune_back, z.ring_w, 0);
 
 	// The controls, across the whole screen.
 	int up = page_h * 3 / 10, out = page_w * 7 / 20;
@@ -2250,7 +2238,7 @@ static void zune_ctl_hide_now(void) {
 	lv_obj_set_hidden(zune_ctl, true);
 	lv_obj_set_hidden(zune_next_box, false);
 	lv_obj_set_hidden(zune_foot, !zune_on);
-	zune_ring_light(zune_back, true);
+	back_btn_dim(false);
 }
 
 // The two skips: rings, or the radio page's plain ones.
@@ -2301,9 +2289,7 @@ static void zune_put(void) {
 	lv_obj_set_height(cover_panel, page_h);
 	lv_obj_set_hidden(player_menu, true);
 	lv_obj_set_hidden(zune_box, false);
-	lv_obj_set_hidden(zune_back, false);
 	zune_ctl_hide_now();
-	back_btn_player_draws_own(true);
 	zune_place();
 	zune_cover_refresh();
 }
@@ -2400,9 +2386,7 @@ static void zune_take_back(void) {
 	lv_obj_set_height(cover_panel, cover_box_h);
 	lv_obj_set_hidden(player_menu, false);
 	lv_obj_set_hidden(zune_box, true);
-	lv_obj_set_hidden(zune_back, true);
 	zune_ctl_hide_now();
-	back_btn_player_draws_own(false);
 	zune_cover_refresh();
 }
 
@@ -3368,7 +3352,7 @@ static void zune_ctl_show(bool on) {
 			lv_obj_set_hidden(zune_ctl, false);
 			lv_obj_set_hidden(zune_next_box, true); // written over
 			lv_obj_set_hidden(zune_foot, true);
-			zune_ring_light(zune_back, false);
+			back_btn_dim(true);
 			zune_volume_write(device_state_get_volume_percent());
 			lv_label_set_text(zune_ctl_title, lv_label_get_text(song_title_label));
 			lv_obj_move_foreground(zune_ctl);
@@ -4846,10 +4830,6 @@ void player_init(gui_config_t *cfg) {
 	update_repeat_button(); // the mode already in force
 	update_speed_button();
 	lyrics_build();
-
-	// The Zune page's way back.
-	zune_back = zune_button(player_screen, &icon_ring_back, ZUNE_RING, 0, back_btn_cb);
-	lv_obj_set_hidden(zune_back, true);
 
 	cover_accent = config_get_bool("screen", "cover_accent", false);
 	artist_photos = config_get_bool("screen", "artist_photos", true);

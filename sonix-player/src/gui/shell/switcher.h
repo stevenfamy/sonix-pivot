@@ -22,7 +22,19 @@ void switcher_attach_back_gesture(lv_obj_t *screen);
 bool switcher_back_drag_active(void);
 void back_btn_cb(lv_event_t *e);
 void switch_screen_cb(lv_event_t *e);
-void back_btn_init(gui_config_t *cfg);
+// The way back, after funeOS: a ring cut by the corner of the screen.
+#define BACK_RING_SIZE 134
+#define BACK_RING_WIDTH 11
+#define BACK_RING_X (-14)
+#define BACK_RING_Y (-27)
+#define BACK_TITLE_X 130 // where a heading beside it starts
+
+void back_btn_init(void);
+
+// Another one, for a panel that covers the pages and theirs, or with no `cb`
+// just the picture of one. A child of the panel, at the same place on the screen.
+lv_obj_t *back_ring_create(lv_obj_t *parent, lv_event_cb_t cb);
+
 lv_obj_t *back_btn_object(void); // the chevron itself, to be drawn on a picture of its page
 
 // Lets one page take the back chevron for itself. While `screen` is the active
@@ -39,17 +51,11 @@ void switcher_set_back_guard(lv_obj_t *screen, bool (*handler)(void));
 // the dragged page.
 void switcher_set_back_guard_peek(lv_obj_t *screen, bool (*peek)(void));
 
-// True while the player sheet is open: parks the chevron higher, in the
-// artwork's corner, instead of on the (hidden) title row.
+// True while the player sheet is open, which always has a way back on it.
 void back_btn_player_mode(bool in_player);
 
-// The player draws a way back of its own (the Metro page's ring), and this
-// button stays out of sight for as long as the player is on the screen.
-void back_btn_player_draws_own(bool own);
-
-// True while the open player shows a loaded cover: the chevron sits on the
-// always-dark artwork backdrop, so it goes white regardless of the theme.
-void back_btn_over_cover(bool over_cover);
+// Out of the way of the player's controls, which come up over the page.
+void back_btn_dim(bool dim);
 
 // The chevron in `color` while `screen` is the page on screen, for a page that
 // paints itself in a colour of its own and needs the arrow to stay readable on

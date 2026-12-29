@@ -231,8 +231,8 @@ void artistexceptions_init(gui_config_t *cfg, void (*changed)(void)) {
 	lv_label_set_text(heading, tr("artistexceptions_add"));
 	lv_obj_add_style(heading, &theme_style_text, 0);
 	lv_obj_set_style_text_font(heading, &font_ui_24, 0);
-	// Clear of the floating back chevron, which sits on top of this layer.
-	lv_obj_align(heading, LV_ALIGN_TOP_LEFT, cfg->padding + 56 + 14, cfg->padding + cfg->top_bar_height + 10);
+	// Clear of the floating back ring, which sits on top of this layer.
+	lv_obj_align(heading, LV_ALIGN_TOP_LEFT, BACK_TITLE_X, cfg->padding + cfg->top_bar_height + 10);
 
 	lv_obj_t *cancel = lv_btn_create(name_layer);
 	lv_obj_set_size(cancel, 56, 56);

@@ -8,12 +8,14 @@
 #include <time.h>
 
 #include "lvgl/lvgl.h"
+#include "lvgl/src/core/lv_obj_event_private.h"
 
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/shell/clocklabel.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/shell/quickpanel.h"
+#include "src/gui/shell/switcher.h"
 #include "src/gui/shell/theme.h"
 #include "src/system/remote/airplay.h"
 #include "src/system/audio/alsa-controls.h"
@@ -74,17 +76,16 @@ static lv_timer_t *jack_timer;
 static int last_battery_percent = -2;
 static int last_battery_charging = -1;
 
-// A page painted in a colour of its own -- an album in its sleeve's -- has the
-// bar in that colour too, a shade darker as the theme's own bar is, with the
-// glyphs and the type in the ink worked out for it. Only while that page is
-// the one shown: `tint_page` is the page being shown, set as it is loaded.
+// The bar has no ground of its own: the signs stand on whatever page is shown.
+// A page painted in a colour of its own -- an album in its sleeve's -- has them
+// in the ink worked out for it. Only while that page is the one shown:
+// `tint_page` is the page being shown, set as it is loaded.
 //
 // The glyphs and the labels wear two styles added after the theme's, empty
 // until a tint is in force; the red of a low battery is set on the label itself
 // and wins over any style.
 static lv_obj_t *tint_screen;
 static lv_obj_t *tint_page;
-static lv_color_t tint_bg;
 static lv_color_t tint_ink;
 static bool tint_active;
 static bool tint_held;	// topbar_tint_hold()
@@ -92,15 +93,6 @@ static bool over_player; // topbar_over_player()
 static lv_style_t tint_text_style;
 static lv_style_t tint_icon_style;
 
-static void paint_status_background(void) {
-	if (tint_active) {
-		lv_obj_set_style_bg_color(top_bar, tint_bg, 0);
-	} else {
-		lv_obj_remove_local_style_prop(top_bar, LV_STYLE_BG_COLOR, 0);
-	}
-	// The player's picture runs to the top of the screen, behind the signs.
-	lv_obj_set_style_bg_opa(top_bar, over_player ? LV_OPA_TRANSP : LV_OPA_COVER, 0);
-}
 static lv_timer_t *clock_timer;
 static lv_timer_t *radio_timer;
 
@@ -439,13 +431,14 @@ static void timer_update_cb(lv_timer_t *timer) {
 	led_set_dac(dac_live, dac_live && dac.streaming, dac.sample_rate);
 }
 
+static bool pulled; // by the finger that is down, or the last one
+
 // A downward drag starting on the status bar pulls the control panel in, and the
 // panel follows the finger the whole way instead of snapping open the moment the
 // gesture is recognised. A short drag released early falls back out.
 static void topbar_drag_cb(lv_event_t *e) {
 	static lv_point_t start;
 	static bool tracking;
-	static bool engaged;
 
 	lv_indev_t *indev = lv_indev_active();
 	if (!indev) {
@@ -460,7 +453,7 @@ static void topbar_drag_cb(lv_event_t *e) {
 		// cover it: this handler never calls it, it drives the panel directly
 		// through quickpanel_drag_*().
 		tracking = !quickpanel_is_open() && !quickpanel_blocked();
-		engaged = false;
+		pulled = false;
 		return;
 	}
 	if (!tracking) {
@@ -472,11 +465,11 @@ static void topbar_drag_cb(lv_event_t *e) {
 	int dy = p.y - start.y;
 
 	if (code == LV_EVENT_PRESSING) {
-		if (!engaged) {
+		if (!pulled) {
 			if (dy < 8) {
 				return; // still a press, not a pull
 			}
-			engaged = true;
+			pulled = true;
 			quickpanel_drag_begin();
 		}
 		quickpanel_drag_update(dy);
@@ -485,8 +478,7 @@ static void topbar_drag_cb(lv_event_t *e) {
 
 	if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
 		tracking = false;
-		if (engaged) {
-			engaged = false;
+		if (pulled) {
 			quickpanel_drag_end();
 			return;
 		}
@@ -498,8 +490,27 @@ static void topbar_drag_cb(lv_event_t *e) {
 		// gesture did happen: the finger went down on the bar and came up this
 		// far below where it landed.
 		if (dy >= FLICK_OPEN_PX) {
+			pulled = true;
 			quickpanel_open();
 		}
+	}
+}
+
+bool topbar_pulled(void) { return pulled; }
+
+void topbar_attach_pull(lv_obj_t *obj) {
+	lv_obj_add_event_cb(obj, topbar_drag_cb, LV_EVENT_PRESSED, NULL);
+	lv_obj_add_event_cb(obj, topbar_drag_cb, LV_EVENT_PRESSING, NULL);
+	lv_obj_add_event_cb(obj, topbar_drag_cb, LV_EVENT_RELEASED, NULL);
+	lv_obj_add_event_cb(obj, topbar_drag_cb, LV_EVENT_PRESS_LOST, NULL);
+}
+
+// The bar is brought in front of a panel, and so of the ring as well, whose
+// taps it must not take.
+static void topbar_hit_cb(lv_event_t *e) {
+	lv_hit_test_info_t *hit = lv_event_get_hit_test_info(e);
+	if (hit->point->x < BACK_RING_X + BACK_RING_SIZE && !lv_obj_is_hidden(back_btn_object())) {
+		hit->res = false;
 	}
 }
 
@@ -532,23 +543,14 @@ void topbar_init(gui_config_t *cfg) {
 
 	// The bar lives on the top layer so it stays above every screen.
 	top_bar = lv_obj_create(lv_layer_top());
+	lv_obj_remove_style_all(top_bar);
 	lv_obj_set_size(top_bar, cfg->screen_width, cfg->top_bar_height);
-	lv_obj_align(top_bar, LV_ALIGN_TOP_RIGHT, 0, 0);
-	lv_obj_add_style(top_bar, &theme_style_panel, 0);
-	lv_obj_set_style_border_width(top_bar, 0, 0);
-	lv_obj_set_style_radius(top_bar, 0, 0);
+	lv_obj_align(top_bar, LV_ALIGN_TOP_MID, 0, 0);
 	lv_obj_set_scrollable(top_bar, false);
 	lv_obj_set_clickable(top_bar, true);
-	lv_obj_add_event_cb(top_bar, topbar_drag_cb, LV_EVENT_PRESSED, NULL);
-	lv_obj_add_event_cb(top_bar, topbar_drag_cb, LV_EVENT_PRESSING, NULL);
-	lv_obj_add_event_cb(top_bar, topbar_drag_cb, LV_EVENT_RELEASED, NULL);
-	lv_obj_add_event_cb(top_bar, topbar_drag_cb, LV_EVENT_PRESS_LOST, NULL);
-
-	// The default container padding would inset the bar's contents, so it goes.
-	lv_obj_set_style_pad_left(top_bar, 0, 0);
-	lv_obj_set_style_pad_right(top_bar, 0, 0);
-	lv_obj_set_style_pad_top(top_bar, 0, 0);
-	lv_obj_set_style_pad_bottom(top_bar, 0, 0);
+	topbar_attach_pull(top_bar);
+	lv_obj_set_adv_hittest(top_bar, true);
+	lv_obj_add_event_cb(top_bar, topbar_hit_cb, LV_EVENT_HIT_TEST, NULL);
 
 	signs = lv_obj_create(top_bar);
 	lv_obj_remove_style_all(signs);
@@ -640,6 +642,14 @@ void topbar_init(gui_config_t *cfg) {
 	topbar_clear_child_presses(top_bar);
 }
 
+bool topbar_signs(lv_area_t *area) {
+	if (topbar_is_hidden()) {
+		return false;
+	}
+	lv_obj_get_coords(signs, area);
+	return true;
+}
+
 bool topbar_is_hidden(void) { return top_bar && lv_obj_is_hidden(top_bar); }
 
 // Puts the bar in the tint or back in the theme, for the page now shown.
@@ -649,11 +659,9 @@ static void tint_apply(void) {
 	}
 	bool active = tint_screen && tint_page == tint_screen && !tint_held && !over_player;
 	if (active == tint_active && !active) {
-		paint_status_background();
 		return;
 	}
 	tint_active = active;
-	paint_status_background();
 
 	if (active) {
 		lv_style_set_text_color(&tint_text_style, tint_ink);
@@ -668,10 +676,9 @@ static void tint_apply(void) {
 	lv_obj_report_style_change(&tint_icon_style);
 }
 
-void topbar_tint_on_screen(lv_obj_t *screen, bool on, lv_color_t bg, lv_color_t ink) {
+void topbar_tint_on_screen(lv_obj_t *screen, bool on, lv_color_t ink) {
 	if (on) {
 		tint_screen = screen;
-		tint_bg = bg;
 		tint_ink = ink;
 		tint_active = false; // apply again even if it was on: the colours are new
 	} else if (tint_screen == screen) {
@@ -701,8 +708,6 @@ void topbar_over_player(bool over) {
 		return;
 	}
 	over_player = over;
-	// Clear of the player's ring, which it would take the taps of.
-	lv_obj_set_width(top_bar, over ? lv_pct(70) : lv_pct(100));
 	tint_apply();
 }
 

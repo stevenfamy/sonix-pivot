@@ -55,13 +55,15 @@ with Microsoft or HiBy.
   Wi-Fi and Bluetooth while they are on (faded until something is connected),
   play or pause, and the battery as a percentage with a bolt while it charges.
   The volume shows in the pop-up of the volume keys, now on every page.
+- **Back**: one big ring in the top left corner of every page, the same as on Now
+  Playing. Pulling down from it opens the quick panel too.
 - **Quick panel** (pull down from the status bar), also after funeOS:
   the buttons chosen in Settings > Control centre as flat square tiles over the
   dimmed page, all of them at once. White is on, grey is off; tap to switch,
   hold to open its page. Gain and the sleep timers show their value, brightness
   goes in steps of 5% (hold to keep going), and a tap on the title opens Now
   Playing. Swipe up or tap an empty spot to close it.
-- **Now Playing** is modelled on funeOS: a big back ring, the artist and album in capitals over the cover,
+- **Now Playing** is modelled on funeOS: the artist and album in capitals over the cover,
   the title and the next three songs under it, and rings for shuffle, repeat,
   favourite and lyrics.
   - **Tap** for play, skip, volume and the menu; they fade after 4 seconds.
