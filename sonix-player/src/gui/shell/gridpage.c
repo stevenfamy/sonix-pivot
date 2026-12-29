@@ -5,7 +5,6 @@
 
 #include "lvgl/lvgl.h"
 
-#include "src/gui/library/stats_icon.h"
 #include "src/gui/nowplaying/coverflow.h"
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/nowplaying/player.h"

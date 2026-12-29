@@ -306,6 +306,7 @@ void metrohome_set_entries(lv_obj_t *view, const grid_entry_t *entries, int coun
 	(void)view;
 	if (!metro_list) return;
 	lv_obj_clean(metro_list);
+	shown_valid = false; // the new rows say nothing yet
 	for (int i = 0; i < count; i++) {
 		add_row(&entries[i]);
 	}

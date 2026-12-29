@@ -32,6 +32,8 @@ static void redraw(void) { redraws++; }
 
 static const tile_choice_t tiles[] = {{.id = "dac"}, {.id = "books"}, {.id = "audiobooks"}, {.id = "files"}, {.id = "music"}, {.id = "stats"}};
 
+static const tile_choice_t *tiles_now = tiles;
+
 static tile_order_t fresh(void) {
 	return (tile_order_t){.section = "more", .choices = tiles, .count = 6, .default_home = "music,stats", .changed = redraw};
 }
@@ -40,7 +42,7 @@ static void is(tile_order_t *order, tile_group_t group, const char *want) {
 	char got[200] = "";
 	for (int i = 0; i < tile_order_count(order, group); i++) {
 		strcat(got, i ? "," : "");
-		strcat(got, tiles[tile_order_at(order, group, i)].id);
+		strcat(got, tiles_now[tile_order_at(order, group, i)].id);
 	}
 	if (strcmp(got, want) != 0) {
 		fprintf(stderr, "group %d: got %s, want %s\n", group, got, want);
@@ -78,6 +80,33 @@ int main(void) {
 	order = fresh();
 	tile_order_leave_home_once(&order, "audiobooks", 2);
 	is(&order, TILE_HIDDEN, "audiobooks");
+
+	// Streaming is a word of More with entries of its own, and no longer an entry
+	// itself: where an order saved before has it, it is passed over.
+	static const tile_choice_t apps[] = {{.id = "dac"}, {.id = "music"}, {.id = "stats"}, {.id = "radio", .initially_streaming = true}, {.id = "podcasts", .initially_streaming = true}};
+	kept_count = 0;
+	order = (tile_order_t){.section = "more", .choices = apps, .count = 5, .default_home = "music", .has_streaming = true, .changed = redraw};
+	tiles_now = apps;
+	is(&order, TILE_STREAMING, "radio,podcasts");
+	is(&order, TILE_VISIBLE, "dac,stats");
+
+	config_set("home", "tiles", "streaming,music");
+	config_set("more", "tiles", "stats,streaming,dac");
+	config_set("streaming", "tiles", "podcasts,radio");
+	order.loaded = false;
+	memset(order.lengths, 0, sizeof order.lengths);
+	is(&order, TILE_HOME, "music");
+	is(&order, TILE_VISIBLE, "stats,dac");
+	is(&order, TILE_STREAMING, "podcasts,radio");
+
+	// Any entry may go in and out of it, also over a full Home.
+	assert(tile_order_move(&order, 0, TILE_STREAMING, 1));
+	is(&order, TILE_STREAMING, "podcasts,dac,radio");
+	assert(tile_order_move(&order, 2, TILE_HOME, 1) && tile_order_move(&order, 0, TILE_HOME, 2) && tile_order_move(&order, 3, TILE_HOME, 3));
+	assert(tile_order_move(&order, 4, TILE_HOME, 0));
+	is(&order, TILE_HOME, "podcasts,stats,dac,radio");
+	is(&order, TILE_STREAMING, "music");
+	is(&order, TILE_VISIBLE, "");
 
 	puts("tileorder ok");
 	return 0;

@@ -212,7 +212,6 @@ extern const lv_image_dsc_t icon_quality_hifi;
 extern const lv_image_dsc_t icon_quality_dsd;
 extern const lv_image_dsc_t icon_dac_page;
 extern const lv_image_dsc_t icon_bluetooth_receiver_page;
-extern const lv_image_dsc_t icon_menu_music;
 extern const lv_image_dsc_t icon_menu_all;
 extern const lv_image_dsc_t icon_menu_album;
 extern const lv_image_dsc_t icon_menu_artist;
@@ -223,21 +222,10 @@ extern const lv_image_dsc_t icon_menu_favourites;
 extern const lv_image_dsc_t icon_menu_most_played;
 extern const lv_image_dsc_t icon_menu_explorer;
 extern const lv_image_dsc_t icon_menu_playlist;
-extern const lv_image_dsc_t icon_menu_streaming;
-extern const lv_image_dsc_t icon_menu_wireless;
-extern const lv_image_dsc_t icon_menu_radio;
-extern const lv_image_dsc_t icon_menu_podcast;
-extern const lv_image_dsc_t icon_menu_audiobooks;
 extern const lv_image_dsc_t icon_menu_audiobook_library;
 extern const lv_image_dsc_t icon_menu_audiobook_series;
 extern const lv_image_dsc_t icon_menu_audiobook_author;
 extern const lv_image_dsc_t icon_menu_audiobook_continue;
-extern const lv_image_dsc_t icon_menu_dac;
-extern const lv_image_dsc_t icon_menu_gearboy;
-extern const lv_image_dsc_t icon_menu_flappy_bird;
-extern const lv_image_dsc_t icon_menu_books;
-extern const lv_image_dsc_t icon_menu_file_explorer;
-extern const lv_image_dsc_t icon_menu_metronome;
 extern const lv_image_dsc_t icon_podcast_badge;
 extern const lv_image_dsc_t icon_simpledark_genres;
 extern const lv_image_dsc_t icon_simpledark_favourites;
@@ -245,6 +233,5 @@ extern const lv_image_dsc_t icon_radio_card_language;
 extern const lv_image_dsc_t icon_radio_card_country;
 
 extern const lv_image_dsc_t icon_menu_coverflow;
-extern const lv_image_dsc_t icon_menu_stopwatch;
 
 #endif // ICONS_H

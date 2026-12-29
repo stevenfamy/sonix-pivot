@@ -6,10 +6,10 @@
 
 #include "lvgl/lvgl.h"
 
-// The editable app grid opened from the main menu.
+// The apps that are not on Home, in the order the user gives them, as a list of
+// words; under a second word those that stream.
 extern lv_obj_t *morepage_screen;
 
-void morepage_add_rearrange(lv_obj_t *screen, gui_config_t *cfg);
 void morepage_init(gui_config_t *cfg);
 extern tile_order_t app_tile_order;
 

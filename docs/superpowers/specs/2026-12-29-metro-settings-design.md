@@ -100,3 +100,15 @@ leading to a page of its own, became one page like the settings.
 - Pages further in (password, network details, bluetooth audio) keep the ring.
 - Holding a saved network or a paired device opened its menu and, on letting go,
   connected to it too. It only opens the menu now.
+
+## More
+
+A list of large words (48px, eight of them on the R1 without scrolling) in place of
+the tiles, picked over flat tiles with white icons. Two words across the top: apps,
+and streaming for radio and podcasts, which takes the place of the Streaming page
+and of its entry; an order saved with that entry is read without it. A word with
+nothing under it is left out. From Home it opens on the first word, back from an
+app on the one it was left on. The arrows button stays beside the heading.
+
+The page for the order, here and for Music, lost its coloured pictures and has lower
+rows. The pictures nothing else used are out of the firmware (0.8 MB).

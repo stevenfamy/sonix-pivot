@@ -26,7 +26,7 @@ typedef struct {
 	const tile_choice_t *choices;
 	int count;
 	const char *default_home;
-	const char *streaming_container;
+	bool has_streaming; // whether TILE_STREAMING is one of its groups
 	void (*changed)(void);
 	int items[TILE_GROUP_COUNT][TILE_ORDER_MAX];
 	int lengths[TILE_GROUP_COUNT];

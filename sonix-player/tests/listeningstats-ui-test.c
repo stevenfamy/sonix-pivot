@@ -140,8 +140,8 @@ static void test_tick(lv_timer_t *timer) {
 		library_stats_record(s, test_paths[0], "2026-11-20", 999, 99);
 		check_period(STATS_WEEK, 1500, 5, 7);
 		assert(test_find_label(main_menu_screen, "stats") && !test_find_label(main_menu_screen, "streaming"));
-		assert(test_find_label(morepage_screen, tr("streaming")) &&
-		       test_find_label(morepage_screen, tr("metronome")));
+		assert(test_find_label(morepage_screen, "streaming") && test_find_label(morepage_screen, "radio") &&
+		       test_find_label(morepage_screen, "metronome"));
 		puts("PASS: week/month/year/all totals, legacy counts, album identities, leap year, year boundary, "
 		     "DST, reopen persistence and stale SD writes");
 		switch_screen(statspage_screen);
@@ -231,12 +231,13 @@ static void test_tick(lv_timer_t *timer) {
 		puts("SHOT more");
 		break;
 	case 5: {
-		lv_obj_t *grid = lv_obj_get_child(morepage_screen, 0);
-		lv_obj_update_layout(grid);
-		assert(lv_obj_get_scroll_bottom(grid) > 0);
-		lv_obj_scroll_to_y(grid, 9999, LV_ANIM_OFF);
-		assert(lv_obj_get_scroll_y(grid) > 0);
-		puts("SHOT more-bottom");
+		// Its second word by a swipe; back on Home it starts at the first again.
+		lv_obj_t *app = lv_obj_get_parent(lv_obj_get_parent(test_find_label(morepage_screen, "metronome")));
+		lv_obj_t *radio = lv_obj_get_parent(lv_obj_get_parent(test_find_label(morepage_screen, "radio")));
+		assert(!lv_obj_is_hidden(app) && lv_obj_is_hidden(radio));
+		finger_drag(400, 600, -300, 0);
+		assert(lv_obj_is_hidden(app) && !lv_obj_is_hidden(radio) && lv_screen_active() == morepage_screen);
+		puts("SHOT more-streaming");
 		break;
 	}
 	case 6:
@@ -250,8 +251,8 @@ static void test_tick(lv_timer_t *timer) {
 		break;
 	case 8:
 		assert(data && data->available && data->plays == 16);
-		puts("PASS: background UI refresh, thumbnails, ranked-list row recycling, period changes, More "
-		     "scrolling, SD removal/reinsertion");
+		puts("PASS: background UI refresh, thumbnails, ranked-list row recycling, period changes, More's "
+		     "words, SD removal/reinsertion");
 		assert(library_scan_start(getenv("ORIGINAL_CARD")));
 		break;
 	case 9:

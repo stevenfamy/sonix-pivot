@@ -387,7 +387,6 @@ COLOR_ICONS = [
     ("sonixlink-icon-page.png", "sonixlink_page", 200),
     ("bluetooth-receiver-icon-page.png", "bluetooth_receiver_page", 200),
 
-    ("music.png", "menu_music", MAIN_MENU_ICON_SIZE),
     # The Musica section's own grid.
     ("all.png", "menu_all", SECTION_ICON_SIZE),
     ("album.png", "menu_album", SECTION_ICON_SIZE),
@@ -399,8 +398,6 @@ COLOR_ICONS = [
     ("most-played.png", "menu_most_played", SECTION_ICON_SIZE),
     ("explorer.png", "menu_explorer", SECTION_ICON_SIZE),
     ("playlist.png", "menu_playlist", SECTION_ICON_SIZE),
-    ("streaming.png", "menu_streaming", MAIN_MENU_ICON_SIZE),
-    ("wireless.png", "menu_wireless", MAIN_MENU_ICON_SIZE),
     # The Wireless section's own grid.
     ("wifi-settings.png", "menu_wifi_settings", SECTION_ICON_SIZE),
     ("bluetooth.png", "menu_bluetooth", SECTION_ICON_SIZE),
@@ -408,23 +405,11 @@ COLOR_ICONS = [
     ("wifi-transfer.png", "menu_wifi_transfer", SECTION_ICON_SIZE),
     ("sonixlink.png", "menu_sonixlink", SECTION_ICON_SIZE),
     ("dlna.png", "menu_dlna", SECTION_ICON_SIZE),
-    # The Streaming section's own grid.
-    ("radio.png", "menu_radio", SECTION_ICON_SIZE),
-    ("podcast.png", "menu_podcast", SECTION_ICON_SIZE),
-    ("audiobooks.png", "menu_audiobooks", MAIN_MENU_ICON_SIZE),
     ("audiobook-library.png", "menu_audiobook_library", SECTION_ICON_SIZE),
     ("audiobook-series.png", "menu_audiobook_series", SECTION_ICON_SIZE),
     ("audiobook-author.png", "menu_audiobook_author", SECTION_ICON_SIZE),
     ("audiobook-continue.png", "menu_audiobook_continue", SECTION_ICON_SIZE),
-    # What lives inside "More", at section size.
-    ("dac.png", "menu_dac", SECTION_ICON_SIZE),
-    ("gearboy.png", "menu_gearboy", SECTION_ICON_SIZE),
-    ("flappy-bird.png", "menu_flappy_bird", SECTION_ICON_SIZE),
-    ("ebook.png", "menu_books", SECTION_ICON_SIZE),
-    ("file-explorer.png", "menu_file_explorer", SECTION_ICON_SIZE),
-    ("metronome.png", "menu_metronome", SECTION_ICON_SIZE),
     ("coverflow.svg", "menu_coverflow", SECTION_ICON_SIZE),
-    ("stopwatch.svg", "menu_stopwatch", SECTION_ICON_SIZE),
 
     # The service badges in the player's top right corner, where the radio puts
     # its LIVE mark. They sit over the cover art, so these are the outlined

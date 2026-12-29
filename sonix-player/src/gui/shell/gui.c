@@ -71,13 +71,13 @@
 #include "src/system/audio/usbdac.h"
 #include "src/system/net/wifitransfer.h"
 #include "src/system/streaming/radio.h"
+#include "src/gui/streaming/podcastpage.h"
 #include "src/gui/streaming/radiopage.h"
 #include "src/gui/library/search.h"
 #include "src/gui/settings/settings.h"
 #include "src/gui/settings/systempage.h"
 #include "src/gui/shell/setupwifi.h"
 #include "src/gui/shell/welcome.h"
-#include "src/gui/streaming/streaming.h"
 #include "src/gui/shell/switcher.h"
 #include "src/gui/settings/timeset.h"
 #include "src/gui/fonts/fonts.h"
@@ -571,8 +571,8 @@ void gui_init(gui_config_t *cfg) {
 	queue_screen = lv_obj_create(NULL);
 	details_screen = lv_obj_create(NULL);
 	photopage_screen = lv_obj_create(NULL);
-	streaming_screen = lv_obj_create(NULL);
 	radiopage_screen = lv_obj_create(NULL);
+	podcast_screen = lv_obj_create(NULL); // here and not in its init: Home may have a row for it
 	dacpage_screen = lv_obj_create(NULL);
 	radiolist_screen = lv_obj_create(NULL);
 	radiosearch_screen = lv_obj_create(NULL);
@@ -630,9 +630,6 @@ void gui_init(gui_config_t *cfg) {
 	btreceiverpage_init(cfg);	 // likewise, for the button beside the gear
 	btsettings_init(cfg);
 
-	// streaming section: three services that are not implemented yet, so the
-	// page exists and is walkable but its tiles say so when tapped.
-	// radio before the section, so its tile has somewhere to point.
 	radiopage_init(cfg);
 	dacpage_init(cfg);
 	// After dacpage: the More section points at its pages.
@@ -652,7 +649,7 @@ void gui_init(gui_config_t *cfg) {
 	textview_init(cfg);	 // before filespage: a text file tapped there opens here
 	imageview_init(cfg); // likewise, for a picture
 	filespage_init(cfg);
-	streaming_init(cfg);
+	podcastpage_init(cfg);
 
 	player_init(cfg);
 
@@ -699,7 +696,7 @@ void gui_init(gui_config_t *cfg) {
 		// one gesture doing two contradictory things. The back swipe is the
 		// only way out of it.
 		medialist_tracks_screen, medialist_albums_screen, audiobooks_screen,
-		streaming_screen,		 radiopage_screen,	radiolist_screen,	radiosearch_screen,
+		radiopage_screen,	radiolist_screen,	radiosearch_screen,
 		morepage_screen, statspage_screen, statslist_screen,
 	};
 	for (size_t i = 0; i < sizeof(player_swipe_screens) / sizeof(player_swipe_screens[0]); i++) {
@@ -718,7 +715,7 @@ void gui_init(gui_config_t *cfg) {
 		queue_screen,	  chapters_screen,		 details_screen,   photopage_screen, audiobookcontrols_screen,
 		lyricsearch_screen,
 		wifisettings_screen,
-		btsettings_screen, btaudio_screen,	 airpodspage_screen, airplay_screen,   streaming_screen,
+		btsettings_screen, btaudio_screen,	 airpodspage_screen, airplay_screen,
 		radiopage_screen,  radiolist_screen, radiosearch_screen,
 		dlna_screen,	   sonixlink_screen,	 morepage_screen,	  gearboypage_screen, metronomepage_screen,
 	};

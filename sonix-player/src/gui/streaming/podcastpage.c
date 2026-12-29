@@ -2963,7 +2963,6 @@ static void refresh_offline(void) {
 
 static void build_page(gui_config_t *cfg) {
 	g_cfg = cfg;
-	podcast_screen = lv_obj_create(NULL);
 	lv_obj_add_event_cb(podcast_screen, list_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
 	lv_obj_add_event_cb(podcast_screen, list_unloaded_cb, LV_EVENT_SCREEN_UNLOADED, NULL);
 	podcast_list_screen = podcast_screen;

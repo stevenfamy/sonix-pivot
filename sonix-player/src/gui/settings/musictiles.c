@@ -17,7 +17,7 @@ lv_obj_t *musictiles_screen;
 // Drag targets on one canvas
 //
 // Each destination has a heading and a list of tiles in their saved order.
-// A row shows the tile picture at half size and the translated name.
+// A row shows the translated name.
 //
 // A row is taken by its grip and nowhere else, wears the accent border while it
 // is carried, and an accent rule shows where it would land. Both lists live on
@@ -26,13 +26,10 @@ lv_obj_t *musictiles_screen;
 // top or bottom edge.
 // ---------------------------------------------------------------------------
 
-#define ROW_HEIGHT 72
+#define ROW_HEIGHT 56
 #define ROW_GAP 8
 #define ROW_PITCH (ROW_HEIGHT + ROW_GAP)
 #define ROW_PAD 20
-#define ICON_BOX 56
-// The tiles' own pictures are 112 px: shown at half that.
-#define ICON_SCALE (LV_SCALE_NONE / 2)
 #define HEADING_H 40
 
 // The grip is only as large as its glyph and a margin round it; the room kept
@@ -53,7 +50,6 @@ lv_obj_t *musictiles_screen;
 
 typedef struct {
 	lv_obj_t *row;
-	lv_obj_t *icon;
 	lv_obj_t *name;
 	lv_obj_t *grip;
 } entry_t;
@@ -96,7 +92,6 @@ static void refresh(tile_editor_t *editor) {
 
 	for (int i = 0; i < editor->row_count; i++) {
 		const grid_entry_t *tile = &editor->order->choices[editor->row_button[i]].entry;
-		lv_image_set_src(editor->entries[i].icon, tile->icon);
 		settingsrow_set_name(editor->entries[i].name, tile->label);
 	}
 
@@ -153,7 +148,7 @@ static void drop(tile_editor_t *editor, int index, target_t t) {
 	bool same = t.group == editor->row_group[index];
 	int at = t.at - (same && from < t.at);
 	if ((!same || at != from) && !tile_order_move(editor->order, editor->row_button[index], t.group, at)) {
-		toast_error(editor->order->streaming_container ? "rearrange_streaming_folder" : "musictiles_keep_one");
+		toast_error("musictiles_keep_one");
 	}
 }
 
@@ -261,23 +256,12 @@ static void make_row(tile_editor_t *editor, entry_t *entry, int width) {
 	lv_obj_set_style_pad_ver(row, 0, 0);
 	entry->row = row;
 
-	lv_obj_t *box = lv_obj_create(row);
-	lv_obj_remove_style_all(box);
-	lv_obj_set_size(box, ICON_BOX, ROW_HEIGHT);
-	lv_obj_align(box, LV_ALIGN_LEFT_MID, 0, 0);
-	lv_obj_set_clickable(box, false);
-
-	// The tile's picture keeps its colours, as on the tile.
-	entry->icon = lv_image_create(box);
-	lv_image_set_scale(entry->icon, ICON_SCALE);
-	lv_obj_center(entry->icon);
-
 	entry->name = lv_label_create(row);
 	lv_obj_add_style(entry->name, &theme_style_text, 0);
-	lv_obj_set_style_text_font(entry->name, fonts_metro_line(), 0);
+	lv_obj_set_style_text_font(entry->name, fonts_metro_row(), 0);
 	lv_label_set_long_mode(entry->name, LV_LABEL_LONG_DOT);
-	lv_obj_set_width(entry->name, width - ROW_PAD - ICON_BOX - 16 - GRIP_SPACE);
-	lv_obj_align(entry->name, LV_ALIGN_LEFT_MID, ICON_BOX + 16, 0);
+	lv_obj_set_width(entry->name, width - ROW_PAD - GRIP_SPACE);
+	lv_obj_align(entry->name, LV_ALIGN_LEFT_MID, 0, 0);
 
 	// The handle, and the only part of the row that can be taken hold of. Not
 	// a button: a tap on it does nothing. A drag on it must not find the page
@@ -338,12 +322,12 @@ lv_obj_t *tile_editor_create(gui_config_t *cfg, tile_order_t *order, const char 
 		editor->headings[TILE_HOME] = make_heading(editor->body, "home", 0);
 	}
 	editor->groups[editor->group_count++] = TILE_VISIBLE;
-	if (order->streaming_container) {
+	if (order->has_streaming) {
 		editor->groups[editor->group_count++] = TILE_STREAMING;
 		editor->headings[TILE_STREAMING] = make_heading(editor->body, "streaming", 0);
 	}
 	editor->groups[editor->group_count++] = TILE_HIDDEN;
-	editor->headings[TILE_VISIBLE] = make_heading(editor->body, order->default_home ? "more" : "in_use", 0);
+	editor->headings[TILE_VISIBLE] = make_heading(editor->body, order->default_home ? "more_apps" : "in_use", 0);
 	editor->headings[TILE_HIDDEN] = make_heading(editor->body, "controlcentre_not_in_use", 0);
 
 	// How many of the tiles are on the page, level with the first heading.
