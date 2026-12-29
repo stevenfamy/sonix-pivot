@@ -563,7 +563,6 @@ void gui_init(gui_config_t *cfg) {
 	medialist_tracks_screen = lv_obj_create(NULL);
 	medialist_albums_screen = lv_obj_create(NULL);
 	audiobooks_screen = lv_obj_create(NULL);
-	audiobooksettings_screen = lv_obj_create(NULL);
 	audiobookcontrols_screen = lv_obj_create(NULL);
 	audiobookscan_screen = lv_obj_create(NULL);
 	chapters_screen = lv_obj_create(NULL);
@@ -711,7 +710,7 @@ void gui_init(gui_config_t *cfg) {
 		main_menu_screen, statspage_screen, statslist_screen, music_screen,			browser_screen,	  settings_screen,
 		devoptions_screen, processespage_screen, musicsettings_screen, powersettings_screen, appearance_screen,
 		language_screen,
-		medialist_screen,  medialist_tracks_screen, medialist_albums_screen, audiobooks_screen, audiobooksettings_screen,
+		medialist_screen,  medialist_tracks_screen, medialist_albums_screen, audiobooks_screen,
 		queue_screen,	  chapters_screen,		 details_screen,   photopage_screen, audiobookcontrols_screen,
 		lyricsearch_screen,
 		wifisettings_screen,

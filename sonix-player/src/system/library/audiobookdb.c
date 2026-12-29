@@ -397,7 +397,7 @@ int audiobookdb_index_window(const audiobookdb_index_t *ix, int offset, int coun
 
 	int delivered = 0;
 	sqlite3_stmt *stmt = NULL;
-	if (db && sqlite3_prepare_v2(db, "SELECT name, path, series_part FROM AUDIOBOOK_TABLE WHERE rowid=?", -1, &stmt, NULL) == SQLITE_OK) {
+	if (db && sqlite3_prepare_v2(db, "SELECT name, path, series_part, author FROM AUDIOBOOK_TABLE WHERE rowid=?", -1, &stmt, NULL) == SQLITE_OK) {
 		for (int i = 0; i < count; i++) {
 			sqlite3_reset(stmt);
 			sqlite3_bind_int64(stmt, 1, ix->rows[offset + i]);
@@ -405,7 +405,7 @@ int audiobookdb_index_window(const audiobookdb_index_t *ix, int offset, int coun
 				// The row went while the window was being read. The window is
 				// positional, so it gets a blank rather than the next row
 				// shifted up into its place.
-				if (!cb("", "", user)) {
+				if (!cb("", "", "", user)) {
 					break;
 				}
 				delivered++;
@@ -413,12 +413,13 @@ int audiobookdb_index_window(const audiobookdb_index_t *ix, int offset, int coun
 			}
 			const char *name = (const char *)sqlite3_column_text(stmt, 0);
 			const char *path = (const char *)sqlite3_column_text(stmt, 1);
+			const char *author = (const char *)sqlite3_column_text(stmt, 3);
 			char numbered[300];
 			if (ix->with_part && sqlite3_column_type(stmt, 2) != SQLITE_NULL) {
 				snprintf(numbered, sizeof(numbered), "%g. %s", sqlite3_column_double(stmt, 2), name ? name : "");
 				name = numbered;
 			}
-			if (!cb(name ? name : "", path ? path : "", user)) {
+			if (!cb(name ? name : "", author ? author : "", path ? path : "", user)) {
 				break;
 			}
 			delivered++;

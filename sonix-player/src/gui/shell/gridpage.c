@@ -8,6 +8,7 @@
 #include "src/gui/nowplaying/coverflow.h"
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/nowplaying/player.h"
+#include "src/gui/shell/dialog.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/switcher.h"
 #include "src/gui/shell/icons.h"
@@ -326,22 +327,9 @@ lv_obj_t *gridpage_empty_panel(lv_obj_t *screen, gui_config_t *cfg, const lv_ima
 	lv_obj_set_width(label, lv_pct(100));
 	lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
 	lv_obj_add_style(label, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(label, &font_ui_24, 0);
+	lv_obj_set_style_text_font(label, fonts_metro_line(), 0);
 
-	lv_obj_t *button = lv_btn_create(panel);
-	lv_obj_set_size(button, 240, 68);
-	lv_obj_add_style(button, &theme_style_card_pressed, LV_STATE_PRESSED);
-	lv_obj_set_style_bg_color(button, theme()->accent, 0);
-	lv_obj_set_style_bg_opa(button, LV_OPA_COVER, 0);
-	lv_obj_set_style_radius(button, LV_RADIUS_CIRCLE, 0);
-	lv_obj_set_style_shadow_width(button, 0, 0);
-	lv_obj_add_event_cb(button, scan_cb, LV_EVENT_CLICKED, NULL);
-
-	lv_obj_t *button_label = lv_label_create(button);
-	lv_label_set_text(button_label, tr("scan"));
-	lv_obj_set_style_text_font(button_label, &font_ui_24, 0);
-	lv_obj_set_style_text_color(button_label, lv_color_white(), 0);
-	lv_obj_center(button_label);
+	lv_obj_set_width(dialog_button(panel, "scan", true, scan_cb, NULL), 240);
 
 	empty_panel_t *state = calloc(1, sizeof(*state));
 	if (state) {
@@ -420,8 +408,6 @@ void gridpage_show_empty(lv_obj_t *grid, lv_obj_t *panel, bool empty) {
 			empty_panel_say(panel, state->icon, state->text, true);
 		}
 		if (empty) {
-			// The accent may have changed since the panel was built.
-			lv_obj_set_style_bg_color(lv_obj_get_child(panel, 2), theme()->accent, 0);
 			lv_obj_set_hidden(panel, false);
 		} else {
 			lv_obj_set_hidden(panel, true);

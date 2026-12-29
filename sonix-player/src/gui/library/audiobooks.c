@@ -15,6 +15,8 @@
 #include "src/gui/shell/confirm.h"
 #include "src/gui/shell/gridpage.h"
 #include "src/gui/shell/icons.h"
+#include "src/gui/shell/metrotext.h"
+#include "src/gui/shell/pivothead.h"
 #include "src/gui/shell/popover.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/switcher.h"
@@ -28,15 +30,37 @@
 #include "src/system/playback/sleeptimer.h"
 
 lv_obj_t *audiobooks_screen;
-lv_obj_t *audiobooksettings_screen;
 lv_obj_t *audiobookscan_screen;
 lv_obj_t *audiobookcontrols_screen;
 
-// The two list pages the tiles lead to: books, and authors or series.
-static lv_obj_t *books_screen;
-static lv_obj_t *names_screen;
+static lv_obj_t *books_screen;	  // the books of one author or series
+static lv_obj_t *settings_screen; // the options alone, for the control centre
+
+// The corner's sort button on each of the two screens.
+static lv_obj_t *page_sort;
+static lv_obj_t *books_sort;
 
 static void start_scan(void *user);
+
+// ---------------------------------------------------------------------------
+// Measures of the page
+// ---------------------------------------------------------------------------
+
+#define ROW_HEIGHT 100
+#define ROW_GAP 8
+#define ROW_PITCH (ROW_HEIGHT + ROW_GAP)
+#define ROW_PAD 14
+#define THUMB_SIZE 72
+#define ROW_POOL COVERLOADER_AUDIOBOOKS_COUNT
+#define SORT_SIZE 56
+
+// The words of the page, and the one that is lit.
+enum { WORD_CONTINUE, WORD_LIBRARY, WORD_AUTHORS, WORD_SERIES, WORD_FINISHED, WORD_BOOKMARKS, WORD_SETTINGS, WORDS };
+static int lit = WORD_LIBRARY;
+
+static gui_config_t *page_cfg;
+static int page_top; // where the lists start, under the words
+static int row_width;
 
 // ---------------------------------------------------------------------------
 // Which list a page shows, and the order it is read in
@@ -139,48 +163,112 @@ static void sort_menu_show(lv_obj_t *anchor, list_id_t list, void (*reload)(void
 	popover_show(anchor, items, sorts->choice_count);
 }
 
-// A glyph button on the title row, counted from the right edge.
-static lv_obj_t *corner_button(lv_obj_t *screen, gui_config_t *cfg, int slot, const lv_image_dsc_t *glyph, lv_event_cb_t cb) {
-	lv_obj_t *button = lv_btn_create(screen);
-	lv_obj_set_size(button, 56, 56);
-	lv_obj_set_style_bg_opa(button, LV_OPA_TRANSP, 0);
-	lv_obj_set_style_border_width(button, 0, 0);
-	lv_obj_set_style_shadow_width(button, 0, 0);
-	lv_obj_set_style_pad_all(button, 0, 0);
-	lv_obj_align(button, LV_ALIGN_TOP_RIGHT, -cfg->padding - slot * (56 + 6), cfg->padding + cfg->top_bar_height);
-	if (cb) {
-		lv_obj_add_event_cb(button, cb, LV_EVENT_CLICKED, NULL);
-	}
+static void show_sort(lv_obj_t *button, list_id_t list) {
+	lv_image_set_src(lv_obj_get_child(button, 0), sort_icon(list_sort(list)));
+}
+
+static lv_obj_t *sort_button(lv_obj_t *screen, lv_event_cb_t cb) {
+	lv_obj_t *button = lv_button_create(screen);
+	lv_obj_remove_style_all(button);
+	lv_obj_set_size(button, SORT_SIZE, SORT_SIZE);
+	lv_obj_align(button, LV_ALIGN_TOP_RIGHT, -page_cfg->padding, page_cfg->padding + page_cfg->top_bar_height);
+	lv_obj_add_event_cb(button, cb, LV_EVENT_CLICKED, NULL);
 
 	lv_obj_t *icon = lv_image_create(button);
-	lv_image_set_src(icon, glyph);
 	lv_obj_add_style(icon, &theme_style_icon, 0);
 	lv_obj_center(icon);
 	return button;
 }
 
+// The end of a drag across the page, which is no tap.
+static bool dragged(void) {
+	return pivothead_swiped() || player_sheet_drag_active() || switcher_back_drag_active();
+}
+
+static bool turn(int step, bool now);
+static void show_word(int word, bool slide);
+
+// Puts a body on the page, under the words, or on a screen with a plain
+// heading. The books and the options are each there once, and go where they are
+// wanted.
+static void place(lv_obj_t *body, lv_obj_t *screen) {
+	if (lv_obj_get_parent(body) == screen) {
+		return;
+	}
+	int top = screen == audiobooks_screen ? page_top : settingsrow_content_top(page_cfg);
+	lv_obj_set_parent(body, screen);
+	lv_obj_set_pos(body, 0, top);
+	lv_obj_set_height(body, page_cfg->screen_height - top);
+}
+
+// The two lines of a row, a name and a grey one under it.
+static void row_text(lv_obj_t *button, lv_obj_t **name_out, lv_obj_t **line_out) {
+	lv_obj_t *box = lv_obj_create(button);
+	lv_obj_remove_style_all(box);
+	lv_obj_set_height(box, LV_SIZE_CONTENT);
+	lv_obj_set_flex_grow(box, 1);
+	lv_obj_set_flex_flow(box, LV_FLEX_FLOW_COLUMN);
+	lv_obj_set_scrollable(box, false);
+	lv_obj_set_clickable(box, false); // the row's own press
+
+	lv_obj_t *name = lv_label_create(box);
+	lv_label_set_long_mode(name, LV_LABEL_LONG_DOT);
+	lv_obj_set_width(name, lv_pct(100));
+
+	lv_obj_t *line = lv_label_create(box);
+	lv_label_set_long_mode(line, LV_LABEL_LONG_DOT);
+	lv_obj_set_size(line, lv_pct(100), lv_font_get_line_height(fonts_metro(false)));
+	lv_obj_add_style(line, &theme_style_text_dim, 0);
+	lv_obj_set_style_text_font(line, fonts_metro(false), 0);
+
+	*name_out = name;
+	*line_out = line;
+}
+
+// A name too long for the large type goes smaller, and then has `lines` lines
+// before it ends in dots.
+static void row_name(lv_obj_t *label, const char *text, int width, int lines) {
+	lv_point_t size;
+	lv_text_get_size(&size, text, fonts_metro_row(), 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+	bool fits = size.x <= width;
+	const lv_font_t *font = fits ? fonts_metro_row() : fonts_metro_line();
+	int most = fits ? 1 : lines;
+	lv_obj_set_style_text_font(label, font, 0);
+	// A cap and not a height is what puts the dots at the end of the last line.
+	lv_obj_set_style_max_height(
+		label, most * lv_font_get_line_height(font) + (most - 1) * lv_obj_get_style_text_line_space(label, LV_PART_MAIN), 0);
+	lv_label_set_text(label, text);
+}
+
+static lv_obj_t *row_button(lv_obj_t *body, int height, lv_event_cb_t clicked) {
+	lv_obj_t *button = lv_button_create(body);
+	settingsrow_plain(button);
+	lv_obj_set_height(button, height);
+	lv_obj_set_style_pad_ver(button, 0, 0);
+	lv_obj_set_style_pad_column(button, ROW_PAD, 0);
+	lv_obj_set_flex_flow(button, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(button, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_hidden(button, true);
+	lv_obj_add_event_cb(button, clicked, LV_EVENT_CLICKED, NULL);
+	return button;
+}
+
 // The viewport of a windowed list: a scrollable page with a fixed-height canvas
 // inside it, so twelve row widgets can stand in for however many entries.
-static lv_obj_t *make_viewport(lv_obj_t *screen, gui_config_t *cfg, lv_obj_t **body_out, lv_obj_t **empty_out, int row_width, lv_event_cb_t scroll_cb) {
-	int content_top = settingsrow_content_top(cfg);
-
-	lv_obj_t *list = lv_obj_create(screen);
-	lv_obj_set_size(list, lv_pct(100), cfg->screen_height - content_top);
-	lv_obj_align(list, LV_ALIGN_TOP_LEFT, 0, content_top);
+static lv_obj_t *make_viewport(lv_obj_t **body_out, lv_obj_t **empty_out, lv_event_cb_t scroll_cb) {
+	lv_obj_t *list = lv_obj_create(audiobooks_screen);
+	lv_obj_set_size(list, lv_pct(100), page_cfg->screen_height - page_top);
+	lv_obj_set_pos(list, 0, page_top);
 	lv_obj_set_style_bg_opa(list, 0, 0);
 	lv_obj_set_style_border_width(list, 0, 0);
 	lv_obj_set_style_radius(list, 0, 0);
-	lv_obj_set_style_pad_hor(list, cfg->padding, 0);
+	lv_obj_set_style_pad_hor(list, SETTINGSROW_LEFT, 0);
 	lv_obj_set_style_pad_ver(list, 0, 0);
 	lv_obj_set_scroll_dir(list, LV_DIR_VER);
 	lv_obj_set_scrollbar_mode(list, LV_SCROLLBAR_MODE_AUTO);
 	lv_obj_add_event_cb(list, scroll_cb, LV_EVENT_SCROLL, NULL);
-	// Presses on the rows and on the empty area bubble into the gesture
-	// handlers; set here because an empty list binds no row to set it later.
-	lv_obj_set_event_bubble(list, true);
-
 	lv_obj_t *body = lv_obj_create(list);
-	lv_obj_set_width(body, row_width);
+	lv_obj_set_width(body, lv_pct(100));
 	lv_obj_set_height(body, 1);
 	lv_obj_set_pos(body, 0, 0);
 	lv_obj_set_style_bg_opa(body, 0, 0);
@@ -190,16 +278,16 @@ static lv_obj_t *make_viewport(lv_obj_t *screen, gui_config_t *cfg, lv_obj_t **b
 	lv_obj_set_event_bubble(body, true);
 
 	lv_obj_t *empty = lv_label_create(list);
-	lv_obj_set_width(empty, row_width);
+	lv_obj_set_width(empty, lv_pct(100));
 	lv_label_set_long_mode(empty, LV_LABEL_LONG_WRAP);
-	lv_obj_set_style_text_align(empty, LV_TEXT_ALIGN_CENTER, 0);
 	lv_obj_add_style(empty, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(empty, &font_ui_24, 0);
-	lv_obj_align(empty, LV_ALIGN_TOP_MID, 0, 90);
+	lv_obj_set_style_text_font(empty, fonts_metro_line(), 0);
+	lv_obj_set_y(empty, ROW_PAD);
 	lv_obj_set_hidden(empty, true);
 
-	player_sheet_attach_drag(list, true);
 	switcher_attach_back_gesture(list);
+	player_sheet_attach_drag(list, true);
+	pivothead_swipe(list, turn);
 
 	*body_out = body;
 	*empty_out = empty;
@@ -209,34 +297,23 @@ static lv_obj_t *make_viewport(lv_obj_t *screen, gui_config_t *cfg, lv_obj_t **b
 // ---------------------------------------------------------------------------
 // the books page
 //
-// The rows are the ones the all-tracks list uses -- same height, same 72 px
-// thumbnail, same now-playing mark, same windowed pool of twelve widgets. A
-// book carries a cover far more reliably than a loose track does.
+// A cover, the title and under it the author, in a windowed pool of twelve
+// widgets, on the page itself for the lists of every book and on a screen of
+// their own for the books of one author or series.
 //
 // The data is windowed with the widgets: the page holds a handle -- four bytes
 // a book -- and a band of forty-eight rows read back as the viewport moves.
 // ---------------------------------------------------------------------------
 
-#define ROW_HEIGHT 100
-#define ROW_GAP 8
-#define ROW_PITCH (ROW_HEIGHT + ROW_GAP)
-#define ROW_RADIUS 12
-#define ROW_PAD 14
-#define THUMB_SIZE 72
-#define ROW_POOL COVERLOADER_AUDIOBOOKS_COUNT
-
 // How many rows are read from the database at a time. Four times the pool, so
 // scrolling a screenful does not go back to the database.
 #define WINDOW_ROWS 48
-
-#define PLAYMARK_WIDTH 6
-#define PLAYMARK_HEIGHT 52
-#define PLAYMARK_INSET 4 // from the row's left edge
 
 #define THUMB_POLL_MS 150
 
 typedef struct {
 	char name[256];
+	char author[128];
 	char path[512];
 } winrow_t;
 
@@ -244,7 +321,7 @@ typedef struct {
 	lv_obj_t *button;
 	lv_obj_t *icon;
 	lv_obj_t *label;
-	lv_obj_t *playmark;
+	lv_obj_t *author;
 	int index;
 
 	bool has_thumb;
@@ -254,7 +331,6 @@ typedef struct {
 } row_t;
 
 static lv_obj_t *books_title;
-static lv_obj_t *books_sort_icon;
 static lv_obj_t *book_list; // the scrollable viewport
 static lv_obj_t *book_body; // the fixed-height canvas the rows are placed on
 static lv_obj_t *empty_label;
@@ -269,9 +345,7 @@ static winrow_t *window_rows; // WINDOW_ROWS of them, allocated once
 static int window_first = -1;
 static int window_count;
 
-static int row_width;
-
-// What the books page is showing: the list, and the author or series for the
+// What the books are showing: the list, and the author or series for the
 // two lists that are one of those.
 static list_id_t books_list = LIST_LIBRARY;
 static char books_value[256];
@@ -279,7 +353,7 @@ static char np_book[512]; // the book playing now, for the mark
 
 static int row_slot(const row_t *row) { return COVERLOADER_AUDIOBOOKS_BASE + (int)(row - rows); }
 
-static bool row_at(int index, const char **name_out, const char **path_out);
+static const winrow_t *row_at(int index);
 
 static audiobook_list_t books_kind(void) {
 	switch (books_list) {
@@ -328,17 +402,11 @@ static void row_drop_thumb(row_t *row) {
 	row->thumb_settled = false;
 }
 
+// The book playing now has its title in the accent colour, as in Music.
 static void row_update_playmark(row_t *row) {
-	if (!row->playmark) {
-		return;
-	}
-	const char *path = NULL;
-	bool playing = np_book[0] && row_at(row->index, NULL, &path) && path[0] && strcmp(path, np_book) == 0;
-	if (playing) {
-		lv_obj_set_hidden(row->playmark, false);
-	} else {
-		lv_obj_set_hidden(row->playmark, true);
-	}
+	const winrow_t *book = np_book[0] ? row_at(row->index) : NULL;
+	bool playing = book && strcmp(book->path, np_book) == 0;
+	lv_obj_set_style_text_color(row->label, playing ? theme()->accent : theme()->text_primary, 0);
 }
 
 // The mark follows the book, so every file of a folder book lights its row.
@@ -368,8 +436,8 @@ static void row_bind(row_t *row, int index) {
 		return;
 	}
 
-	const char *name = NULL;
-	if (!row_at(index, &name, NULL)) {
+	const winrow_t *book = row_at(index);
+	if (!book) {
 		// The handle went stale under the list, or the row is gone. Hiding it
 		// is what the next window_update() undoes, once the list is rebuilt.
 		lv_obj_set_hidden(row->button, true);
@@ -378,7 +446,9 @@ static void row_bind(row_t *row, int index) {
 
 	lv_obj_set_hidden(row->button, false);
 	lv_obj_set_y(row->button, index * ROW_PITCH);
-	lv_label_set_text(row->label, name);
+	row_name(row->label, book->name, row_width - THUMB_SIZE - ROW_PAD, 2);
+	lv_label_set_text(row->author, book->author);
+	lv_obj_set_hidden(row->author, !book->author[0] || books_list == LIST_AUTHOR_BOOKS);
 	row_show_glyph(row);
 	row_update_playmark(row);
 }
@@ -394,14 +464,14 @@ static void thumbs_update(void) {
 			continue;
 		}
 
-		const char *source = NULL;
-		if (!row_at(row->index, NULL, &source) || !source[0]) {
+		const winrow_t *book = row_at(row->index);
+		if (!book || !book->path[0]) {
 			row->thumb_settled = true;
 			continue;
 		}
 
 		if (!row->thumb_requested) {
-			coverloader_request(row_slot(row), source, THUMB_SIZE);
+			coverloader_request(row_slot(row), book->path, THUMB_SIZE);
 			row->thumb_requested = true;
 		}
 
@@ -426,7 +496,7 @@ static void thumbs_update(void) {
 
 static void thumb_timer_cb(lv_timer_t *timer) {
 	lv_timer_pause(timer); // thumbs_update resumes it while work is pending
-	if (lv_screen_active() == books_screen) {
+	if (lv_obj_is_visible(book_list)) {
 		thumbs_update();
 	}
 }
@@ -497,13 +567,14 @@ static void books_scroll_cb(lv_event_t *e) {
 	window_update();
 }
 
-static bool window_fill_cb(const char *name, const char *path, void *user) {
+static bool window_fill_cb(const char *name, const char *author, const char *path, void *user) {
 	int *filled = user;
 	if (*filled >= WINDOW_ROWS) {
 		return false;
 	}
 	winrow_t *row = &window_rows[*filled];
 	snprintf(row->name, sizeof(row->name), "%s", name ? name : "");
+	snprintf(row->author, sizeof(row->author), "%s", author ? author : "");
 	snprintf(row->path, sizeof(row->path), "%s", path ? path : "");
 	(*filled)++;
 	return true;
@@ -544,20 +615,10 @@ static bool window_cover(int index) {
 	return index >= first && index < first + filled;
 }
 
-// The name of a book and its path. False when the row is not there -- a stale
-// handle, or an index past the end.
-static bool row_at(int index, const char **name_out, const char **path_out) {
-	if (index < 0 || index >= entry_count || !window_cover(index)) {
-		return false;
-	}
-	const winrow_t *row = &window_rows[index - window_first];
-	if (name_out) {
-		*name_out = row->name;
-	}
-	if (path_out) {
-		*path_out = row->path;
-	}
-	return true;
+// A book of the list, or NULL when the row is not there -- a stale handle, or an
+// index past the end.
+static const winrow_t *row_at(int index) {
+	return window_cover(index) ? &window_rows[index - window_first] : NULL;
 }
 
 static const char *books_empty_text(void) {
@@ -566,8 +627,6 @@ static const char *books_empty_text(void) {
 		return tr("audiobook_finished_empty");
 	case LIST_CONTINUE:
 		return tr("audiobook_continue_empty");
-	case LIST_LIBRARY:
-		return tr("audiobook_empty_note");
 	default:
 		return tr("audiobook_list_empty");
 	}
@@ -593,20 +652,20 @@ static void reload_books(void) {
 
 	lv_label_set_text(empty_label, books_empty_text());
 	show_empty(empty_label, entry_count);
-	lv_image_set_src(books_sort_icon, sort_icon(list_sort(books_list)));
+	show_sort(lv_obj_get_screen(book_list) == books_screen ? books_sort : page_sort, books_list);
 
 	refresh_playmarks();
 	window_update();
 }
 
-// Opens the books page on one of its lists. `value` is the author or the
-// series, `title` what the page is headed with.
-static void books_open(list_id_t list, const char *value, const char *title) {
+// Shows a list of books on the page or on the screen of its own. `value` is the
+// author or the series.
+static void books_show(lv_obj_t *screen, list_id_t list, const char *value) {
+	place(book_list, screen);
+	lv_obj_set_hidden(book_list, false);
 	books_list = list;
-	snprintf(books_value, sizeof(books_value), "%s", value ? value : "");
-	lv_label_set_text(books_title, title);
+	snprintf(books_value, sizeof(books_value), "%s", value);
 	reload_books();
-	switch_screen(books_screen);
 }
 
 // Plays a book from where it was left: a book in one file from its saved
@@ -687,7 +746,7 @@ void audiobooks_play_at(const char *book, const char *file, double seconds) {
 }
 
 static void book_clicked_cb(lv_event_t *e) {
-	if (player_sheet_drag_active() || switcher_back_drag_active()) {
+	if (dragged()) {
 		return; // a swipe across the list, not a tap
 	}
 
@@ -699,27 +758,32 @@ static void book_clicked_cb(lv_event_t *e) {
 			break;
 		}
 	}
-	const char *found = NULL;
-	if (!row_at(index, NULL, &found) || !found[0]) {
+	const winrow_t *found = row_at(index);
+	if (!found || !found->path[0]) {
 		return;
 	}
 	char book[512];
-	snprintf(book, sizeof(book), "%s", found);
+	snprintf(book, sizeof(book), "%s", found->path);
 	play_book(book);
 }
 
 static void books_sort_cb(lv_event_t *e) { sort_menu_show(lv_event_get_current_target(e), books_list, reload_books); }
 
-static void books_loaded_cb(lv_event_t *e) {
-	(void)e;
-	// A scan, or a book reaching its end, may have happened since.
+// A scan, or a book reaching its end, may have happened since the list was up.
+static void books_refresh(void) {
 	refresh_stale();
 	refresh_playmarks();
 	window_update();
 }
 
-static void books_unloaded_cb(lv_event_t *e) {
-	(void)e;
+void audiobooks_refresh_visible(void) {
+	if (book_list && lv_obj_is_visible(book_list)) {
+		books_refresh();
+	}
+}
+
+// Stops waiting for covers while the list is out of sight.
+static void books_leave(void) {
 	lv_timer_pause(thumb_timer);
 	for (int i = 0; i < ROW_POOL; i++) {
 		if (rows[i].thumb_requested && !rows[i].thumb_settled) {
@@ -729,67 +793,38 @@ static void books_unloaded_cb(lv_event_t *e) {
 	}
 }
 
-static void build_books_page(gui_config_t *cfg) {
-	lv_obj_add_style(books_screen, &theme_style_screen, 0);
-	books_title = settingsrow_title(books_screen, cfg, "audiobooks");
-	settingsrow_title_corner_slots(books_title, cfg, 1);
-	lv_obj_t *sort_btn = corner_button(books_screen, cfg, 0, &icon_sort_az, books_sort_cb);
-	books_sort_icon = lv_obj_get_child(sort_btn, 0);
+static void books_loaded_cb(lv_event_t *e) {
+	(void)e;
+	books_refresh();
+}
 
-	row_width = cfg->screen_width - 2 * cfg->padding;
-	book_list = make_viewport(books_screen, cfg, &book_body, &empty_label, row_width, books_scroll_cb);
+static void books_unloaded_cb(lv_event_t *e) {
+	(void)e;
+	books_leave();
+}
+
+static void books_open(list_id_t list, const char *value, const char *title) {
+	lv_label_set_text(books_title, title);
+	lv_obj_send_event(books_title, LV_EVENT_REFRESH, NULL); // which fits it
+	books_show(books_screen, list, value);
+	switch_screen(books_screen);
+}
+
+static void build_books(void) {
+	lv_obj_add_style(books_screen, &theme_style_screen, 0);
+	books_title = settingsrow_title(books_screen, page_cfg, "audiobooks");
+	books_sort = sort_button(books_screen, books_sort_cb);
+
+	book_list = make_viewport(&book_body, &empty_label, books_scroll_cb);
 
 	for (int i = 0; i < ROW_POOL; i++) {
 		row_t *row = &rows[i];
-
-		row->button = lv_btn_create(book_body);
-		lv_obj_set_size(row->button, row_width, ROW_HEIGHT);
-		lv_obj_set_x(row->button, 0);
-		lv_obj_add_style(row->button, &theme_style_card, 0);
-		lv_obj_add_style(row->button, &theme_style_card_pressed, LV_STATE_PRESSED);
-		lv_obj_set_style_radius(row->button, ROW_RADIUS, 0);
-		lv_obj_set_style_border_width(row->button, 0, 0);
-		lv_obj_set_style_shadow_width(row->button, 0, 0);
-		lv_obj_set_style_pad_all(row->button, ROW_PAD, 0);
-		lv_obj_set_style_pad_column(row->button, ROW_PAD, 0);
-		lv_obj_set_hidden(row->button, true);
-		lv_obj_set_event_bubble(row->button, true); // so the player sheet can be dragged in
-		lv_obj_add_event_cb(row->button, book_clicked_cb, LV_EVENT_CLICKED, NULL);
-		lv_obj_set_flex_flow(row->button, LV_FLEX_FLOW_ROW);
-		lv_obj_set_flex_align(row->button, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-
+		row->button = row_button(book_body, ROW_HEIGHT, book_clicked_cb);
 		row->icon = lv_image_create(row->button);
 		lv_obj_set_size(row->icon, THUMB_SIZE, THUMB_SIZE);
 		lv_image_set_inner_align(row->icon, LV_IMAGE_ALIGN_CENTER);
-
-		row->label = lv_label_create(row->button);
-		lv_label_set_long_mode(row->label, LV_LABEL_LONG_DOT);
-		lv_obj_set_flex_grow(row->label, 1);
-		lv_obj_add_style(row->label, &theme_style_text, 0);
-		lv_obj_set_style_text_font(row->label, &font_ui_24, 0);
-		// Two lines at most: the cap on the height is what makes LV_LABEL_LONG_DOT
-		// cut the name there, with the ellipsis. A cap and not a height, so a
-		// one-line name stays centred.
-		lv_obj_set_style_max_height(row->label, 2 * lv_font_get_line_height(&font_ui_24) + lv_obj_get_style_text_line_space(row->label, LV_PART_MAIN), 0);
-
-		// Out of the flex layout: it sits in the row's own left padding.
-		row->playmark = lv_obj_create(row->button);
-		lv_obj_set_ignore_layout(row->playmark, true);
-		lv_obj_set_size(row->playmark, PLAYMARK_WIDTH, PLAYMARK_HEIGHT);
-		lv_obj_align(row->playmark, LV_ALIGN_LEFT_MID, PLAYMARK_INSET - ROW_PAD, 0);
-		lv_obj_add_style(row->playmark, &theme_style_accent_bg, 0);
-		lv_obj_set_style_radius(row->playmark, LV_RADIUS_CIRCLE, 0);
-		lv_obj_set_style_border_width(row->playmark, 0, 0);
-		lv_obj_set_style_shadow_width(row->playmark, 0, 0);
-		lv_obj_set_style_pad_all(row->playmark, 0, 0);
-		lv_obj_set_scrollable(row->playmark, false);
-		lv_obj_set_clickable(row->playmark, false);
-		lv_obj_set_hidden(row->playmark, true);
-
+		row_text(row->button, &row->label, &row->author);
 		row->index = -1;
-		row->has_thumb = false;
-		row->thumb_requested = false;
-		row->thumb_settled = false;
 	}
 
 	thumb_timer = lv_timer_create(thumb_timer_cb, THUMB_POLL_MS, NULL);
@@ -802,13 +837,13 @@ static void build_books_page(gui_config_t *cfg) {
 }
 
 // ---------------------------------------------------------------------------
-// the authors and series page
+// the authors and the series
 //
 // The same windowed pool, with a name and a count of books on each row. The
 // names are few enough to hold -- one per author or series, not per book.
 // ---------------------------------------------------------------------------
 
-#define NAME_ROW_HEIGHT 88
+#define NAME_ROW_HEIGHT 76
 #define NAME_ROW_PITCH (NAME_ROW_HEIGHT + ROW_GAP)
 
 typedef struct {
@@ -823,8 +858,6 @@ typedef struct {
 	int books;
 } name_entry_t;
 
-static lv_obj_t *names_title;
-static lv_obj_t *names_sort_icon;
 static lv_obj_t *names_list;
 static lv_obj_t *names_body;
 static lv_obj_t *names_empty;
@@ -875,8 +908,11 @@ static void name_row_bind(name_row_t *row, int index) {
 	}
 	lv_obj_set_hidden(row->button, false);
 	lv_obj_set_y(row->button, index * NAME_ROW_PITCH);
-	lv_label_set_text(row->label, shown_name(names[index].name));
-	lv_label_set_text_fmt(row->count, "%d", names[index].books);
+	row_name(row->label, shown_name(names[index].name), row_width, 1);
+	int books = names[index].books;
+	char word[128];
+	metro_lower(tr(books == 1 ? "audiobook_one" : "audiobook_many"), word, sizeof(word));
+	lv_label_set_text_fmt(row->count, "%d %s", books, word);
 }
 
 static void names_window_update(void) {
@@ -916,21 +952,14 @@ static void reload_names(void) {
 
 	lv_obj_set_height(names_body, name_count > 0 ? name_count * NAME_ROW_PITCH : 1);
 	lv_obj_scroll_to_y(names_list, 0, LV_ANIM_OFF);
-	lv_label_set_text(names_empty, tr(names_kind == LIST_SERIES ? "audiobook_series_empty" : "audiobook_empty_note"));
+	lv_label_set_text(names_empty, tr(names_kind == LIST_SERIES ? "audiobook_series_empty" : "audiobook_list_empty"));
 	show_empty(names_empty, name_count);
-	lv_image_set_src(names_sort_icon, sort_icon(choice));
+	show_sort(page_sort, names_kind);
 	names_window_update();
 }
 
-static void names_open(list_id_t kind) {
-	names_kind = kind;
-	settingsrow_set_name(names_title, kind == LIST_SERIES ? "audiobook_series" : "audiobook_authors");
-	reload_names();
-	switch_screen(names_screen);
-}
-
 static void name_clicked_cb(lv_event_t *e) {
-	if (player_sheet_drag_active() || switcher_back_drag_active()) {
+	if (dragged()) {
 		return;
 	}
 	lv_obj_t *button = lv_event_get_current_target(e);
@@ -949,143 +978,22 @@ static void name_clicked_cb(lv_event_t *e) {
 	}
 }
 
-static void names_sort_cb(lv_event_t *e) { sort_menu_show(lv_event_get_current_target(e), names_kind, reload_names); }
-
-static void names_loaded_cb(lv_event_t *e) {
-	(void)e;
-	names_window_update();
-}
-
-static void build_names_page(gui_config_t *cfg) {
-	lv_obj_add_style(names_screen, &theme_style_screen, 0);
-	names_title = settingsrow_title(names_screen, cfg, "audiobook_authors");
-	settingsrow_title_corner_slots(names_title, cfg, 1);
-	lv_obj_t *sort_btn = corner_button(names_screen, cfg, 0, &icon_sort_az, names_sort_cb);
-	names_sort_icon = lv_obj_get_child(sort_btn, 0);
-
-	int width = cfg->screen_width - 2 * cfg->padding;
-	names_list = make_viewport(names_screen, cfg, &names_body, &names_empty, width, names_scroll_cb);
-
+static void build_names(void) {
+	names_list = make_viewport(&names_body, &names_empty, names_scroll_cb);
 	for (int i = 0; i < ROW_POOL; i++) {
 		name_row_t *row = &name_rows[i];
-		row->button = lv_btn_create(names_body);
-		lv_obj_set_size(row->button, width, NAME_ROW_HEIGHT);
-		lv_obj_add_style(row->button, &theme_style_card, 0);
-		lv_obj_add_style(row->button, &theme_style_card_pressed, LV_STATE_PRESSED);
-		lv_obj_set_style_radius(row->button, ROW_RADIUS, 0);
-		lv_obj_set_style_border_width(row->button, 0, 0);
-		lv_obj_set_style_shadow_width(row->button, 0, 0);
-		lv_obj_set_style_pad_hor(row->button, 20, 0);
-		lv_obj_set_style_pad_column(row->button, 12, 0);
-		lv_obj_set_hidden(row->button, true);
-		lv_obj_set_event_bubble(row->button, true);
-		lv_obj_add_event_cb(row->button, name_clicked_cb, LV_EVENT_CLICKED, NULL);
-		lv_obj_set_flex_flow(row->button, LV_FLEX_FLOW_ROW);
-		lv_obj_set_flex_align(row->button, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-
-		row->label = lv_label_create(row->button);
-		lv_label_set_long_mode(row->label, LV_LABEL_LONG_DOT);
-		lv_obj_set_flex_grow(row->label, 1);
-		lv_obj_set_height(row->label, lv_font_get_line_height(&font_ui_24));
+		row->button = row_button(names_body, NAME_ROW_HEIGHT, name_clicked_cb);
+		row_text(row->button, &row->label, &row->count);
 		lv_obj_add_style(row->label, &theme_style_text, 0);
-		lv_obj_set_style_text_font(row->label, &font_ui_24, 0);
-
-		row->count = lv_label_create(row->button);
-		lv_obj_add_style(row->count, &theme_style_text_dim, 0);
-		lv_obj_set_style_text_font(row->count, &font_ui_22, 0);
-
 		row->index = -1;
 	}
-
-	player_sheet_attach_drag(names_screen, true);
-	switcher_attach_back_gesture(names_screen);
-	lv_obj_add_event_cb(names_screen, names_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
 }
 
 // ---------------------------------------------------------------------------
-// the section page: four tiles, the bookmarks, the finished books and the
-// options
+// the options, under the last word
 // ---------------------------------------------------------------------------
 
-static void open_library(void) { books_open(LIST_LIBRARY, NULL, tr("audiobook_library")); }
-static void open_series(void) { names_open(LIST_SERIES); }
-static void open_authors(void) { names_open(LIST_AUTHORS); }
-static void open_continue(void) { books_open(LIST_CONTINUE, NULL, tr("audiobook_continue")); }
-
-static void finished_cb(lv_event_t *e) {
-	(void)e;
-	books_open(LIST_FINISHED, NULL, tr("audiobook_finished"));
-}
-
-static void bookmarks_cb(lv_event_t *e) {
-	(void)e;
-	audiobookextras_open_bookmarks();
-}
-
-// An index written by an older scan has no authors, series or folder books.
-// It is read again once, the first time the section is opened, through the
-// usual scan page.
-static bool upgrade_offered;
-
-// With no books indexed the page says a scan is needed instead of its tiles.
-static lv_obj_t *section_grid;
-static lv_obj_t *section_empty;
-
-static void section_scan_cb(lv_event_t *e) {
-	(void)e;
-	start_scan(NULL);
-}
-
-// The tiles, a note that the card is missing -- the books and their index are
-// on it -- or the scan panel while nothing is indexed.
-static void section_show(void) {
-	if (!gui_card_available()) {
-		gridpage_show_no_card(section_grid, section_empty, section_show);
-		return;
-	}
-	gridpage_show_empty(section_grid, section_empty, !audiobookdb_scan_running() && audiobookdb_count() == 0);
-}
-
-static void section_loaded_cb(lv_event_t *e) {
-	(void)e;
-	section_show();
-	if (!gui_card_available()) {
-		return;
-	}
-	if (!upgrade_offered && audiobookdb_needs_rescan()) {
-		upgrade_offered = true;
-		// After this page's own load has finished, not inside it.
-		lv_async_call(start_scan, NULL);
-	}
-}
-
-static void build_section_page(gui_config_t *cfg) {
-	const grid_entry_t entries[] = {
-		{"audiobook_library", &icon_menu_audiobook_library, NULL, open_library},
-		{"audiobook_series", &icon_menu_audiobook_series, NULL, open_series},
-		{"audiobook_authors", &icon_menu_audiobook_author, NULL, open_authors},
-		{"audiobook_continue", &icon_menu_audiobook_continue, NULL, open_continue},
-	};
-	// The Music page's grid of two by three, so the tiles are the same size.
-	section_grid =
-		gridpage_build(audiobooks_screen, cfg, entries, (int)(sizeof(entries) / sizeof(entries[0])), 2, 3);
-	section_empty =
-		gridpage_empty_panel(audiobooks_screen, cfg, &icon_book_headphones, "audiobook_no_database", section_scan_cb);
-
-	// The options, to their left the finished books, and to the left of those
-	// the bookmarks -- the same glyph the ebook shelf opens its bookmarks with.
-	settingsrow_title_corner_slots(settingsrow_title(audiobooks_screen, cfg, "audiobooks"), cfg, 3);
-	lv_obj_t *options_btn = corner_button(audiobooks_screen, cfg, 0, &icon_music_settings, NULL);
-	lv_obj_add_event_cb(options_btn, switch_screen_cb, LV_EVENT_CLICKED, audiobooksettings_screen);
-	corner_button(audiobooks_screen, cfg, 1, &icon_book_finished, finished_cb);
-	corner_button(audiobooks_screen, cfg, 2, &icon_bookmark, bookmarks_cb);
-
-	lv_obj_add_event_cb(audiobooks_screen, section_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
-}
-
-// ---------------------------------------------------------------------------
-// the options page
-// ---------------------------------------------------------------------------
+static lv_obj_t *settings_body;
 
 static void scan_row_cb(lv_event_t *e);
 // A dim line under a row, explaining what the row does not say by itself.
@@ -1212,13 +1120,15 @@ static void rewind_pick_cb(lv_event_t *e) {
 	refresh_settings_page();
 }
 
-static void settings_loaded_cb(lv_event_t *e) {
+// The page is opened, or the control centre switched the timer with it under it.
+static void settings_changed_cb(lv_event_t *e) {
 	(void)e;
 	refresh_settings_page();
 }
 
-static void build_settings_page(gui_config_t *cfg) {
-	lv_obj_t *container = settingsrow_page(audiobooksettings_screen, cfg, "audiobooks");
+static void build_settings(void) {
+	lv_obj_t *container = settings_body = settingsrow_body(audiobooks_screen, page_cfg, page_top);
+	pivothead_swipe(container, turn);
 	settingsrow_add(container, "change_controls", NULL, switch_screen_cb, audiobookcontrols_screen);
 
 	// What the progress bar on the player stands for: the whole book, or the
@@ -1251,9 +1161,13 @@ static void build_settings_page(gui_config_t *cfg) {
 
 	refresh_settings_page();
 	theme_register_refresh(refresh_settings_page);
-	lv_obj_add_event_cb(audiobooksettings_screen, settings_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
-	// And when the control centre switches the timer with the page under it.
-	lv_obj_add_event_cb(audiobooksettings_screen, settings_loaded_cb, LV_EVENT_REFRESH, NULL);
+	lv_obj_add_event_cb(audiobooks_screen, settings_changed_cb, LV_EVENT_REFRESH, NULL);
+
+	lv_obj_add_style(settings_screen, &theme_style_screen, 0);
+	settingsrow_title(settings_screen, page_cfg, "audiobooks");
+	switcher_attach_back_gesture(settings_screen);
+	lv_obj_add_event_cb(settings_screen, settings_changed_cb, LV_EVENT_SCREEN_LOADED, NULL);
+	lv_obj_add_event_cb(settings_screen, settings_changed_cb, LV_EVENT_REFRESH, NULL);
 }
 
 // ---------------------------------------------------------------------------
@@ -1361,23 +1275,24 @@ static void scan_poll_cb(lv_timer_t *timer) {
 
 	lv_timer_pause(timer);
 	scan_show_finished(found);
+	if (lv_screen_active() == audiobooks_screen) {
+		show_word(lit, false); // left while it ran: the lists were read half way
+	}
 }
 
 static void scan_ok_cb(lv_event_t *e) {
 	(void)e;
-	switch_screen(audiobooks_screen);
-	// The way here was menu -> Audiobooks -> options -> scan, and walking back
-	// through a finished scan would only confuse. From the list, back now means
-	// the menu.
+	audiobooks_open();
+	// The way here was menu -> Audiobooks -> scan, and walking back through a
+	// finished scan would only confuse. From the list, back now means the menu.
 	screen_history_reset();
 }
 
 static void scan_cancel_cb(lv_event_t *e) {
 	(void)e;
-	audiobookdb_scan_stop();
-	lv_timer_pause(scan_poll_timer);
+	audiobookdb_scan_stop(); // the timer sees when it has
 	power_hold_screen_on(false);
-	switch_screen(audiobooks_screen);
+	audiobooks_open();
 	screen_history_reset();
 }
 
@@ -1470,13 +1385,185 @@ static void build_scan_page(gui_config_t *cfg) {
 	lv_timer_pause(scan_poll_timer);
 }
 
+// ---------------------------------------------------------------------------
+// the page: a word for each list, for the bookmarks and for the options
+// ---------------------------------------------------------------------------
+
+static const char *const WORD_TAGS[WORDS] = {
+	"audiobook_continue", "audiobook_library", "audiobook_authors", "audiobook_series",
+	"audiobook_finished", "bookmarks",		   "settings",
+};
+
+// The lists of the words before the bookmarks.
+static const list_id_t WORD_LISTS[] = {LIST_CONTINUE, LIST_LIBRARY, LIST_AUTHORS, LIST_SERIES, LIST_FINISHED};
+
+static pivothead_t head;
+static lv_obj_t *marks_body;
+static lv_obj_t *nothing_panel; // no card, or no books indexed
+
+static bool lit_books(void) { return lit == WORD_CONTINUE || lit == WORD_LIBRARY || lit == WORD_FINISHED; }
+
+static lv_obj_t *lit_body(void) {
+	if (!lv_obj_is_hidden(nothing_panel)) {
+		return nothing_panel;
+	}
+	return lit == WORD_SETTINGS ? settings_body : lit == WORD_BOOKMARKS ? marks_body : lit_books() ? book_list : names_list;
+}
+
+static void card_back(void) { show_word(lit, false); }
+
+static void show_word(int word, bool slide) {
+	lit = word;
+	pivothead_light(&head, WORD_TAGS, word, slide);
+
+	// Without the card or an index only the options have something to show.
+	bool card = gui_card_available();
+	bool nothing = word != WORD_SETTINGS && (!card || (!audiobookdb_scan_running() && audiobookdb_count() == 0));
+	bool names_word = word == WORD_AUTHORS || word == WORD_SERIES;
+	if (nothing && !card) {
+		gridpage_show_no_card(NULL, nothing_panel, card_back);
+	} else {
+		gridpage_show_empty(NULL, nothing_panel, nothing);
+	}
+	lv_obj_set_hidden(names_list, nothing || !names_word);
+	lv_obj_set_hidden(marks_body, nothing || word != WORD_BOOKMARKS);
+	if (word == WORD_SETTINGS) {
+		place(settings_body, audiobooks_screen);
+	}
+	lv_obj_set_hidden(settings_body, word != WORD_SETTINGS);
+	lv_obj_set_hidden(page_sort, nothing || word >= WORD_BOOKMARKS);
+
+	books_leave();
+	if (!nothing && lit_books()) {
+		books_show(audiobooks_screen, WORD_LISTS[word], "");
+	} else if (lv_obj_get_parent(book_list) == audiobooks_screen) {
+		lv_obj_set_hidden(book_list, true);
+	}
+	if (!nothing && names_word) {
+		names_kind = WORD_LISTS[word];
+		reload_names();
+	}
+	audiobookextras_show_books(!nothing && word == WORD_BOOKMARKS);
+}
+
+static bool turn(int step, bool now) {
+	int to = lit + step;
+	bool there = lv_screen_active() == audiobooks_screen && to >= 0 && to < WORDS;
+	if (there && now) {
+		show_word(to, true);
+		pivothead_slide(lit_body(), (step > 0 ? 1 : -1) * lv_obj_get_width(lit_body()) / 3);
+	}
+	return there;
+}
+
+static void word_clicked_cb(lv_event_t *e) {
+	int word = (int)(intptr_t)lv_event_get_user_data(e);
+	if (!dragged() && word != lit) {
+		turn(word - lit, true);
+	}
+}
+
+static void page_sort_cb(lv_event_t *e) {
+	if (dragged()) {
+		return;
+	}
+	sort_menu_show(lv_event_get_current_target(e), WORD_LISTS[lit], lit_books() ? reload_books : reload_names);
+}
+
+static void section_scan_cb(lv_event_t *e) {
+	(void)e;
+	if (!dragged()) {
+		start_scan(NULL);
+	}
+}
+
+// The books in progress, or all of them when there are none.
+void audiobooks_open(void) {
+	audiobookdb_index_t *begun = audiobookdb_index_open(AUDIOBOOK_LIST_CONTINUE, NULL, AUDIOBOOK_ORDER_NAME, false);
+	show_word(audiobookdb_index_count(begun) > 0 ? WORD_CONTINUE : WORD_LIBRARY, false);
+	audiobookdb_index_close(begun);
+	switch_screen(audiobooks_screen);
+}
+
+// A screen of their own and not the page, which may be what to go back to.
+lv_obj_t *audiobooks_settings_screen(void) {
+	if (lv_screen_active() == audiobooks_screen && lit == WORD_SETTINGS) {
+		return audiobooks_screen;
+	}
+	place(settings_body, settings_screen);
+	lv_obj_set_hidden(settings_body, false);
+	return settings_screen;
+}
+
+// An index written by an older scan has no authors, series or folder books.
+// It is read again once, the first time the page is opened, through the usual
+// scan page.
+static bool upgrade_offered;
+
+// Back from another page it is as it was left, but for what has changed since.
+static void page_loaded_cb(lv_event_t *e) {
+	(void)e;
+	pivothead_set_heading(&head, "audiobooks"); // in the language of now
+	refresh_settings_page();
+	if (lit_body() == book_list && gui_card_available()) {
+		pivothead_light(&head, WORD_TAGS, lit, false);
+		books_refresh();
+	} else if (lit_body() != names_list || !gui_card_available()) {
+		show_word(lit, false);
+	}
+	if (gui_card_available() && !upgrade_offered && audiobookdb_needs_rescan()) {
+		upgrade_offered = true;
+		// After this page's own load has finished, not inside it.
+		lv_async_call(start_scan, NULL);
+	}
+}
+
+static void page_unloaded_cb(lv_event_t *e) {
+	(void)e;
+	pivothead_slide(lit_body(), 0);
+	if (lv_obj_get_parent(book_list) == audiobooks_screen) {
+		books_leave();
+	}
+}
+
+static void build_page(void) {
+	lv_obj_set_scrollable(audiobooks_screen, false); // or a page swiped right takes its heading along
+	// Up to the button's glyph, not its edge: the word just fits its second size.
+	pivothead_build(&head, audiobooks_screen, page_cfg, "audiobooks",
+					page_cfg->screen_width - page_cfg->padding - SORT_SIZE + 6);
+	pivothead_set_heading(&head, "audiobooks");
+	player_sheet_attach_drag(head.heading, true);
+	for (int i = 0; i < WORDS; i++) {
+		pivothead_add_word(&head, word_clicked_cb, (void *)(intptr_t)i);
+	}
+	pivothead_light(&head, WORD_TAGS, lit, false);
+	page_sort = sort_button(audiobooks_screen, page_sort_cb);
+
+	marks_body = audiobookextras_books_body(audiobooks_screen, page_cfg, page_top);
+	pivothead_swipe(marks_body, turn);
+
+	nothing_panel = gridpage_empty_panel(audiobooks_screen, page_cfg, &icon_book_headphones, "audiobook_no_database",
+										 section_scan_cb);
+	lv_obj_set_y(nothing_panel, page_top);
+	lv_obj_set_height(nothing_panel, page_cfg->screen_height - page_top);
+	switcher_attach_back_gesture(nothing_panel);
+	player_sheet_attach_drag(nothing_panel, true);
+	pivothead_swipe(nothing_panel, turn);
+
+	lv_obj_add_event_cb(audiobooks_screen, page_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
+	lv_obj_add_event_cb(audiobooks_screen, page_unloaded_cb, LV_EVENT_SCREEN_UNLOADED, NULL);
+}
+
 void audiobooks_init(gui_config_t *cfg) {
+	page_cfg = cfg;
+	page_top = settingsrow_content_top(cfg) + PIVOTHEAD_HEIGHT;
+	row_width = cfg->screen_width - 2 * SETTINGSROW_LEFT;
 	books_screen = lv_obj_create(NULL);
-	names_screen = lv_obj_create(NULL);
-	build_section_page(cfg);
-	build_books_page(cfg);
-	build_names_page(cfg);
-	build_settings_page(cfg);
+	settings_screen = lv_obj_create(NULL);
+	build_page();
+	build_books();
+	build_names();
+	build_settings();
 	build_controls_page(cfg);
 	build_scan_page(cfg);
 }

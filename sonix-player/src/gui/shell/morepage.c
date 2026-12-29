@@ -43,7 +43,7 @@ static int words[SECTION_COUNT], word_count, lit; // the sections of the words, 
 static const tile_choice_t tiles[] = {
 	{"dac", {"dac", NULL, &dacpage_screen, NULL}},
 	{"books", {"books", NULL, NULL, ebookpage_open}},
-	{"audiobooks", {"audiobooks", NULL, &audiobooks_screen, NULL}},
+	{"audiobooks", {"audiobooks", NULL, NULL, audiobooks_open}},
 #if GB_CORE
 	{"gearboy", {"gearboy", NULL, &gearboypage_screen, NULL}},
 #endif

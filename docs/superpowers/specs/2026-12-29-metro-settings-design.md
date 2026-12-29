@@ -112,3 +112,22 @@ app on the one it was left on. The arrows button stays beside the heading.
 
 The page for the order, here and for Music, lost its coloured pictures and has lower
 rows. The pictures nothing else used are out of the firmware (0.8 MB).
+
+## Audiobooks
+
+One page with seven words (continue, library, authors, series, finished, bookmarks,
+settings) in place of four tiles, three corner buttons and five pages; picked over a
+start page with the last book large. It opens on continue when a book is begun, else
+on the library, and coming back from a book's page it is as it was left.
+
+- Rows are Music's: cover, title, a grey line under it, the playing book in the
+  accent colour. The line is the author, which the index had and no list showed; it is
+  left out on an author's own page. A title too long for one line goes to the smaller
+  type on two, since the books of a series often differ only at the end.
+- There is one set of book rows. It moves between the page and the page of one author
+  or series, and so do the options, between the page and a plain screen of their own.
+- Holding the audiobook sleep timer in the quick panel opens that plain screen, not
+  the settings word: the page may be what is under the player, or what to go back to.
+- Without a card, or before the first scan, every word but settings says so. The
+  panel for it, shared with Music, got the flat button.
+- The pictures nothing else used are out of the firmware (0.2 MB).

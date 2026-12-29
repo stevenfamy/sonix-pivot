@@ -9,6 +9,8 @@
 #include "src/gui/library/audiobooks.h"
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/shell/icons.h"
+#include "src/gui/shell/metrotext.h"
+#include "src/gui/shell/pivothead.h"
 #include "src/gui/shell/popover.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/switcher.h"
@@ -19,7 +21,6 @@
 #include "src/system/playback/audiobook.h"
 #include "src/system/playback/device_state.h"
 
-static lv_obj_t *books_screen;	 // the books that have bookmarks
 static lv_obj_t *marks_screen;	 // one book's
 static lv_obj_t *summary_screen; // one book's summary
 
@@ -55,34 +56,16 @@ static void format_clock(double seconds, char *out, size_t size) {
 	}
 }
 
-// A card row in a column list, holding a column of labels.
-static lv_obj_t *make_card(lv_obj_t *parent) {
-	lv_obj_t *row = lv_btn_create(parent);
-	lv_obj_set_width(row, lv_pct(100));
-	lv_obj_set_height(row, LV_SIZE_CONTENT);
-	lv_obj_add_style(row, &theme_style_card, 0);
-	lv_obj_add_style(row, &theme_style_card_pressed, LV_STATE_PRESSED);
-	lv_obj_set_style_radius(row, 12, 0);
-	lv_obj_set_style_border_width(row, 0, 0);
-	lv_obj_set_style_shadow_width(row, 0, 0);
-	lv_obj_set_style_pad_all(row, 18, 0);
-	lv_obj_set_style_min_height(row, 88, 0);
+// A row in a column list: a name and a grey line under it, which may be NULL.
+static lv_obj_t *make_row(lv_obj_t *parent, const char *name, const char *line) {
+	lv_obj_t *row = lv_button_create(parent);
+	settingsrow_plain(row);
 	lv_obj_set_flex_flow(row, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_flex_align(row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-	lv_obj_set_style_pad_row(row, 6, 0);
-	lv_obj_set_event_bubble(row, true);
+	settingsrow_name(row, name);
+	if (line) {
+		settingsrow_line(row, line);
+	}
 	return row;
-}
-
-static lv_obj_t *card_line(lv_obj_t *row, const char *text, bool dim) {
-	lv_obj_t *label = lv_label_create(row);
-	lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
-	lv_obj_set_width(label, lv_pct(100));
-	lv_label_set_text(label, text);
-	lv_obj_add_style(label, dim ? &theme_style_text_dim : &theme_style_text, 0);
-	lv_obj_set_style_text_font(label, dim ? &font_ui_18 : &font_ui_22, 0);
-	lv_obj_set_event_bubble(label, true);
-	return label;
 }
 
 static lv_obj_t *empty_note(lv_obj_t *parent, const char *text) {
@@ -90,9 +73,7 @@ static lv_obj_t *empty_note(lv_obj_t *parent, const char *text) {
 	lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
 	lv_obj_set_width(label, lv_pct(100));
 	lv_obj_add_style(label, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(label, &font_ui_20, 0);
-	lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
-	lv_obj_set_style_pad_top(label, 60, 0);
+	lv_obj_set_style_text_font(label, fonts_metro_line(), 0);
 	lv_label_set_text(label, tr(text));
 	lv_obj_set_hidden(label, true);
 	return label;
@@ -103,7 +84,6 @@ static lv_obj_t *column_list(lv_obj_t *container) {
 	lv_obj_remove_style_all(list);
 	lv_obj_set_size(list, lv_pct(100), LV_SIZE_CONTENT);
 	lv_obj_set_flex_flow(list, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_style_pad_row(list, 10, 0);
 	lv_obj_set_scrollable(list, false);
 	// One step at a time: a row hands the press to this, and this to the
 	// container, which is where the swipe that goes back is watched.
@@ -202,21 +182,15 @@ static bool collect_mark(long long id, const char *file, double seconds, const c
 	snprintf(mark->file, sizeof(mark->file), "%s", file);
 	mark->seconds = seconds;
 
-	lv_obj_t *row = make_card(marks_list);
-	lv_obj_add_event_cb(row, mark_pick_cb, LV_EVENT_CLICKED, (void *)(intptr_t)mark_count);
-	lv_obj_add_event_cb(row, mark_long_pressed_cb, LV_EVENT_LONG_PRESSED, (void *)(intptr_t)mark_count);
-
 	// The chapter or the part the mark falls in is what makes the list read as
 	// places; the time under it says where in there. A book with neither shows
 	// the time alone, on the first line.
 	char clock[24];
 	format_clock(seconds, clock, sizeof(clock));
-	if (label && label[0]) {
-		card_line(row, label, false);
-		card_line(row, clock, true);
-	} else {
-		card_line(row, clock, false);
-	}
+	bool named = label && label[0];
+	lv_obj_t *row = make_row(marks_list, named ? label : clock, named ? clock : NULL);
+	lv_obj_add_event_cb(row, mark_pick_cb, LV_EVENT_CLICKED, (void *)(intptr_t)mark_count);
+	lv_obj_add_event_cb(row, mark_long_pressed_cb, LV_EVENT_LONG_PRESSED, (void *)(intptr_t)mark_count);
 
 	mark_count++;
 	return true;
@@ -287,7 +261,7 @@ static int marked_count;
 static int marked_capacity;
 
 static void open_marked_cb(lv_event_t *e) {
-	if (player_sheet_drag_active() || switcher_back_drag_active()) {
+	if (pivothead_swiped() || player_sheet_drag_active() || switcher_back_drag_active()) {
 		return;
 	}
 	int index = (int)(intptr_t)lv_event_get_user_data(e);
@@ -315,12 +289,12 @@ static bool collect_book(const char *title, const char *book, int count, void *u
 	snprintf(entry->book, sizeof(entry->book), "%s", book);
 	snprintf(entry->title, sizeof(entry->title), "%s", title);
 
-	lv_obj_t *row = make_card(books_list);
+	char word[64];
+	char line[80];
+	metro_lower(tr(count == 1 ? "ebookmarks_bookmark_one" : "ebookmarks_bookmark_many"), word, sizeof(word));
+	snprintf(line, sizeof(line), "%d %s", count, word);
+	lv_obj_t *row = make_row(books_list, title, line);
 	lv_obj_add_event_cb(row, open_marked_cb, LV_EVENT_CLICKED, (void *)(intptr_t)marked_count);
-	card_line(row, title, false);
-	char line[64];
-	snprintf(line, sizeof(line), "%d %s", count, tr(count == 1 ? "ebookmarks_bookmark_one" : "ebookmarks_bookmark_many"));
-	card_line(row, line, true);
 
 	marked_count++;
 	return true;
@@ -338,23 +312,22 @@ static void books_free(void) {
 
 // Built on arrival, for the same reason as the marks: coming back from a book
 // whose last mark was deleted lands here, and that book has to be gone.
-static void books_loaded_cb(lv_event_t *e) {
-	(void)e;
+void audiobookextras_show_books(bool show) {
 	books_free();
-	audiobookdb_bookmarked_books_for_each(collect_book, NULL);
-	if (marked_count > 0) {
-		lv_obj_set_hidden(books_empty, true);
-	} else {
-		lv_obj_set_hidden(books_empty, false);
+	if (show) {
+		audiobookdb_bookmarked_books_for_each(collect_book, NULL);
+		lv_obj_set_hidden(books_empty, marked_count > 0);
 	}
 }
 
-static void books_unloaded_cb(lv_event_t *e) {
-	(void)e;
-	books_free();
+lv_obj_t *audiobookextras_books_body(lv_obj_t *screen, gui_config_t *cfg, int top) {
+	lv_obj_t *container = settingsrow_body(screen, cfg, top);
+	lv_obj_set_style_pad_ver(container, 0, 0); // level with the page's other lists
+	books_list = column_list(container);
+	books_empty = empty_note(container, "audiobook_bookmarks_empty");
+	player_sheet_attach_drag(container, true);
+	return container;
 }
-
-void audiobookextras_open_bookmarks(void) { switch_screen(books_screen); }
 
 // ---------------------------------------------------------------------------
 // the summary
@@ -455,24 +428,10 @@ void audiobookextras_open_current_summary(void) {
 // ---------------------------------------------------------------------------
 
 void audiobookextras_init(gui_config_t *cfg) {
-	// --- the books that have bookmarks
-	books_screen = lv_obj_create(NULL);
-	lv_obj_add_style(books_screen, &theme_style_screen, 0);
-	lv_obj_t *container = settingsrow_page(books_screen, cfg, "bookmarks");
-	lv_obj_set_style_pad_row(container, 10, 0);
-	books_list = column_list(container);
-	books_empty = empty_note(container, "audiobook_bookmarks_empty");
-	lv_obj_add_event_cb(books_screen, books_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
-	lv_obj_add_event_cb(books_screen, books_unloaded_cb, LV_EVENT_SCREEN_UNLOADED, NULL);
-	switcher_attach_back_gesture(books_screen);
-	switcher_attach_back_gesture(container);
-	player_sheet_attach_drag(container, true);
-
 	// --- one book's
 	marks_screen = lv_obj_create(NULL);
 	lv_obj_add_style(marks_screen, &theme_style_screen, 0);
-	container = settingsrow_page(marks_screen, cfg, "bookmarks");
-	lv_obj_set_style_pad_row(container, 10, 0);
+	lv_obj_t *container = settingsrow_page(marks_screen, cfg, "bookmarks");
 	// The heading says which book, so it is rewritten every time one opens.
 	marks_title = settingsrow_page_title(marks_screen);
 	marks_list = column_list(container);

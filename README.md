@@ -51,6 +51,10 @@ with Microsoft or HiBy.
 - **more** is a list of large words, with two words across the top: **apps**, and
   **streaming** for radio and podcasts. The arrows button beside the heading puts
   everything in order, there and on Home, or hides it.
+- **audiobooks** has seven words: **continue**, **library**, **authors**, **series**,
+  **finished**, **bookmarks** and **settings**. Tap one or swipe between them. It
+  opens on the books you are in, or on the library when there are none. Each book
+  shows its author under the title, and a long title gets two lines.
 - **stats** is built like the music page: **week**, **month**, **year** and
   **all** are the words across the top. Tap one, or swipe left and right between
   them. Each is one page to scroll: the listening time, a chart (a square for
@@ -70,8 +74,8 @@ with Microsoft or HiBy.
   the accent colour, and questions and notices are a band across the screen with
   square buttons.
 - **Page motion**, after funeOS: pages and Now Playing turn on their
-  left edge, "music", "stats", "wireless", "more" and "settings" grow from their
-  place on Home into the heading of their page and shrink back, and any other Home
+  left edge, "music", "audiobooks", "stats", "wireless", "more" and "settings" grow
+  from their place on Home into the heading of their page and shrink back, and any other Home
   word grows and fades into its page.
   Swipes still follow the finger.
 - **Status bar**: one line at the right, on Now Playing as well: the clock,
@@ -79,7 +83,8 @@ with Microsoft or HiBy.
   play or pause, and the battery as a percentage with a bolt while it charges.
   The volume shows in the pop-up of the volume keys, now on every page.
 - **Back**: one big ring in the top left corner, the same as on Now Playing; on
-  music, stats, wireless, more and settings the big heading does it instead. Pulling down from it opens the quick panel too.
+  music, audiobooks, stats, wireless, more and settings the big heading does it
+  instead. Pulling down from it opens the quick panel too.
 - **Lock screen**, also after funeOS (Settings > Screen > Screensaver): a large
   clock over a photo of the artist, with the cover, title, artist and album at
   the bottom and, for songs with timed lyrics, the line being sung. Without a

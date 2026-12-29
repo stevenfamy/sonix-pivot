@@ -10,7 +10,8 @@
 
 // The top of a Metro page with sections: its name in very large type, which is
 // also the way back in place of the ring, and under it the words of the
-// sections, one of them lit. Music, Stats, More, Wireless and the settings have one.
+// sections, one of them lit. Music, Stats, More,
+// Audiobooks, Wireless and the settings have one.
 
 // The words that are not lit.
 #define PIVOTHEAD_QUIET lv_color_hex(0x6e6e6e)

@@ -14,6 +14,7 @@
 #include "src/gui/nowplaying/cover.h"
 #include "src/gui/nowplaying/coverloader.h"
 #include "src/gui/nowplaying/lyricsearch.h"
+#include "src/gui/library/audiobooks.h"
 #include "src/gui/library/medialist.h"
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/shell/pageflip.h"
@@ -2839,6 +2840,7 @@ static void refresh_now_playing(void) {
 	// album and artist it belongs to). This is the one place every track
 	// change goes through, so it is where they are told.
 	medialist_notify_now_playing();
+	audiobooks_refresh_visible();
 	browser_notify_now_playing();
 	trackmenu_notify_now_playing();
 
@@ -4448,6 +4450,7 @@ static void sheet_close_to(bool animate) {
 	// The page underneath stays loaded while the sheet covers it, so nothing
 	// tells it to look at its list again.
 	medialist_refresh_visible();
+	audiobooks_refresh_visible();
 
 	if (!animate) {
 		sheet_move_to(sheet_width, false); // and no slide left running

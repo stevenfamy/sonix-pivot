@@ -1449,7 +1449,7 @@ static void open_page(lv_obj_t *screen);
 static void sleep_page_cb(lv_event_t *e) {
 	sleeptimer_kind_t kind = (sleeptimer_kind_t)(intptr_t)lv_event_get_user_data(e);
 	lv_obj_t *screen = kind == SLEEPTIMER_MUSIC		 ? musicsettings_playback_screen()
-					   : kind == SLEEPTIMER_AUDIOBOOK ? audiobooksettings_screen
+					   : kind == SLEEPTIMER_AUDIOBOOK ? audiobooks_settings_screen()
 													  : podcastpage_settings_screen();
 	open_page(screen);
 }

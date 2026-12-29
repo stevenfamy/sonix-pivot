@@ -73,9 +73,9 @@ typedef enum {
 } audiobook_order_t;
 
 // A book as a list row. `name` is the title, prefixed with the book's number
-// in its series on a series list ("3. The Title"); `path` is the file or the
-// folder.
-typedef bool (*audiobook_row_cb)(const char *name, const char *path, void *user);
+// in its series on a series list ("3. The Title"); `author` is "" for a book
+// with none; `path` is the file or the folder.
+typedef bool (*audiobook_row_cb)(const char *name, const char *author, const char *path, void *user);
 
 // ---------------------------------------------------------------------------
 // List handles
