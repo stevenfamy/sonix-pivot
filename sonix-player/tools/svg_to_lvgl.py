@@ -53,8 +53,6 @@ ICONS = [
     ("eye.svg", "eye", 30),                 # shows the password in clear
     ("eye-off.svg", "eye_off", 30),
     ("folder.svg", "folder", 32),
-    # The Music page corner button when Playlists has taken the tile.
-    ("folder.svg", "folder_corner", 34),
     ("folder-root.svg", "folder_root", 34), # browser corner: back to the card root
     ("file.svg", "file", 32),
     ("music-settings.svg", "music_settings", 34),
@@ -64,24 +62,17 @@ ICONS = [
     ("autoeq-update.svg", "autoeq_update", 34),
     ("repeat.svg", "repeat_all", 30),
     ("repeat-1.svg", "repeat_one", 30),
-    ("repeat-off.svg", "repeat_off", 30),
     ("play.svg", "play", 40),
-    ("pause.svg", "pause", 40),
     # A live stream has no position to come back to, so on a radio the same
     # button stops. Smaller than play/pause: a solid square of the same side
     # reads heavier than either of them.
     ("stop.svg", "stop", 34),
-    # The status bar's playback indicator, from its own outlined glyphs: the
-    # player's filled play/pause are too heavy at bar size.
-    ("play-status.svg", "play_status", 26),
-    ("pause-status.svg", "pause_status", 26),
+    # The status bar's playback indicator, drawn to the height of its figures.
+    ("play-status.svg", "play_status", 24),
+    ("pause-status.svg", "pause_status", 24),
     # The same place when a phone is playing rather than the player. It
     # replaces play/pause instead of joining them, and shares their size.
     ("airplay-status.svg", "airplay_status", 26),
-    ("sonixlink-status.svg", "sonixlink_status", 26),
-    # Detect changes, beside play/pause: looking over the card, then done.
-    ("database-search.svg", "library_checking", 26),
-    ("database-check.svg", "library_checked", 26),
     ("skip-back.svg", "skip_back", 34),
     ("skip-forward.svg", "skip_forward", 34),
     # The control centre's transport, a size up from the player's: the sheet is
@@ -96,18 +87,12 @@ ICONS = [
     ("radio-player.svg", "radio_player", 128),
     ("airplay-page-icon.svg", "airplay_page", 128),
     ("dlna-page-icon.svg", "dlna_page", 128),
-    # Status bar. The charging shell and its bolt are separate bitmaps so the
-    # bolt can be yellow while the shell stays white.
-    ("battery.svg", "battery", 38),
-    ("battery-charging-body.svg", "battery_charging_body", 38),
     ("battery-charging-bolt.svg", "battery_charging_bolt", 38),
     # The same cell for the ebook reader's footer strip, where the text is 16
     # and the status bar's cell would be twice the height of its line.
     ("battery.svg", "battery_small", 26),
     # Volume: three states of the same glyph, picked by level.
     ("volume.svg", "volume_mute", 30),
-    ("headphones.svg", "headphones", 26), # jack indicator beside the volume
-    ("usb-audio-out.svg", "usbaudioout", 26), # and when the sound leaves over USB-C
     ("volume-1.svg", "volume_low", 30),
     ("volume-2.svg", "volume_high", 30),
     # Power menu.
@@ -160,11 +145,11 @@ ICONS = [
     # Status bar radios. The wifi glyph is the same arc with none, one, two or
     # three bars, picked by signal strength. Both are drawn at reduced opacity
     # while the radio is on but connected to nothing.
-    ("wifi-zero.svg", "wifi_zero", 34),
-    ("wifi-low.svg", "wifi_low", 34),
-    ("wifi-high.svg", "wifi_high", 34),
-    ("wifi-max.svg", "wifi_max", 34),
-    ("bluetooth-status.svg", "bluetooth_status", 30),
+    ("wifi-zero.svg", "wifi_zero", 26),
+    ("wifi-low.svg", "wifi_low", 26),
+    ("wifi-high.svg", "wifi_high", 26),
+    ("wifi-max.svg", "wifi_max", 26),
+    ("bluetooth-status.svg", "bluetooth_status", 26),
     # The corner buttons of the Wi-Fi and Bluetooth pages: the same arc and
     # rune with the search motion added, and the receiver, which is waves
     # arriving rather than a rune because there the sound comes in.
@@ -176,7 +161,6 @@ ICONS = [
     # Dialog glyphs: a pairing in flight, and "the volume is over there".
     ("bluetooth-connecting.svg", "bluetooth_connecting", 56),
     ("headphones.svg", "headphones_big", 56),
-    ("sun.svg", "sun", 30),
     # Keyboard. Shift and caps lock share one key, so they share a size.
     ("shift.svg", "shift", 30),
     ("caps-lock.svg", "caps_lock", 30),
@@ -185,10 +169,6 @@ ICONS = [
     ("chevron-up.svg", "chevron_up", 32), # built, and currently unused
     # The Music page's "more below", shown for a moment when the page opens.
     ("chevron-down.svg", "chevron_down", 36),
-    # The control centre's close hint, drawn the way iOS draws its home
-    # indicator. Big because the glyph's line spans only the middle 14 of its
-    # 24 units, so 56 px of bitmap is a ~33 px bar.
-    ("control-center-line.svg", "control_center_line", 56),
     # The control centre's round toggles.
     ("mseb.svg", "mseb", 46),
     ("soundfield.svg", "soundfield", 46),
@@ -196,7 +176,6 @@ ICONS = [
     ("lineout.svg", "lineout", 46),
     ("fade-track.svg", "fade_track", 46),
     ("low-gain.svg", "low_gain", 46),
-    ("high-gain.svg", "high_gain", 46),
     # AirPlay and SonixLink carry the same drawing as their status bar glyph at
     # circle size: the toggle and the symbol it raises must read as one thing.
     ("airplay-status.svg", "airplay_quick", 46),
@@ -269,14 +248,12 @@ ICONS = [
     ("podcast-list.svg", "podcast_cover", 128),
     # Player extras. Shuffle and shuffle-repeat share a button.
     ("shuffle.svg", "shuffle", 30),
-    ("shuffle-repeat.svg", "shuffle_repeat", 30),
     # The favourites page's reverse-order button. 34 px and not shuffle's 30:
     # it does the same job as list-a-z on the all-tracks page, and two buttons
     # that sort a list should weigh the same.
     ("arrow-down-up.svg", "arrow_down_up", 34),
     ("star.svg", "star", 32),
     ("star-filled.svg", "star_filled", 32),
-    ("star.svg", "star_corner", 34),
     # Over the lyrics, beside the star or the ellipsis: look the words up again
     # on LRCLIB, to replace them. The star's size, since the two sit together.
     ("lyrics-search.svg", "lyrics_search", 32),
@@ -296,7 +273,6 @@ ICONS = [
     ("next_30.svg", "next_30", 50),
     ("prev_60.svg", "prev_60", 50),
     ("next_60.svg", "next_60", 50),
-    ("chapter.svg", "chapter", 34),
     # The same place on a podcast, where the queue is the episode list.
     ("podcast-episodes.svg", "podcast_episodes", 34),
     # The playback-speed gauge, in the repeat button's place while a book plays.
@@ -304,10 +280,6 @@ ICONS = [
     # The DAC page's charging toggle.
     ("zap.svg", "zap", 34),
     ("zap-off.svg", "zap_off", 34),
-    # Corner buttons: sign-out, the remap page's side swap,
-    # and Gearboy's two save states.
-    ("log-out.svg", "log_out", 34),
-    ("swap-remap.svg", "swap_remap", 34),
     ("save-state.svg", "save_state", 34),
     ("load-state.svg", "load_state", 34),
     # The turning wheel, at two sizes: beside a row it is a detail, in the
@@ -358,7 +330,6 @@ ICONS = [
     # The battery ring's middle, and the four noise-control modes on the tab
     # bar under the pictures. Lucide glyphs, square like every other icon here.
     ("zap.svg", "airpods_charge", 20),
-    ("noise-control-off.svg", "airpods_noise_off", 32),
     ("noise-cancellation.svg", "airpods_anc", 32),
     ("transparency.svg", "airpods_transparency", 32),
     ("adaptive.svg", "airpods_adaptive", 32),
@@ -446,8 +417,6 @@ COLOR_ICONS = [
     ("audiobook-series.png", "menu_audiobook_series", SECTION_ICON_SIZE),
     ("audiobook-author.png", "menu_audiobook_author", SECTION_ICON_SIZE),
     ("audiobook-continue.png", "menu_audiobook_continue", SECTION_ICON_SIZE),
-    ("settings.png", "menu_settings", MAIN_MENU_ICON_SIZE),
-    ("more.png", "menu_more", MAIN_MENU_ICON_SIZE),
     # What lives inside "More", at section size.
     ("dac.png", "menu_dac", SECTION_ICON_SIZE),
     ("gearboy.png", "menu_gearboy", SECTION_ICON_SIZE),
@@ -464,46 +433,11 @@ COLOR_ICONS = [
     # One size, should another join it in the same place.
     ("podcast-badge.png", "podcast_badge", 52),
 
-    # The supplied, accent-coloured glyphs for the home screen.
-    ("home-music.svg", "home_music", MAIN_MENU_ICON_SIZE),
-    ("home-stats.svg", "home_stats", MAIN_MENU_ICON_SIZE),
-    ("home-wireless.svg", "home_wireless", MAIN_MENU_ICON_SIZE),
-    ("home-audiobooks.svg", "home_audiobooks", MAIN_MENU_ICON_SIZE),
-    ("home-more.svg", "home_more", MAIN_MENU_ICON_SIZE),
-    ("home-settings.svg", "home_settings", MAIN_MENU_ICON_SIZE),
 
-    # SimpleDark navigation tiles use colour gradients over Material Symbols.
-    ("simpledark-all-tracks.svg", "simpledark_all_tracks", MAIN_MENU_ICON_SIZE),
-    ("simpledark-albums.svg", "simpledark_albums", MAIN_MENU_ICON_SIZE),
-    ("simpledark-artists.svg", "simpledark_artists", MAIN_MENU_ICON_SIZE),
-    ("simpledark-album-artists.svg", "simpledark_album_artists", MAIN_MENU_ICON_SIZE),
     ("simpledark-genres.svg", "simpledark_genres", MAIN_MENU_ICON_SIZE),
-    ("simpledark-years.svg", "simpledark_years", MAIN_MENU_ICON_SIZE),
     ("simpledark-favourites.svg", "simpledark_favourites", MAIN_MENU_ICON_SIZE),
-    ("simpledark-most-played.svg", "simpledark_most_played", MAIN_MENU_ICON_SIZE),
-    ("simpledark-playlists.svg", "simpledark_playlists", MAIN_MENU_ICON_SIZE),
-    ("simpledark-browse.svg", "simpledark_browse", MAIN_MENU_ICON_SIZE),
-    ("simpledark-wi-fi.svg", "simpledark_wi_fi", MAIN_MENU_ICON_SIZE),
-    ("simpledark-bluetooth.svg", "simpledark_bluetooth", MAIN_MENU_ICON_SIZE),
-    ("simpledark-airplay.svg", "simpledark_airplay", MAIN_MENU_ICON_SIZE),
-    ("simpledark-transfer.svg", "simpledark_transfer", MAIN_MENU_ICON_SIZE),
-    ("simpledark-sonixlink.svg", "simpledark_sonixlink", MAIN_MENU_ICON_SIZE),
-    ("simpledark-dlna.svg", "simpledark_dlna", MAIN_MENU_ICON_SIZE),
-    ("simpledark-library.svg", "simpledark_library", MAIN_MENU_ICON_SIZE),
-    ("simpledark-series.svg", "simpledark_series", MAIN_MENU_ICON_SIZE),
-    ("simpledark-authors.svg", "simpledark_authors", MAIN_MENU_ICON_SIZE),
-    ("simpledark-continue.svg", "simpledark_continue", MAIN_MENU_ICON_SIZE),
-    ("simpledark-streaming.svg", "simpledark_streaming", MAIN_MENU_ICON_SIZE),
-    ("simpledark-dac.svg", "simpledark_dac", MAIN_MENU_ICON_SIZE),
-    ("simpledark-books.svg", "simpledark_books", MAIN_MENU_ICON_SIZE),
-    ("simpledark-gearboy.svg", "simpledark_gearboy", MAIN_MENU_ICON_SIZE),
-    ("simpledark-file-manager.svg", "simpledark_file_manager", MAIN_MENU_ICON_SIZE),
-    ("simpledark-flappy-bird.svg", "simpledark_flappy_bird", MAIN_MENU_ICON_SIZE),
-    ("simpledark-metronome.svg", "simpledark_metronome", MAIN_MENU_ICON_SIZE),
-    ("simpledark-radio.svg", "simpledark_radio", MAIN_MENU_ICON_SIZE),
     ("radio-card-language.svg", "radio_card_language", SECTION_ICON_SIZE),
     ("radio-card-country.svg", "radio_card_country", SECTION_ICON_SIZE),
-    ("simpledark-podcasts.svg", "simpledark_podcasts", MAIN_MENU_ICON_SIZE),
 ]
 
 
