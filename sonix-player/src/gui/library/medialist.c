@@ -21,6 +21,7 @@
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/library/playlistpage.h"
 #include "src/gui/shell/popover.h"
+#include "src/gui/shell/pageflip.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/scrolltext.h"
 #include "src/gui/nowplaying/trackmenu.h"
@@ -4364,7 +4365,7 @@ static void build_panel(panel_t *p, gui_config_t *cfg, bool is_tracks, int slot_
 	lv_obj_set_scrollable(p->corner, false);
 	lv_obj_set_flex_flow(p->corner, LV_FLEX_FLOW_ROW);
 	lv_obj_set_flex_align(p->corner, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-	lv_obj_set_style_pad_column(p->corner, CORNER_GAP, 0);
+	lv_obj_set_style_pad_gap(p->corner, CORNER_GAP, 0);
 
 	// Leftmost, where the tile page has it.
 	p->search_btn = p == &panel_artist_albums ? NULL : corner_button(p->corner, &icon_search, search_clicked_cb, p);
@@ -5156,6 +5157,17 @@ static void list_place(panel_t *p, bool under_status_bar_only) {
 	lv_obj_align(p->list, LV_ALIGN_TOP_LEFT, 0, top);
 }
 
+// The corner's buttons in one row, or two by two beside the big heading.
+static void corner_place(panel_t *p) {
+	int across = p->pivot ? CORNER_MAX_BUTTONS / 2 : CORNER_MAX_BUTTONS;
+	int down = CORNER_MAX_BUTTONS / across;
+	lv_obj_set_size(p->corner, across * CORNER_BUTTON_SIZE + (across - 1) * CORNER_GAP,
+					down * CORNER_BUTTON_SIZE + (down - 1) * CORNER_GAP);
+	lv_obj_set_flex_flow(p->corner, p->pivot ? LV_FLEX_FLOW_ROW_WRAP : LV_FLEX_FLOW_ROW);
+	lv_obj_align(p->corner, LV_ALIGN_TOP_RIGHT, -(int)p->cfg->padding,
+				 (int)p->cfg->top_bar_height + (p->pivot ? CORNER_GAP : (int)p->cfg->padding));
+}
+
 // Puts the section names over the list, or takes them away, and moves the list
 // and its A-Z strip to fit. With them there the lit word is the heading.
 static void pivot_place(panel_t *p) {
@@ -5166,10 +5178,12 @@ static void pivot_place(panel_t *p) {
 		int top = settingsrow_content_top(p->cfg) + (want ? MUSICPIVOT_HEIGHT : 0);
 		lv_obj_set_height(p->index_bar, p->cfg->screen_height - top - 8);
 		lv_obj_align(p->index_bar, LV_ALIGN_TOP_RIGHT, -2, top + 4);
+		corner_place(p);
 	}
 	if (want) {
 		musicpivot_show(p->screen, p->cfg, p->kind);
 		lv_label_set_text(p->title_label, "");
+		lv_obj_move_foreground(p->corner);
 	} else {
 		musicpivot_hide(p->screen);
 	}
@@ -6042,6 +6056,10 @@ static void medialist_open_list(const char *title, library_list_t kind, library_
 		switch_screen_no_history(p->screen);
 	} else {
 		switch_screen(p->screen);
+	}
+	// Another list on the same screen is a page change to the eye.
+	if (last_stacked || opening_step_back) {
+		pageflip_request(p->screen);
 	}
 }
 

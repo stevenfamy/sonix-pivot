@@ -1297,6 +1297,13 @@ uint16_t *display_capture_frame(int *out_w, int *out_h) {
 	}
 	return copy;
 }
+
+bool display_copy_frame(uint16_t *out, int w, int h) {
+	SDL_Renderer *renderer = host_display ? (SDL_Renderer *)lv_sdl_window_get_renderer(host_display) : NULL;
+	int have_w = 0, have_h = 0;
+	return renderer && SDL_GetRendererOutputSize(renderer, &have_w, &have_h) == 0 && have_w == w && have_h == h &&
+		   SDL_RenderReadPixels(renderer, NULL, SDL_PIXELFORMAT_RGB565, out, w * (int)sizeof(uint16_t)) == 0;
+}
 #else
 // ---------------------------------------------------------------------------
 // Double-buffered framebuffer with page flipping.
@@ -1658,6 +1665,16 @@ uint16_t *display_capture_frame(int *out_w, int *out_h) {
 	return copy;
 }
 
+bool display_copy_frame(uint16_t *out, int w, int h) {
+	if (!fb_mem || fb_landscape || w != (int)fb_var.xres || h != (int)fb_var.yres) {
+		return false;
+	}
+	// The RAM page holds the whole frame as LVGL drew it, before it is turned.
+	bool staged = staging_page && (fb_rotated || fb_visualiser);
+	memcpy(out, staged ? staging_page : fb_mem + (fb_var.yoffset ? fb_page_size : 0), fb_page_size);
+	return true;
+}
+
 // ---------------------------------------------------------------------------
 // Wake-from-blank kick (called by power.c around the wake repaint).
 //
@@ -1716,6 +1733,10 @@ static bool fb_configure_buffers(bool rotated, bool visualiser, bool landscape) 
 			fprintf(stderr, "fb: cannot allocate staging page (%zu bytes)\n", fb_page_size);
 			return false;
 		}
+	}
+	if (staged && fb_mem && !fb_rotated && !fb_visualiser && !fb_landscape) {
+		// What is on the glass, for display_copy_frame() until LVGL has drawn here.
+		memcpy(staging_page, fb_mem + (fb_var.yoffset ? fb_page_size : 0), fb_page_size);
 	}
 	lv_display_rotation_t rotation = landscape ? (rotated ? LV_DISPLAY_ROTATION_270 : LV_DISPLAY_ROTATION_90)
 											   : LV_DISPLAY_ROTATION_0;

@@ -17,6 +17,7 @@
 #include "src/gui/library/musicpivot.h"
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/shell/theme.h"
+#include "src/gui/shell/pageflip.h"
 #include "src/gui/shell/topbar.h"
 #include "src/gui/nowplaying/trackmenu.h"
 
@@ -178,6 +179,8 @@ static lv_point_t back_drag_start;
 static lv_obj_t *back_underlay;			// full-screen container on the bottom layer
 static lv_draw_buf_t *back_snapshot;	// the previous page, rendered once
 
+lv_obj_t *back_btn_object(void) { return back_btn; }
+
 bool switcher_back_drag_active(void) { return back_drag_click_guard; }
 
 static bool back_stays_in_page(void);
@@ -236,6 +239,7 @@ static void back_underlay_destroy(void) {
 // screen showing the parent folder -- that can't be rendered ahead of time,
 // so a plain page-coloured panel stands in.
 static void back_underlay_build(void) {
+	pageflip_finish(); // the finger has the page now
 	back_underlay_destroy();
 
 	back_underlay = lv_obj_create(lv_layer_bottom());
@@ -299,7 +303,7 @@ static void back_underlay_build(void) {
 	// drag lands on it -- every page except the main menu has one. The global
 	// floating button is busy riding the page being dragged, so the underlay
 	// carries a plain copy at the same spot.
-	if (target != main_menu_screen) {
+	if (target != main_menu_screen && !(target && musicpivot_heading(target, NULL, NULL, NULL))) {
 		lv_obj_t *chevron = lv_image_create(back_underlay);
 		lv_image_set_src(chevron, &icon_chevron_left);
 		// The same two placements as place_back_btn(): the player's own offset
@@ -334,6 +338,7 @@ static void back_anim_exec_cb(void *var, int32_t v) {
 static void back_anim_commit_done_cb(lv_anim_t *a) {
 	lv_obj_t *screen = (lv_obj_t *)a->var;
 	back_btn_cb(NULL); // pops history / walks the browser up, loads the page below
+	pageflip_drop();   // which the finger has already brought in
 	lv_obj_set_x(screen, 0);
 	back_btn_set_drag_offset(0);
 	back_underlay_destroy();
@@ -347,6 +352,21 @@ static void back_anim_cancel_done_cb(lv_anim_t *a) {
 	back_underlay_destroy();
 	back_anim_running = false;
 	back_btn_sync_visibility();
+}
+
+// Ends a slide that a page change overtakes. Left to itself it would be parked
+// with the page it belongs to (animpark.h): the chevron stays where it had got
+// to, and no swipe back works again.
+static void back_anim_settle(void) {
+	lv_obj_t *screen = lv_screen_active();
+	if (!back_anim_running || !screen) {
+		return;
+	}
+	lv_anim_delete(screen, back_anim_exec_cb);
+	lv_obj_set_x(screen, 0);
+	back_btn_set_drag_offset(0);
+	back_underlay_destroy();
+	back_anim_running = false;
 }
 
 static bool back_gesture_off;
@@ -509,6 +529,9 @@ void switch_screen(lv_obj_t *target_screen) {
 	}
 
 	load_screen(target_screen);
+	if (current != target_screen) {
+		pageflip_request(current);
+	}
 }
 
 // A page with its own close button up -- a full-screen dialog drawn on the page
@@ -520,10 +543,13 @@ static lv_obj_t *chevron_hidden_on;
 // a dialog with a close button already has its way out.
 static bool page_has_no_chevron(lv_obj_t *screen) {
 	return screen == main_menu_screen || screen == libraryscan_screen || screen == audiobookscan_screen ||
-		   (screen && screen == chevron_hidden_on);
+		   (screen && (screen == chevron_hidden_on || musicpivot_heading(screen, NULL, NULL, NULL)));
 }
 
 static void load_screen(lv_obj_t *target_screen) {
+	pageflip_finish();
+	back_anim_settle();
+
 	// Every page keeps the status bar. The player is not a page -- it slides
 	// over the top of one -- so nothing here has to make room for it.
 	topbar_set_hidden(false);
@@ -653,16 +679,19 @@ static bool (*active_back_guard(void))(void) {
 
 // Loads the page the history led back to.
 static void load_previous(lv_obj_t *previous) {
+	lv_obj_t *left = lv_screen_active();
 	if (previous == music_screen) {
 		// The tiles, or in Metro the section that was open: as it was left when
 		// its screen has not been used for another list since.
 		previous = musicpivot_page(music_screen);
 		if (!previous) {
 			music_open_no_history();
+			pageflip_request(left);
 			return;
 		}
 	}
 	load_screen(previous ? previous : main_menu_screen);
+	pageflip_request(left);
 }
 
 void back_btn_cb(lv_event_t *e) {

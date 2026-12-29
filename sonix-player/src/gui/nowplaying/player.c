@@ -16,6 +16,7 @@
 #include "src/gui/nowplaying/lyricsearch.h"
 #include "src/gui/library/medialist.h"
 #include "src/gui/fonts/fonts.h"
+#include "src/gui/shell/pageflip.h"
 #include "src/gui/shell/clocklabel.h"
 #include "src/gui/shell/confirm.h"
 #include "src/gui/shell/gui.h"
@@ -5920,7 +5921,7 @@ void player_set_statusbar_always(bool on) {
 	bar_over_player_update();
 }
 
-void player_sheet_open(bool animate) {
+static void sheet_open_to(bool animate) {
 	// Nothing to show while another mode owns the sound: the sheet is about a
 	// track this player is playing, and in Bluetooth receiver mode the track is
 	// on somebody else's machine. Refusing to open is the honest answer -- an
@@ -5973,7 +5974,13 @@ static void sheet_hidden_anim_ready_cb(lv_anim_t *a) {
 	back_btn_sync_visibility();
 }
 
-void player_sheet_close(bool animate) {
+// Every way in but the finger. In Metro the page turns instead of sliding.
+void player_sheet_open(bool animate) {
+	bool turns = animate && !sheet_open && !btreceiver_is_active() && pageflip_request(NULL);
+	sheet_open_to(animate && !turns);
+}
+
+static void sheet_close_to(bool animate) {
 	bool was_open = sheet_open;
 	sheet_open = false;
 	smooth_timer_sync();
@@ -5995,8 +6002,7 @@ void player_sheet_close(bool animate) {
 	medialist_refresh_visible();
 
 	if (!animate) {
-		lv_obj_set_x(player_screen, sheet_width);
-		back_btn_translate(0);
+		sheet_move_to(sheet_width, false); // and no slide left running
 		lv_obj_set_hidden(player_screen, true);
 		radio_globe_tick(false);
 		back_btn_sync_visibility();
@@ -6012,6 +6018,14 @@ void player_sheet_close(bool animate) {
 	lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
 	lv_anim_set_completed_cb(&a, sheet_hidden_anim_ready_cb);
 	lv_anim_start(&a);
+}
+
+void player_sheet_close(bool animate) {
+	bool was_open = sheet_open;
+	sheet_close_to(animate && !(was_open && pageflip_possible()));
+	if (animate && was_open) {
+		pageflip_request(NULL); // last: closing may put another page back
+	}
 }
 
 // Runs from lv_async_call, one tick after the gesture's own events (RELEASED,
@@ -6081,6 +6095,7 @@ static void sheet_drag_cb(lv_event_t *e) {
 				return;
 			}
 			drag_committed = true;
+			pageflip_finish(); // the finger has the page now
 		}
 
 		sheet_move_to(drag_origin_x + dx, false);
@@ -6094,9 +6109,9 @@ static void sheet_drag_cb(lv_event_t *e) {
 		bool commit = travelled > (sheet_width / SHEET_COMMIT_FRACTION);
 
 		if (opening) {
-			commit ? player_sheet_open(true) : player_sheet_close(true);
+			commit ? sheet_open_to(true) : sheet_close_to(true);
 		} else {
-			commit ? player_sheet_close(true) : player_sheet_open(true);
+			commit ? sheet_close_to(true) : sheet_open_to(true);
 		}
 
 		// The flag must not outlive the gesture. Waiting for the next PRESSED on

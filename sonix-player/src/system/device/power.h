@@ -102,6 +102,10 @@ bool display_set_presentation(bool paced, bool landscape);
 // reuse is safe.
 uint16_t *display_capture_frame(int *out_w, int *out_h);
 
+// The same picture into the caller's own `w` x `h` pixels, the right way up
+// even when the screen is turned round. False when there is none of that size.
+bool display_copy_frame(uint16_t *out, int w, int h);
+
 // --- Screen control (must be called on the LVGL/main thread) ---
 void power_screen_on(void);
 void power_screen_off(void);

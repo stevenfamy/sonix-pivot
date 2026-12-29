@@ -23,6 +23,7 @@ bool switcher_back_drag_active(void);
 void back_btn_cb(lv_event_t *e);
 void switch_screen_cb(lv_event_t *e);
 void back_btn_init(gui_config_t *cfg);
+lv_obj_t *back_btn_object(void); // the chevron itself, to be drawn on a picture of its page
 
 // Lets one page take the back chevron for itself. While `screen` is the active
 // one, `handler` runs before the chevron does anything: returning true means it

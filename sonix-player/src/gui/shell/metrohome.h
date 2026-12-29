@@ -2,6 +2,7 @@
 #define GUI_METROHOME_H
 
 #include "src/gui/shell/gridpage.h"
+#include "src/gui/shell/pageflip.h"
 
 #include "lvgl/lvgl.h"
 
@@ -19,6 +20,10 @@ void metrohome_set_entries(lv_obj_t *view, const grid_entry_t *entries, int coun
 
 // The subtitle of the row whose entry label is `label_tag` ("stats", "music").
 void metrohome_set_subtitle(lv_obj_t *view, const char *label_tag, const char *text);
+
+// Where the word of the row `label_tag` stands, for the motion to and from it
+// (pageflip.h). False when there is no such row or it is scrolled out of sight.
+bool metrohome_word(const char *label_tag, pageflip_word_t *word);
 
 // Drops the borrowed cover before the player frees it; called from gui.c's
 // cover-release hook.

@@ -9,6 +9,8 @@
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/shell/gui.h"
 #include "src/gui/shell/icons.h"
+#include "src/gui/shell/metrotext.h"
+#include "src/gui/shell/pageflip.h"
 #include "src/gui/settings/musicsettings.h"
 #include "src/gui/audio/peqpage.h"
 #include "src/gui/library/audiobooks.h"
@@ -218,28 +220,61 @@ static uint32_t expand_begin_ms;
 // same press does not also fold the card from its handle.
 static bool press_dragged;
 
-// The now-playing card's widgets.
-static lv_obj_t *np_title;
-static lv_obj_t *np_artist;
-static lv_obj_t *np_transport; // the row of buttons under them
-static lv_obj_t *np_play_btn;
-static lv_obj_t *np_play_icon;
-static lv_obj_t *np_repeat_icon;
+// The widgets that show what is playing. There are two sets, the card's and the
+// Metro tiles', and `np` is the one in use.
+//
+// Prev, next and repeat are hidden on a live stream, as the player hides them:
+// they would not do nothing, they would quietly swap the station for a track
+// out of the queue. Prev and next stay for a station from radio.txt, where they
+// move along that list.
+typedef struct {
+	lv_obj_t *title;
+	lv_obj_t *artist;
+	lv_obj_t *transport; // the row of buttons under them
+	lv_obj_t *play_btn, *play_icon;
+	lv_obj_t *prev_btn, *prev_icon;
+	lv_obj_t *next_btn, *next_icon;
+	lv_obj_t *repeat_btn, *repeat_icon; // the card's only
+	lv_obj_t *star_btn, *star_icon;		// likewise
+} np_widgets_t;
+static np_widgets_t np, np_on_card, np_on_tiles;
 
-// Transport widgets. Prev, next and repeat are hidden on a live stream, as the
-// player hides them: they would not do nothing, they would quietly swap the
-// station for a track out of the queue. Prev and next stay for a station from
-// radio.txt, where they move along that list.
-static lv_obj_t *np_prev_btn;
-static lv_obj_t *np_next_btn;
-static lv_obj_t *np_prev_icon;
-static lv_obj_t *np_next_icon;
-static lv_obj_t *np_star_btn;
-static lv_obj_t *np_repeat_btn;
-static lv_obj_t *np_star_icon;
+// ---------------------------------------------------------------------------
+// The Metro layout: flat square tiles over the dimmed page, all of them at
+// once, in place of the two cards. The buttons are the same ones, moved over
+// and dressed differently (order_apply); the panel fades in and out where the
+// sheet slides (pageflip.h).
+// ---------------------------------------------------------------------------
+
+#define TILE_MARGIN 25
+#define TILE_GAP 4
+#define TILE_TOP 62
+#define TILE_MAX_H 104
+#define TILE_BG lv_color_hex(0x4b5058)
+#define TILE_BG_PRESSED lv_color_hex(0x6b7078)
+#define TILE_OFF lv_color_hex(0x8d929a)
+#define TILES_RING 124
+#define TILES_RING_BOTTOM 51
+#define TILES_NAMES_BOTTOM 204 // of the title, from the bottom of the screen
+#define BACKDROP_DIM 200	   // of 255
+
+#define TILE_ICON_CHILD 0
+#define TILE_CAPTION_CHILD 1
+
+static bool tiles_on; // the layout in force, not the theme: order_apply() moves from one to the other
+static int panel_w;
+static lv_obj_t *tiles; // everything the Metro layout adds to the panel
+static lv_obj_t *tile_minus, *tile_level, *tile_plus;
+static lv_obj_t *tile_level_value, *tile_level_caption;
+static lv_obj_t *tile_gain_value;
+static lv_obj_t *close_hint;
+static lv_obj_t *backdrop; // the page under the panel, dimmed
+static lv_draw_buf_t *backdrop_pixels;
+static int drag_dy;
+
 static lv_timer_t *poll_timer;
 
-bool quickpanel_is_open(void) { return panel_open; }
+bool quickpanel_is_open(void) { return panel_open || drag_active; }
 
 // ---------------------------------------------------------------------------
 // now-playing state
@@ -251,6 +286,9 @@ static void refresh_repeat_icon(void) {
 	const lv_image_dsc_t *glyph;
 	lv_color_t color;
 
+	if (!np.repeat_icon) {
+		return;
+	}
 	switch (playlist_get_mode()) {
 	case PLAYBACK_MODE_REPEAT_ONE:
 		glyph = &icon_repeat_one;
@@ -273,9 +311,19 @@ static void refresh_repeat_icon(void) {
 		color = inactive;
 		break;
 	}
-	lv_image_set_src(np_repeat_icon, glyph);
-	lv_obj_set_style_image_recolor(np_repeat_icon, color, 0);
-	lv_obj_set_style_image_recolor_opa(np_repeat_icon, LV_OPA_COVER, 0);
+	lv_image_set_src(np.repeat_icon, glyph);
+	lv_obj_set_style_image_recolor(np.repeat_icon, color, 0);
+	lv_obj_set_style_image_recolor_opa(np.repeat_icon, LV_OPA_COVER, 0);
+}
+
+// The artist, in the Metro tiles' capitals or as it is written.
+static void show_artist(const char *artist) {
+	char upper[256];
+	if (tiles_on) {
+		metro_upper(artist, upper, sizeof(upper));
+		artist = upper;
+	}
+	scrolltext_set(np.artist, artist);
 }
 
 static void refresh_now_playing_card(void) {
@@ -286,18 +334,17 @@ static void refresh_now_playing_card(void) {
 		// A radio: the station on the first line, what it reports on air on the
 		// second. A live stream has no file, so without this branch the card
 		// shows the no-track text while a station is playing.
-		scrolltext_set(np_title, state.metadata.title);
-		scrolltext_set(np_artist, state.metadata.artist);
+		scrolltext_set(np.title, state.metadata.title);
+		show_artist(state.metadata.artist);
 	} else if (state.current_file[0]) {
 		const char *slash = strrchr(state.current_file, '/');
-		scrolltext_set(np_title, state.metadata.title[0] ? state.metadata.title
+		scrolltext_set(np.title, state.metadata.title[0] ? state.metadata.title
 														 : (slash ? slash + 1 : state.current_file));
 		// The same name the player line and the screensaver show.
-		const char *artist = metadata_shown_artist(&state.metadata);
-		scrolltext_set(np_artist, artist);
+		show_artist(metadata_shown_artist(&state.metadata));
 	} else {
-		scrolltext_set(np_title, tr("quickpanel_no_track"));
-		scrolltext_set(np_artist, "");
+		scrolltext_set(np.title, tr("quickpanel_no_track"));
+		scrolltext_set(np.artist, "");
 	}
 
 	// A live stream cannot be paused, so on a radio the button becomes the stop
@@ -306,13 +353,13 @@ static void refresh_now_playing_card(void) {
 	if (state.live && state.status == AUDIO_STATUS_PLAYING) {
 		glyph = &icon_stop;
 	}
-	lv_image_set_src(np_play_icon, glyph);
+	lv_image_set_src(np.play_icon, glyph);
 
 	bool station_steps = state.live && radio_can_step();
 
 	// Greyed out and inert while a station connects, as on the player.
 	bool connecting = state.live && radio_is_connecting();
-	lv_obj_t *const transport[] = {np_prev_btn, np_play_btn, np_next_btn};
+	lv_obj_t *const transport[] = {np.prev_btn, np.play_btn, np.next_btn};
 	for (size_t i = 0; i < sizeof(transport) / sizeof(transport[0]); i++) {
 		if (!transport[i]) {
 			continue;
@@ -323,12 +370,12 @@ static void refresh_now_playing_card(void) {
 			lv_obj_remove_state(transport[i], LV_STATE_DISABLED);
 		}
 	}
-	lv_obj_t *const only_for_tracks[] = {np_prev_btn, np_next_btn, np_repeat_btn};
+	lv_obj_t *const only_for_tracks[] = {np.prev_btn, np.next_btn, np.repeat_btn};
 	for (size_t i = 0; i < sizeof(only_for_tracks) / sizeof(only_for_tracks[0]); i++) {
 		if (!only_for_tracks[i]) {
 			continue;
 		}
-		bool steps = station_steps && only_for_tracks[i] != np_repeat_btn;
+		bool steps = station_steps && only_for_tracks[i] != np.repeat_btn;
 		if (state.live && !steps) {
 			lv_obj_set_hidden(only_for_tracks[i], true);
 		} else {
@@ -355,14 +402,14 @@ static void refresh_now_playing_card(void) {
 	bool skips = book || podcast;
 	int back = book ? audiobook_skip_back() : podcast ? podcast_skip_back() : 0;
 	int forward = book ? audiobook_skip_forward() : podcast ? podcast_skip_forward() : 0;
-	if (np_prev_icon) {
-		lv_image_set_src(np_prev_icon, !skips                       ? &icon_skip_back_large
+	if (np.prev_icon) {
+		lv_image_set_src(np.prev_icon, !skips                       ? &icon_skip_back_large
 									   : back == AUDIOBOOK_SKIP_HUGE ? &icon_prev_60
 									   : back == AUDIOBOOK_SKIP_LONG ? &icon_prev_30
 																	 : &icon_prev_10);
 	}
-	if (np_next_icon) {
-		lv_image_set_src(np_next_icon, !skips                          ? &icon_skip_forward_large
+	if (np.next_icon) {
+		lv_image_set_src(np.next_icon, !skips                          ? &icon_skip_forward_large
 									   : forward == AUDIOBOOK_SKIP_HUGE ? &icon_next_60
 									   : forward == AUDIOBOOK_SKIP_LONG ? &icon_next_30
 																		: &icon_next_10);
@@ -371,27 +418,31 @@ static void refresh_now_playing_card(void) {
 	// Repeat/shuffle goes away on both books and podcasts: a queue of episodes is
 	// not an album. The star goes away only on books; on a podcast it stays and
 	// follows the feed (see star_cb).
-	if (np_repeat_btn) {
+	if (np.repeat_btn) {
 		if (book || podcast) {
-			lv_obj_set_hidden(np_repeat_btn, true);
+			lv_obj_set_hidden(np.repeat_btn, true);
 		} else {
-			lv_obj_set_hidden(np_repeat_btn, false);
+			lv_obj_set_hidden(np.repeat_btn, false);
 		}
 	}
-	if (np_star_btn) {
+	if (np.star_btn) {
 		if (book) {
-			lv_obj_set_hidden(np_star_btn, true);
+			lv_obj_set_hidden(np.star_btn, true);
 		} else {
-			lv_obj_set_hidden(np_star_btn, false);
+			lv_obj_set_hidden(np.star_btn, false);
 		}
 	}
 
 	// Accent glyph on a disc that is white under the dark theme and the quiet
 	// dark circle under the light one, where white would vanish into the card.
-	lv_obj_set_style_image_recolor(np_play_icon, theme()->accent, 0);
-	lv_obj_set_style_image_recolor_opa(np_play_icon, LV_OPA_COVER, 0);
-	if (np_play_btn) {
-		lv_obj_set_style_bg_color(np_play_btn, theme()->dark ? lv_color_white() : theme()->surface_pressed, 0);
+	lv_obj_set_style_image_recolor(np.play_icon, theme()->accent, 0);
+	lv_obj_set_style_image_recolor_opa(np.play_icon, LV_OPA_COVER, 0);
+	if (np.play_btn) {
+		lv_obj_set_style_bg_color(np.play_btn, theme()->dark ? lv_color_white() : theme()->surface_pressed, 0);
+	}
+	if (tiles_on) {
+		lv_obj_set_style_image_recolor(np.play_icon, lv_color_white(), 0); // in a ring, not on a disc
+		return; // no star and no repeat there
 	}
 
 	// On a radio the star is about the station and lives in the radio database:
@@ -407,9 +458,9 @@ static void refresh_now_playing_card(void) {
 	} else {
 		fav = state.current_file[0] && library_fav_contains(state.current_file);
 	}
-	lv_image_set_src(np_star_icon, fav ? &icon_star_filled : &icon_star);
-	lv_obj_set_style_image_recolor(np_star_icon, fav ? lv_color_make(246, 211, 45) : lv_color_make(150, 150, 150), 0);
-	lv_obj_set_style_image_recolor_opa(np_star_icon, LV_OPA_COVER, 0);
+	lv_image_set_src(np.star_icon, fav ? &icon_star_filled : &icon_star);
+	lv_obj_set_style_image_recolor(np.star_icon, fav ? lv_color_make(246, 211, 45) : lv_color_make(150, 150, 150), 0);
+	lv_obj_set_style_image_recolor_opa(np.star_icon, LV_OPA_COVER, 0);
 
 	refresh_repeat_icon();
 }
@@ -478,7 +529,43 @@ static void hide_when_parked_cb(lv_anim_t *a) {
 	}
 }
 
+// The Metro panel's fade has got to one of its ends.
+static void tiles_faded(void) {
+	if (panel_open || drag_active) {
+		return;
+	}
+	lv_obj_set_hidden(veil, true);
+	restore_topbar();
+	lv_image_set_src(backdrop, NULL);
+	if (backdrop_pixels) {
+		lv_draw_buf_destroy(backdrop_pixels);
+		backdrop_pixels = NULL;
+	}
+}
+
+// Starts the fade, or finds it already running. False when there is none --
+// no memory for the pictures -- and the panel is black and simply there.
+static bool tiles_fade(bool opening) {
+	if (opening && !backdrop_pixels) {
+		backdrop_pixels = lv_draw_buf_create((uint32_t)panel_w, (uint32_t)panel_h, LV_COLOR_FORMAT_RGB565, 0);
+	}
+	bool fades = pageflip_fade(veil, opening, backdrop_pixels, tiles_faded);
+	if (opening) {
+		lv_image_set_src(backdrop, fades ? backdrop_pixels : NULL);
+		lv_obj_set_style_bg_opa(panel, fades ? LV_OPA_TRANSP : LV_OPA_COVER, 0);
+	}
+	return fades;
+}
+
 static void panel_slide_to(int y, bool animate) {
+	if (tiles_on) {
+		if (tiles_fade(y == 0)) {
+			pageflip_fade_run(y == 0);
+		} else {
+			tiles_faded();
+		}
+		return;
+	}
 	lv_anim_delete(panel, anim_y_cb); // never race a previous slide
 	if (!animate) {
 		lv_obj_set_y(panel, y);
@@ -504,7 +591,7 @@ static void panel_slide_to(int y, bool animate) {
 // ---------------------------------------------------------------------------
 
 static void expand_set(int h) {
-	if (!controls_card) {
+	if (!controls_card || tiles_on) {
 		return;
 	}
 	if (h > expand_full) {
@@ -582,6 +669,8 @@ static void expand_handle_clicked_cb(lv_event_t *e) {
 
 // Everything the sheet has to freshen before it becomes visible, whether it is
 // being animated in or dragged in a pixel at a time.
+static void show_brightness_tile(void);
+static void tiles_arrange(void);
 static void panel_prepare(void) {
 	long_press_consumed = false;
 	long max = power_get_max_brightness();
@@ -600,6 +689,9 @@ static void panel_prepare(void) {
 	// one) it was created with.
 	theme_apply_slider_knob(brightness_slider);
 
+	if (tiles_on) {
+		tiles_arrange(); // its names in the language of today: in capitals, lang_set() misses them
+	}
 	refresh_now_playing_card();
 	refresh_audio_buttons();
 
@@ -607,6 +699,10 @@ static void panel_prepare(void) {
 	expand_to(0, false);
 	if (expand_pill) {
 		lv_obj_set_style_bg_color(expand_pill, theme()->text_primary, 0);
+	}
+
+	if (tiles_on) {
+		show_brightness_tile();
 	}
 
 	lv_obj_set_hidden(veil, false);
@@ -670,7 +766,17 @@ void quickpanel_drag_begin(void) {
 	lv_anim_delete(panel, anim_y_cb);
 	drag_active = true;
 	drag_from_y = panel_open ? 0 : -panel_h;
+	drag_dy = 0;
 	drag_begin_ms = lv_tick_get();
+
+	if (tiles_on) {
+		if (!panel_open) {
+			panel_prepare();
+			lv_timer_resume(poll_timer);
+		}
+		tiles_fade(!panel_open);
+		return;
+	}
 
 	if (!panel_open) {
 		panel_prepare();
@@ -681,6 +787,12 @@ void quickpanel_drag_begin(void) {
 
 void quickpanel_drag_update(int dy) {
 	if (!drag_active) {
+		return;
+	}
+	if (tiles_on) {
+		// As far in as the drag is towards the point where letting go decides.
+		drag_dy = dy;
+		pageflip_fade_to((drag_from_y == 0 ? PAGEFLIP_FADE_FULL : 0) + dy * PAGEFLIP_FADE_FULL / DRAG_COMMIT_PX);
 		return;
 	}
 	int y = drag_from_y + dy;
@@ -702,7 +814,7 @@ void quickpanel_drag_end(void) {
 	// A fixed stretch of travel decides the outcome, in whichever direction the
 	// gesture started: the same point-of-no-return feel as the swipe-back.
 	int y = lv_obj_get_y(panel);
-	int travel = y - drag_from_y;
+	int travel = tiles_on ? drag_dy : y - drag_from_y;
 	bool open = drag_from_y == 0 ? travel > -DRAG_COMMIT_PX : travel > DRAG_COMMIT_PX;
 
 	// Unless it was a flick, which is over long before it has covered that much.
@@ -720,6 +832,13 @@ void quickpanel_drag_end(void) {
 		lv_timer_pause(poll_timer);
 	}
 	panel_slide_to(open ? 0 : -panel_h, true);
+}
+
+// The Metro panel closes from any spot with nothing on it.
+static void panel_clicked_cb(lv_event_t *e) {
+	if (tiles_on && !press_dragged && lv_event_get_target(e) == panel) {
+		quickpanel_close();
+	}
 }
 
 static void veil_clicked_cb(lv_event_t *e) {
@@ -811,8 +930,49 @@ static void brightness_released_cb(lv_event_t *e) {
 	config_save();
 }
 
+static long brightness_max(void) {
+	long max = power_get_max_brightness();
+	return max > 0 ? max : 100;
+}
+
+static int brightness_percent(void) {
+	long value = power_get_brightness();
+	if (value < BRIGHTNESS_FLOOR) {
+		return 100; // unknown, as the slider has it
+	}
+	int percent = (int)((value * 100 + brightness_max() / 2) / brightness_max());
+	return percent > 0 ? percent : 1;
+}
+
+static void show_brightness_tile(void) { lv_label_set_text_fmt(tile_level_value, "%d%%", brightness_percent()); }
+
+// The Metro panel's − and +: to the next 5% with a tap, and on with a hold.
+static void brightness_tile_cb(lv_event_t *e) {
+	bool up = lv_event_get_user_data(e) != NULL;
+	if (lv_event_get_code(e) == LV_EVENT_CLICKED) { // comes last, after a tap and after a hold
+		config_set_int("screen", "brightness", (int)power_get_brightness());
+		config_save();
+		return;
+	}
+	if (press_dragged) {
+		return;
+	}
+	int percent = brightness_percent();
+	percent = up ? (percent / 5 + 1) * 5 : ((percent + 4) / 5 - 1) * 5;
+	long value = brightness_max() * (percent > 100 ? 100 : percent) / 100;
+	power_set_brightness(value < BRIGHTNESS_FLOOR ? BRIGHTNESS_FLOOR : value);
+	show_brightness_tile();
+}
+
+// The Metro transport lies where a swipe up starts, so its presses reach the
+// panel as well, and one that became a swipe is not a tap. The card's do not.
+static bool transport_dragged(void) { return tiles_on && press_dragged; }
+
 static void play_cb(lv_event_t *e) {
 	(void)e;
+	if (transport_dragged()) {
+		return;
+	}
 	player_key_play_pause();
 	refresh_now_playing_card();
 }
@@ -822,12 +982,18 @@ static void play_cb(lv_event_t *e) {
 // changing episode, which stays with the physical side keys.
 static void next_cb(lv_event_t *e) {
 	(void)e;
+	if (transport_dragged()) {
+		return;
+	}
 	player_screen_next();
 	refresh_now_playing_card();
 }
 
 static void prev_cb(lv_event_t *e) {
 	(void)e;
+	if (transport_dragged()) {
+		return;
+	}
 	player_screen_prev();
 	refresh_now_playing_card();
 }
@@ -1117,7 +1283,126 @@ static lv_obj_t *button_widget(quickpanel_button_t which) {
 // has to be rebuilt; a hidden child is skipped by the flex layout, so an empty
 // place in the grid is simply a button the panel does not draw, and the row
 // closes up behind it.
+static void tile_place(lv_obj_t *tile, int column, int row, int columns, int height) {
+	int w = (panel_w - 2 * TILE_MARGIN - 3 * TILE_GAP) / QP_BUTTONS_PER_LINE;
+	lv_obj_set_size(tile, columns * w + (columns - 1) * TILE_GAP, height);
+	lv_obj_set_pos(tile, TILE_MARGIN + column * (w + TILE_GAP), TILE_TOP + row * (height + TILE_GAP));
+}
+
+// One of the round buttons as a tile, or as it was.
+static void button_dress(lv_obj_t *btn, bool tile) {
+	lv_obj_t *icon = lv_obj_get_child(btn, TILE_ICON_CHILD), *caption = lv_obj_get_child(btn, TILE_CAPTION_CHILD);
+	if (tile) {
+		lv_obj_set_style_radius(btn, 0, 0);
+		lv_obj_set_style_pad_all(btn, 0, 0);
+		lv_obj_set_style_bg_color(btn, TILE_BG, 0);
+		lv_obj_set_style_bg_color(btn, TILE_BG_PRESSED, LV_STATE_PRESSED);
+		lv_obj_set_style_bg_opa(btn, LV_OPA_COVER, 0);
+	} else {
+		lv_obj_set_size(btn, CIRCLE_BUTTON_SIZE, CIRCLE_BUTTON_SIZE);
+		lv_obj_set_pos(btn, 0, 0);
+		lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0);
+		static const lv_style_prop_t tile_only[] = {LV_STYLE_PAD_TOP, LV_STYLE_PAD_BOTTOM, LV_STYLE_PAD_LEFT,
+													LV_STYLE_PAD_RIGHT, LV_STYLE_BG_COLOR, LV_STYLE_BG_OPA};
+		for (size_t i = 0; i < sizeof(tile_only) / sizeof(tile_only[0]); i++) {
+			lv_obj_remove_local_style_prop(btn, tile_only[i], 0);
+		}
+		lv_obj_remove_local_style_prop(btn, LV_STYLE_BG_COLOR, LV_STATE_PRESSED);
+		lv_obj_remove_local_style_prop(icon, LV_STYLE_IMAGE_RECOLOR, 0);
+		lv_obj_remove_local_style_prop(icon, LV_STYLE_TRANSLATE_Y, 0);
+	}
+	lv_obj_set_hidden(caption, !tile);
+	if (btn == gain_btn) {
+		lv_obj_set_hidden(icon, tile);
+		lv_obj_set_hidden(tile_gain_value, !tile);
+	}
+}
+
+// The name of a tile that has one, in its corner. The radios are known by their
+// icons, the sleep timers say how long they are (refresh_audio_buttons), and a
+// name too long for the tile is left out.
+static void tile_name(quickpanel_button_t which, lv_obj_t *btn) {
+	lv_obj_t *caption = lv_obj_get_child(btn, TILE_CAPTION_CHILD);
+	bool named = which != QP_BTN_WIFI && which != QP_BTN_BLUETOOTH && which != QP_BTN_AIRPLAY &&
+				 which != QP_BTN_SLEEP_MUSIC && which != QP_BTN_SLEEP_AUDIOBOOK && which != QP_BTN_SLEEP_PODCAST;
+	if (!named) {
+		return;
+	}
+	char text[96];
+	metro_upper(which == QP_BTN_EQ ? "EQ" : tr(button_tag[which]), text, sizeof(text));
+	lv_point_t size;
+	lv_text_get_size(&size, text, fonts_metro(false), 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+	lv_label_set_text(caption, size.x <= lv_obj_get_style_width(btn, 0) - 10 ? text : "");
+}
+
+// The Metro layout: every button in use, then the brightness, all on show.
+static void tiles_arrange(void) {
+	int count = 0;
+	for (int i = 0; i < QP_SLOT_COUNT; i++) {
+		count += slots[i] < QP_BTN_COUNT;
+	}
+	int rows = (count + QP_BUTTONS_PER_LINE - 1) / QP_BUTTONS_PER_LINE + 1;
+	int room = lv_obj_get_style_y(lv_obj_get_parent(np_on_tiles.artist), 0) - TILE_TOP;
+	int height = room / rows - TILE_GAP;
+	if (height > TILE_MAX_H) {
+		height = TILE_MAX_H;
+	}
+	int at = 0;
+	for (int i = 0; i < QP_SLOT_COUNT; i++) {
+		lv_obj_t *btn = slots[i] < QP_BTN_COUNT ? button_widget((quickpanel_button_t)slots[i]) : NULL;
+		if (!btn) {
+			continue;
+		}
+		lv_obj_set_parent(btn, tiles);
+		lv_obj_set_hidden(btn, false);
+		tile_place(btn, at % QP_BUTTONS_PER_LINE, at / QP_BUTTONS_PER_LINE, 1, height);
+		tile_name((quickpanel_button_t)slots[i], btn);
+		// On a low tile the icon makes way for the name under it.
+		lv_obj_set_style_translate_y(lv_obj_get_child(btn, TILE_ICON_CHILD), height < 90 ? -6 : 0, 0);
+		at++;
+	}
+	tile_place(tile_minus, 0, rows - 1, 1, height);
+	tile_place(tile_level, 1, rows - 1, 2, height);
+	tile_place(tile_plus, 3, rows - 1, 1, height);
+	char text[64];
+	metro_upper(tr("brightness"), text, sizeof(text));
+	lv_label_set_text(tile_level_caption, text);
+}
+
+// Goes over to the theme's layout, when it is not the one in force.
+static void layout_choose(void) {
+	bool want = theme_get_mode() == THEME_MODE_METRO;
+	if (want == tiles_on || !tiles) {
+		return;
+	}
+	pageflip_finish();
+	tiles_on = want;
+	np = want ? np_on_tiles : np_on_card;
+	for (int i = 0; i < QP_BTN_COUNT; i++) {
+		button_dress(button_widget((quickpanel_button_t)i), want);
+	}
+	lv_obj_set_hidden(tiles, !want);
+	lv_obj_set_hidden(controls_card, want);
+	lv_obj_set_hidden(np_card, want);
+	lv_obj_set_hidden(close_hint, want);
+	if (!want) {
+		lv_obj_remove_local_style_prop(panel, LV_STYLE_BG_OPA, 0);
+	}
+	lv_obj_set_y(panel, want || panel_open ? 0 : -panel_h);
+}
+
 static void order_apply(void) {
+	layout_choose();
+	if (tiles_on) {
+		expand_full = 0;
+		expand_h = 0;
+		for (int i = 0; i < hidden_n; i++) {
+			lv_obj_set_hidden(button_widget((quickpanel_button_t)hidden[i]), true);
+		}
+		tiles_arrange();
+		return;
+	}
+
 	int at = 0;
 	for (int i = 0; i < QP_SLOT_COUNT; i++) {
 		if (slots[i] >= QP_BTN_COUNT) {
@@ -1365,6 +1650,12 @@ static lv_obj_t *make_circle_button(lv_obj_t *parent, const lv_image_dsc_t *glyp
 		lv_obj_center(icon);
 	}
 
+	lv_obj_t *caption = lv_label_create(btn); // see button_dress
+	lv_label_set_text(caption, "");
+	lv_obj_set_style_text_font(caption, fonts_metro(false), 0);
+	lv_obj_align(caption, LV_ALIGN_BOTTOM_RIGHT, -5, -1);
+	lv_obj_set_hidden(caption, true);
+
 	return btn;
 }
 
@@ -1376,6 +1667,12 @@ static void circle_button_set_on(lv_obj_t *btn, bool on) {
 	}
 	lv_obj_t *icon = lv_obj_get_child(btn, 0);
 
+	if (tiles_on) {
+		lv_color_t ink = on ? lv_color_white() : TILE_OFF;
+		lv_obj_set_style_image_recolor(icon, ink, 0);
+		lv_obj_set_style_text_color(lv_obj_get_child(btn, TILE_CAPTION_CHILD), ink, 0);
+		return;
+	}
 	if (on) {
 		lv_obj_set_style_bg_color(btn, theme()->accent, 0);
 		lv_obj_set_style_bg_opa(btn, LV_OPA_COVER, 0);
@@ -1394,6 +1691,20 @@ static void circle_button_set_on(lv_obj_t *btn, bool on) {
 // Whether that timer will actually stop the music: the switch on AND a length
 // chosen. See the note over the handlers.
 static bool sleep_timer_armed(sleeptimer_kind_t kind);
+
+// A Metro tile's corner, on a sleep timer: how long, or OFF.
+static void sleep_tile_show(lv_obj_t *btn, sleeptimer_kind_t kind) {
+	int minutes = sleep_timer_armed(kind) ? sleeptimer_minutes(kind) : 0;
+	char text[32];
+	if (minutes >= 60) {
+		snprintf(text, sizeof(text), "%dH %02dM", minutes / 60, minutes % 60);
+	} else if (minutes > 0) {
+		snprintf(text, sizeof(text), "%dM", minutes);
+	} else {
+		metro_upper(tr("trackmenu_rg_off"), text, sizeof(text));
+	}
+	lv_label_set_text(lv_obj_get_child(btn, TILE_CAPTION_CHILD), text);
+}
 
 // Repaints every round control from the state it switches, so the panel shows
 // the truth even when the setting was changed somewhere else.
@@ -1444,6 +1755,21 @@ static void refresh_audio_buttons(void) {
 		}
 	}
 	circle_button_set_on(gapless_btn, gapless);
+
+	if (tiles_on) {
+		char text[32];
+		metro_upper(tr(high ? "quickpanel_gain_high" : "quickpanel_gain_low"), text, sizeof(text));
+		lv_label_set_text(tile_gain_value, text);
+		lv_point_t size;
+		lv_text_get_size(&size, text, fonts_metro_row(), 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+		bool fits = size.x <= lv_obj_get_style_width(gain_btn, 0) - 6;
+		lv_obj_set_style_text_font(tile_gain_value, fits ? fonts_metro_row() : fonts_metro_caption(), 0);
+		// A value rather than a switch: never greyed.
+		lv_obj_set_style_text_color(lv_obj_get_child(gain_btn, TILE_CAPTION_CHILD), lv_color_white(), 0);
+		sleep_tile_show(sleep_music_btn, SLEEPTIMER_MUSIC);
+		sleep_tile_show(sleep_audiobook_btn, SLEEPTIMER_AUDIOBOOK);
+		sleep_tile_show(sleep_podcast_btn, SLEEPTIMER_PODCAST);
+	}
 }
 
 // After a button has switched something: the circles repaint, and the page
@@ -1874,6 +2200,7 @@ static lv_obj_t *make_flat_button(lv_obj_t *parent, int size, lv_event_cb_t cb) 
 // comes up, as from the Music page. A tap only: a press that moved the sheet is
 // not one, as for the sheet's other tap targets. Taps on the row of buttons are
 // the buttons' own, and those between them, bubbled up from the row, are nobody's.
+static void open_player(void);
 static void np_card_clicked_cb(lv_event_t *e) {
 	if (press_dragged) {
 		return;
@@ -1882,16 +2209,28 @@ static void np_card_clicked_cb(lv_event_t *e) {
 		return;
 	}
 	lv_indev_t *indev = lv_indev_active();
-	if (indev && np_transport) {
+	if (indev && np.transport) {
 		lv_point_t p;
 		lv_area_t row;
 		lv_indev_get_point(indev, &p);
-		lv_obj_get_coords(np_transport, &row);
+		lv_obj_get_coords(np.transport, &row);
 		if (p.y >= row.y1) {
 			return; // under the title and artist: the card's edge round the buttons
 		}
 	}
 
+	open_player();
+}
+
+// The names over the Metro transport, likewise.
+static void tiles_names_clicked_cb(lv_event_t *e) {
+	(void)e;
+	if (!press_dragged) {
+		open_player();
+	}
+}
+
+static void open_player(void) {
 	device_state_t state;
 	device_state_get(&state);
 	if (!state.live && !state.current_file[0]) {
@@ -1925,8 +2264,105 @@ static lv_obj_t *make_card(lv_obj_t *parent, int width, int height, int top_y) {
 	return card;
 }
 
+// A tile that is not one of the buttons, with its value in the middle.
+static lv_obj_t *make_tile(const char *text, lv_obj_t **value) {
+	lv_obj_t *tile = lv_obj_create(tiles);
+	lv_obj_remove_style_all(tile);
+	lv_obj_set_style_bg_color(tile, TILE_BG, 0);
+	lv_obj_set_style_bg_opa(tile, LV_OPA_COVER, 0);
+	lv_obj_set_scrollable(tile, false);
+	lv_obj_set_event_bubble(tile, true);
+	*value = lv_label_create(tile);
+	lv_label_set_text(*value, text);
+	lv_obj_set_style_text_font(*value, fonts_metro_row(), 0);
+	lv_obj_set_style_text_color(*value, lv_color_white(), 0);
+	lv_obj_center(*value);
+	return tile;
+}
+
+static lv_obj_t *make_brightness_step(const char *text, bool up) {
+	lv_obj_t *sign;
+	lv_obj_t *tile = make_tile(text, &sign);
+	lv_obj_set_style_bg_color(tile, TILE_BG_PRESSED, LV_STATE_PRESSED);
+	lv_obj_add_event_cb(tile, brightness_tile_cb, LV_EVENT_SHORT_CLICKED, (void *)(uintptr_t)up);
+	lv_obj_add_event_cb(tile, brightness_tile_cb, LV_EVENT_LONG_PRESSED_REPEAT, (void *)(uintptr_t)up);
+	lv_obj_add_event_cb(tile, brightness_tile_cb, LV_EVENT_CLICKED, NULL);
+	return tile;
+}
+
+static lv_obj_t *make_transport(lv_event_cb_t cb, int size, int x, const lv_image_dsc_t *glyph, lv_obj_t **icon) {
+	lv_obj_t *btn = make_flat_button(tiles, size, cb);
+	lv_obj_set_event_bubble(btn, true);
+	lv_obj_align(btn, LV_ALIGN_BOTTOM_MID, x, -(TILES_RING_BOTTOM + (TILES_RING - size) / 2));
+	lv_obj_set_style_opa(btn, LV_OPA_40, LV_STATE_DISABLED);
+	*icon = lv_image_create(btn);
+	lv_image_set_src(*icon, glyph);
+	lv_obj_set_style_image_recolor(*icon, lv_color_white(), 0);
+	lv_obj_set_style_image_recolor_opa(*icon, LV_OPA_COVER, 0);
+	lv_obj_center(*icon);
+	return btn;
+}
+
+static lv_obj_t *make_name(lv_obj_t *parent, const lv_font_t *font, int y) {
+	lv_obj_t *label = lv_label_create(parent);
+	lv_obj_set_width(label, lv_pct(100));
+	lv_obj_set_height(label, lv_font_get_line_height(font));
+	lv_obj_set_y(label, y);
+	lv_obj_set_style_text_font(label, font, 0);
+	lv_obj_set_style_text_color(label, lv_color_white(), 0);
+	scrolltext_apply(label);
+	return label;
+}
+
+static void tiles_build(gui_config_t *cfg) {
+	tiles = lv_obj_create(panel);
+	lv_obj_remove_style_all(tiles);
+	lv_obj_set_size(tiles, panel_w, panel_h);
+	lv_obj_set_pos(tiles, -(int)cfg->padding, -(int)PANEL_PAD_TOP(cfg)); // the padding is the cards'
+	lv_obj_set_scrollable(tiles, false);
+	lv_obj_set_clickable(tiles, false); // the panel takes what misses the tiles
+	lv_obj_set_event_bubble(tiles, true);
+	lv_obj_set_hidden(tiles, true);
+
+	tile_minus = make_brightness_step("\xe2\x88\x92", false);
+	tile_plus = make_brightness_step("+", true);
+	tile_level = make_tile("", &tile_level_value);
+	tile_level_caption = lv_label_create(tile_level);
+	lv_obj_set_style_text_font(tile_level_caption, fonts_metro(false), 0);
+	lv_obj_set_style_text_color(tile_level_caption, lv_color_white(), 0);
+	lv_obj_align(tile_level_caption, LV_ALIGN_BOTTOM_RIGHT, -5, -1);
+
+	tile_gain_value = lv_label_create(gain_btn);
+	lv_label_set_text(tile_gain_value, "");
+	lv_obj_set_style_text_font(tile_gain_value, fonts_metro_row(), 0);
+	lv_obj_set_style_text_color(tile_gain_value, lv_color_white(), 0);
+	lv_obj_center(tile_gain_value);
+	lv_obj_set_hidden(tile_gain_value, true);
+
+	int artist_h = lv_font_get_line_height(fonts_metro_caption());
+	int names_h = artist_h + lv_font_get_line_height(fonts_metro_row());
+	lv_obj_t *names = lv_obj_create(tiles);
+	lv_obj_remove_style_all(names);
+	lv_obj_set_size(names, panel_w - 2 * TILE_MARGIN, names_h);
+	lv_obj_set_pos(names, TILE_MARGIN, panel_h - TILES_NAMES_BOTTOM - names_h);
+	lv_obj_set_scrollable(names, false);
+	lv_obj_set_event_bubble(names, true);
+	lv_obj_add_event_cb(names, tiles_names_clicked_cb, LV_EVENT_CLICKED, NULL);
+	np_on_tiles.artist = make_name(names, fonts_metro_caption(), 0);
+	np_on_tiles.title = make_name(names, fonts_metro_row(), artist_h);
+
+	int apart = TILES_RING / 2 + 38 + 38;
+	np_on_tiles.prev_btn = make_transport(prev_cb, 76, -apart, &icon_skip_back_large, &np_on_tiles.prev_icon);
+	np_on_tiles.next_btn = make_transport(next_cb, 76, apart, &icon_skip_forward_large, &np_on_tiles.next_icon);
+	np_on_tiles.play_btn = make_transport(play_cb, TILES_RING, 0, &icon_play_large, &np_on_tiles.play_icon);
+	lv_obj_set_style_radius(np_on_tiles.play_btn, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_border_color(np_on_tiles.play_btn, lv_color_white(), 0);
+	lv_obj_set_style_border_width(np_on_tiles.play_btn, 5, 0);
+}
+
 void quickpanel_init(gui_config_t *cfg) {
 	panel_h = cfg->screen_height;
+	panel_w = cfg->screen_width;
 
 	veil = lv_obj_create(lv_layer_top());
 	lv_obj_set_size(veil, lv_pct(100), lv_pct(100));
@@ -1938,6 +2374,11 @@ void quickpanel_init(gui_config_t *cfg) {
 	lv_obj_set_scrollable(veil, false);
 	lv_obj_set_hidden(veil, true);
 	lv_obj_add_event_cb(veil, veil_clicked_cb, LV_EVENT_CLICKED, NULL);
+
+	backdrop = lv_image_create(veil);
+	lv_obj_set_pos(backdrop, 0, 0);
+	lv_obj_set_style_image_recolor(backdrop, lv_color_black(), 0);
+	lv_obj_set_style_image_recolor_opa(backdrop, BACKDROP_DIM, 0);
 
 	// The sheet fills the whole screen, iOS-control-centre style.
 	panel = lv_obj_create(veil);
@@ -1957,6 +2398,7 @@ void quickpanel_init(gui_config_t *cfg) {
 	lv_obj_add_event_cb(panel, panel_drag_cb, LV_EVENT_PRESSING, NULL);
 	lv_obj_add_event_cb(panel, panel_drag_cb, LV_EVENT_RELEASED, NULL);
 	lv_obj_add_event_cb(panel, panel_drag_cb, LV_EVENT_PRESS_LOST, NULL);
+	lv_obj_add_event_cb(panel, panel_clicked_cb, LV_EVENT_CLICKED, NULL);
 
 	// Two equal cards stacked under the status bar: a small gap above the first,
 	// one between them, a strip at the bottom for the close line, and the rest
@@ -2205,24 +2647,24 @@ void quickpanel_init(gui_config_t *cfg) {
 	// font high: a scrolling label shorter than its text scrolls it upwards
 	// instead of sideways, which is what a fixed height did to the artist as
 	// soon as the text size was Large.
-	np_title = lv_label_create(np_card);
-	lv_obj_set_width(np_title, lv_pct(100));
-	lv_obj_set_height(np_title, lv_font_get_line_height(&font_ui_26));
-	lv_obj_add_style(np_title, &theme_style_text, 0);
-	lv_obj_set_style_text_font(np_title, &font_ui_26, 0);
-	lv_obj_set_style_text_align(np_title, LV_TEXT_ALIGN_CENTER, 0);
-	scrolltext_apply(np_title);
+	np.title = lv_label_create(np_card);
+	lv_obj_set_width(np.title, lv_pct(100));
+	lv_obj_set_height(np.title, lv_font_get_line_height(&font_ui_26));
+	lv_obj_add_style(np.title, &theme_style_text, 0);
+	lv_obj_set_style_text_font(np.title, &font_ui_26, 0);
+	lv_obj_set_style_text_align(np.title, LV_TEXT_ALIGN_CENTER, 0);
+	scrolltext_apply(np.title);
 
-	np_artist = lv_label_create(np_card);
-	lv_obj_set_width(np_artist, lv_pct(100));
-	lv_obj_set_height(np_artist, lv_font_get_line_height(&font_ui_22));
-	lv_obj_add_style(np_artist, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(np_artist, &font_ui_22, 0);
-	lv_obj_set_style_text_align(np_artist, LV_TEXT_ALIGN_CENTER, 0);
-	scrolltext_apply(np_artist);
+	np.artist = lv_label_create(np_card);
+	lv_obj_set_width(np.artist, lv_pct(100));
+	lv_obj_set_height(np.artist, lv_font_get_line_height(&font_ui_22));
+	lv_obj_add_style(np.artist, &theme_style_text_dim, 0);
+	lv_obj_set_style_text_font(np.artist, &font_ui_22, 0);
+	lv_obj_set_style_text_align(np.artist, LV_TEXT_ALIGN_CENTER, 0);
+	scrolltext_apply(np.artist);
 
 	lv_obj_t *transport = lv_obj_create(np_card);
-	np_transport = transport;
+	np.transport = transport;
 	lv_obj_set_size(transport, lv_pct(100), 96);
 	lv_obj_set_style_bg_opa(transport, 0, 0);
 	lv_obj_set_style_border_width(transport, 0, 0);
@@ -2237,17 +2679,17 @@ void quickpanel_init(gui_config_t *cfg) {
 	// Repeat/shuffle pinned left, the star pinned right, transport centred
 	// between them: the player's arrangement.
 	lv_obj_t *repeat_btn = make_flat_button(transport, 56, repeat_cb);
-	np_repeat_btn = repeat_btn;
+	np.repeat_btn = repeat_btn;
 	lv_obj_set_ignore_layout(repeat_btn, true);
 	lv_obj_align(repeat_btn, LV_ALIGN_LEFT_MID, 0, 0);
-	np_repeat_icon = lv_image_create(repeat_btn);
-	lv_obj_center(np_repeat_icon);
+	np.repeat_icon = lv_image_create(repeat_btn);
+	lv_obj_center(np.repeat_icon);
 
 	lv_obj_t *prev_btn = make_flat_button(transport, 76, prev_cb);
-	np_prev_btn = prev_btn;
-	np_star_icon = NULL; // really created further down, once the star button exists
+	np.prev_btn = prev_btn;
+	np.star_icon = NULL; // really created further down, once the star button exists
 	lv_obj_t *prev_icon = lv_image_create(prev_btn);
-	np_prev_icon = prev_icon;
+	np.prev_icon = prev_icon;
 	lv_image_set_src(prev_icon, &icon_skip_back_large);
 	lv_obj_add_style(prev_icon, &theme_style_icon, 0);
 	lv_obj_set_style_image_recolor_opa(prev_icon, LV_OPA_COVER, 0);
@@ -2259,30 +2701,30 @@ void quickpanel_init(gui_config_t *cfg) {
 	lv_obj_set_style_radius(play_btn, LV_RADIUS_CIRCLE, 0);
 	lv_obj_add_style(play_btn, &theme_style_switch, 0);
 	lv_obj_set_style_bg_opa(play_btn, LV_OPA_COVER, 0);
-	np_play_btn = play_btn;
-	np_play_icon = lv_image_create(play_btn);
-	lv_obj_add_style(np_play_icon, &theme_style_icon, 0);
-	lv_obj_center(np_play_icon);
+	np.play_btn = play_btn;
+	np.play_icon = lv_image_create(play_btn);
+	lv_obj_add_style(np.play_icon, &theme_style_icon, 0);
+	lv_obj_center(np.play_icon);
 
 	lv_obj_t *next_btn = make_flat_button(transport, 76, next_cb);
-	np_next_btn = next_btn;
+	np.next_btn = next_btn;
 	lv_obj_t *next_icon = lv_image_create(next_btn);
 	// The look of the three while a station connects; see the refresh.
 	lv_obj_set_style_opa(prev_btn, LV_OPA_40, LV_STATE_DISABLED);
 	lv_obj_set_style_opa(play_btn, LV_OPA_40, LV_STATE_DISABLED);
 	lv_obj_set_style_opa(next_btn, LV_OPA_40, LV_STATE_DISABLED);
-	np_next_icon = next_icon;
+	np.next_icon = next_icon;
 	lv_image_set_src(next_icon, &icon_skip_forward_large);
 	lv_obj_add_style(next_icon, &theme_style_icon, 0);
 	lv_obj_set_style_image_recolor_opa(next_icon, LV_OPA_COVER, 0);
 	lv_obj_center(next_icon);
 
 	lv_obj_t *star_btn = make_flat_button(transport, 56, star_cb);
-	np_star_btn = star_btn;
+	np.star_btn = star_btn;
 	lv_obj_set_ignore_layout(star_btn, true);
 	lv_obj_align(star_btn, LV_ALIGN_RIGHT_MID, 0, 0);
-	np_star_icon = lv_image_create(star_btn);
-	lv_obj_center(np_star_icon);
+	np.star_icon = lv_image_create(star_btn);
+	lv_obj_center(np.star_icon);
 
 	// --- The way out: a short bar at the bottom, a home-indicator rather than a
 	// chevron, because it reads as "drag me" instead of "press me" and dragging
@@ -2309,6 +2751,7 @@ void quickpanel_init(gui_config_t *cfg) {
 	lv_obj_add_style(hint, &theme_style_icon, 0);
 	lv_obj_set_style_image_opa(hint, LV_OPA_60, 0);
 	lv_obj_center(hint);
+	close_hint = close_btn;
 
 	// The controls card in front of the now-playing one, which it covers when
 	// stretched.
@@ -2317,8 +2760,11 @@ void quickpanel_init(gui_config_t *cfg) {
 	// Built in the order above, then arranged into the user's -- see
 	// Settings > More > Control centre. Last, once both rows and the handle
 	// exist to arrange.
+	np_on_card = np;
+	tiles_build(cfg);
 	order_load();
 	order_apply();
+	theme_register_refresh(order_apply); // to and from the Metro layout
 
 	poll_timer = lv_timer_create(poll_cb, PANEL_POLL_MS, NULL);
 	lv_timer_pause(poll_timer);

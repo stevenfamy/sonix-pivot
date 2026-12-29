@@ -48,6 +48,7 @@
 #include "src/system/device/axpcharge.h"
 #include "src/system/device/chargescreen.h"
 #include "src/gui/shell/gui.h"
+#include "src/gui/shell/pageflip.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -1493,6 +1494,7 @@ void power_screen_off(void) {
 	if (!g_screen_on) {
 		return;
 	}
+	pageflip_finish(); // nothing draws its end once the panel is dark
 	g_screen_on = false;
 	g_screen_off_at = lv_tick_get();
 	// The screen going dark opens a new idle window: the standby countdown

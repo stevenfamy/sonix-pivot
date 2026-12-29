@@ -13,7 +13,7 @@ here, see **[FEATURES.md](FEATURES.md)**.
 > have run on a real R1. Flash at your own risk: nobody here is responsible if
 > it breaks your device.
 
-<p align="center"><img src="docs/screenshots/metro-home.png" width="200" alt="Metro home screen"> <img src="docs/screenshots/metro-lists.png" width="200" alt="Metro music lists"> <img src="docs/screenshots/metro-now-playing.png" width="200" alt="Metro Now Playing"> <img src="docs/screenshots/metro-now-playing-controls.png" width="200" alt="Metro Now Playing controls"></p>
+<p align="center"><img src="docs/screenshots/metro-home.png" width="200" alt="Metro home screen"> <img src="docs/screenshots/metro-lists.png" width="200" alt="Metro music lists"> <img src="docs/screenshots/metro-now-playing.png" width="200" alt="Metro Now Playing"> <img src="docs/screenshots/metro-now-playing-controls.png" width="200" alt="Metro Now Playing controls"> <img src="docs/screenshots/metro-quick-panel.png" width="200" alt="Metro quick panel"></p>
 
 ## Credits
 
@@ -45,7 +45,18 @@ with Microsoft or HiBy.
   sections as large words across the top: tap one to switch. They follow the
   order and visibility of your Music tiles, and **settings** is the last word.
   Lists have no cards, larger names in Selawik Light, and the playing row's
-  name in the accent colour. Every page has a black background.
+  name in the accent colour. Every page has a black background. The big
+  **music** at the top is the way back to Home; swiping right works too.
+- **Page motion** in Metro, after funeOS: pages and Now Playing turn on their
+  left edge, "music" grows from its place on Home into the heading of the music
+  page and shrinks back, and any other Home word grows and fades into its page.
+  Swipes still follow the finger.
+- **Quick panel** in Metro (pull down from the status bar), also after funeOS:
+  the buttons chosen in Settings > Control centre as flat square tiles over the
+  dimmed page, all of them at once. White is on, grey is off; tap to switch,
+  hold to open its page. Gain and the sleep timers show their value, brightness
+  goes in steps of 5% (hold to keep going), and a tap on the title opens Now
+  Playing. Swipe up or tap an empty spot to close it.
 - Now Playing in Metro has its own page when the layout is Standard, modelled
   on funeOS: a big back ring, the artist and album in capitals over the cover,
   the title and the next three songs under it, and rings for shuffle, repeat,
@@ -80,7 +91,8 @@ and [plan](docs/superpowers/plans/2026-12-17-metro-home.md), Metro lists
 [spec](docs/superpowers/specs/2026-12-28-metro-lists-design.md) and
 [plan](docs/superpowers/plans/2026-12-28-metro-lists.md), Metro Now Playing
 [spec](docs/superpowers/specs/2026-12-28-metro-now-playing-design.md) and
-[plan](docs/superpowers/plans/2026-12-28-metro-now-playing.md).
+[plan](docs/superpowers/plans/2026-12-28-metro-now-playing.md), quick panel
+and page motion [spec](docs/superpowers/specs/2026-12-29-metro-motion-design.md).
 
 ## Install
 

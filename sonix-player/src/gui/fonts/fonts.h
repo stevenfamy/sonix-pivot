@@ -65,6 +65,8 @@ const lv_font_t *fonts_stopwatch_readout(void);
 const lv_font_t *fonts_metro(bool title);
 // The 60px words, for a word too wide for the list at 80px.
 const lv_font_t *fonts_metro_fit(void);
+// The music page's heading, 130px.
+const lv_font_t *fonts_metro_heading(void);
 // The names in the Metro music lists, 32px.
 const lv_font_t *fonts_metro_row(void);
 // The Metro now-playing page: the artist in bold, or the album and the title,

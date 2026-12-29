@@ -237,6 +237,31 @@ static void screen_loaded_cb(lv_event_t *e) {
 	request_week_total();
 }
 
+static bool read_word(lv_obj_t *row, pageflip_word_t *word) {
+	lv_area_t view;
+	lv_obj_get_coords(metro_view, &view);
+	if (!pageflip_word_read(lv_obj_get_child(row, ROW_WORD_CHILD), view.y1, word)) return false;
+	// The subtitle is drawn over the last rows of the word's line.
+	if (!lv_obj_is_hidden(lv_obj_get_child(row, ROW_SUBTITLE_CHILD))) word->area.y2 -= METRO_SUBTITLE_PULL;
+	return word->area.y2 >= word->area.y1;
+}
+
+bool metrohome_word(const char *label_tag, pageflip_word_t *word) {
+	lv_obj_t *row = find_row(label_tag);
+	return row && read_word(row, word);
+}
+
+// Round the row's own handler: the page it opens grows out of its word.
+static void word_out_cb(lv_event_t *e) {
+	pageflip_word_t word;
+	pageflip_from_word(read_word(lv_event_get_current_target(e), &word) ? &word : NULL);
+}
+
+static void word_over_cb(lv_event_t *e) {
+	(void)e;
+	pageflip_from_word(NULL);
+}
+
 static void add_row(const grid_entry_t *entry) {
 	lv_obj_t *row = lv_obj_create(metro_list);
 	lv_obj_remove_style_all(row);
@@ -265,6 +290,7 @@ static void add_row(const grid_entry_t *entry) {
 	lv_obj_set_style_translate_y(subtitle, -METRO_SUBTITLE_PULL, 0);
 	lv_obj_set_hidden(subtitle, true);
 
+	lv_obj_add_event_cb(row, word_out_cb, LV_EVENT_CLICKED, NULL);
 	// The entries array is the caller's and short-lived: keep only what the
 	// tap needs, as the grid's tiles do.
 	if (entry->target) {
@@ -274,6 +300,7 @@ static void add_row(const grid_entry_t *entry) {
 	} else {
 		lv_obj_add_style(word, &theme_style_text_dim, 0);
 	}
+	lv_obj_add_event_cb(row, word_over_cb, LV_EVENT_CLICKED, NULL);
 }
 
 void metrohome_set_entries(lv_obj_t *view, const grid_entry_t *entries, int count) {
