@@ -79,9 +79,9 @@ bool display_rotation_supported(void);
 bool display_get_rotated(void);
 void display_set_rotated(bool rotated);
 
-// Pace page flips for the visualisers and optionally quarter-turn the panel.
+// Quarter-turn the panel, for the cassette. False when there is no memory for it.
 // Call on the UI thread.
-bool display_set_presentation(bool paced, bool landscape);
+bool display_set_landscape(bool landscape);
 
 // A copy of what is on screen right now, in RGB565, for screenshots. Lives in
 // main.c for the same reason as the three above: only the framebuffer owner
@@ -186,8 +186,8 @@ void power_hold_screen_on(bool hold);
 // of the two letting go does not release the other.
 void power_hold_screen_for_view(bool hold);
 
-// Hold while the visualiser is visible, independently of the player sheet.
-void power_hold_screen_for_visualiser(bool hold);
+// Hold while the cassette is visible, independently of the player sheet.
+void power_hold_screen_for_cassette(bool hold);
 
 // Stops charging once the battery reaches `percent` (80..100; 100 means no
 // limit). Whether this can be enforced depends on the charger driver exposing

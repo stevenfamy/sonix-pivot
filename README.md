@@ -83,8 +83,12 @@ with Microsoft or HiBy.
   MP4 freeform tags, the firmware partition size check, OTA and storage
   checks while the card is shared with a computer, the Vancouver time zone,
   better shuffle (xorshift64*), and a Dutch typo.
-- **Removed**: Tidal, Qobuz and iPod mode. The sections below that are
-  inherited from Sonix Player and Sonix Visualiser still mention them.
+- **Cassette** in the song's menu: the song as a tape across the screen, its
+  reels turning while it plays. It is Joseph's, and the one of his visualisers
+  kept here.
+- **Removed**: Tidal, Qobuz, iPod mode, and the Ribbons and Pulse lines
+  visualisers. The sections below that are inherited from Sonix Player and Sonix
+  Visualiser still mention them.
 
 Design notes: Metro home [spec](docs/superpowers/specs/2026-12-17-metro-home-design.md)
 and [plan](docs/superpowers/plans/2026-12-17-metro-home.md), Metro lists
@@ -217,13 +221,11 @@ covers cache hits, artwork changes, and interrupted preparation.
     <td align="center"><img src="docs/screenshots/stats-week.png" width="180" alt="Weekly listening stats"></td>
     <td align="center"><img src="docs/screenshots/stats-year.png" width="180" alt="Yearly listening activity"></td>
     <td align="center"><img src="docs/screenshots/stopwatch.png" width="180" alt="Stopwatch in progress"></td>
-    <td align="center"><img src="docs/screenshots/ribbons.png" width="180" alt="Ribbons music visualiser"></td>
   </tr>
   <tr>
     <td align="center"><strong>Weekly listening stats</strong></td>
     <td align="center"><strong>Yearly listening activity</strong></td>
     <td align="center"><strong>Stopwatch in progress</strong></td>
-    <td align="center"><strong>Ribbons music visualiser</strong></td>
   </tr>
 </table>
 
@@ -244,12 +246,10 @@ covers cache hits, artwork changes, and interrupted preparation.
   <tr>
     <td align="center"><img src="docs/screenshots/coverflow.png" width="300" alt="Landscape CoverFlow view"></td>
     <td align="center"><img src="docs/screenshots/cassette.png" width="300" alt="Cassette tape visualiser"></td>
-    <td align="center"><img src="docs/screenshots/lines.png" width="108" alt="Pulse Lines visualiser"></td>
   </tr>
   <tr>
     <td align="center"><strong>Landscape CoverFlow view</strong></td>
     <td align="center"><strong>Cassette tape visualiser</strong></td>
-    <td align="center"><strong>Pulse Lines visualiser</strong></td>
   </tr>
 </table>
 

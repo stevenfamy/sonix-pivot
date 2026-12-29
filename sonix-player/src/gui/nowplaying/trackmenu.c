@@ -11,7 +11,7 @@
 #include "src/gui/shell/icons.h"
 #include "src/gui/library/medialist.h"
 #include "src/gui/nowplaying/player.h"
-#include "src/gui/nowplaying/visualiser.h"
+#include "src/gui/nowplaying/cassette.h"
 #include "src/gui/library/playlistpage.h"
 #include "src/gui/shell/popover.h"
 #include "src/gui/settings/musicsettings.h"
@@ -1762,9 +1762,9 @@ void trackmenu_details_open(const char *path) {
 	switcher_set_player_return(NULL);
 }
 
-static void open_visualiser_cb(void *user) {
+static void open_cassette_cb(void *user) {
 	(void)user;
-	visualiser_open(g_cfg);
+	cassette_open(g_cfg);
 }
 
 void trackmenu_open(lv_obj_t *anchor) {
@@ -1780,7 +1780,7 @@ void trackmenu_open(lv_obj_t *anchor) {
 	// borrowed term to make a menu line up.
 	static const popover_item_t ITEMS[] = {
 		{"trackmenu_queue", open_queue_cb, NULL},
-		{"trackmenu_visualiser", open_visualiser_cb, NULL},
+		{"trackmenu_cassette", open_cassette_cb, NULL},
 		{"add_to_playlist", add_to_playlist_cb, NULL},
 		{"show_album", open_album_cb, NULL},
 		{"details", open_details_cb, NULL},
