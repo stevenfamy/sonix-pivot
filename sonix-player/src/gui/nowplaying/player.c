@@ -1701,7 +1701,7 @@ static void *lyrics_fetch_worker(void *arg) {
 static void lyrics_search_run(void);
 
 // ---------------------------------------------------------------------------
-// Wi-Fi switched on for a search
+// Wi-Fi switched on for a search, of lyrics or of an artist's photos
 //
 // With Wi-Fi off the question offers to switch it on instead of searching; the
 // search then starts by itself once the link has an address, for the file that
@@ -1714,6 +1714,7 @@ static void lyrics_search_run(void);
 static lv_timer_t *lyrics_wifi_timer;
 static uint32_t lyrics_wifi_since;
 static char lyrics_wifi_path[1024];
+static void (*lyrics_wifi_run)(void); // the search
 
 static bool lyrics_wifi_online(void) {
 	wifi_status_t wifi;
@@ -1741,7 +1742,7 @@ static void lyrics_wifi_tick_cb(lv_timer_t *t) {
 	if (lyrics_wifi_online()) {
 		lyrics_wifi_wait_end();
 		toast_busy_end();
-		lyrics_search_run();
+		lyrics_wifi_run();
 		return;
 	}
 	if (lv_tick_elaps(lyrics_wifi_since) >= LYRICS_WIFI_WAIT_MS) {
@@ -1767,18 +1768,22 @@ static void lyrics_enable_wifi_cb(void *user) {
 	toast_busy_dismissable("lyrics_wifi_connecting");
 }
 
-// Wi-Fi is off and can be switched on: the question offers that in place of
-// the search.
-static bool lyrics_offer_wifi(void) {
+bool player_offer_wifi(const char *title, const char *note, void (*run)(void)) {
 	if (lyrics_wifi_timer) {
+		lyrics_wifi_run = run; // the last one asked for
 		toast_busy_dismissable("lyrics_wifi_connecting");
 		return true;
 	}
 	if (wifi_get_enabled() || !wifi_available()) {
 		return false;
 	}
-	confirm_show("lyrics_download_title", "lyrics_wifi_off_note", "lyrics_enable_wifi", lyrics_enable_wifi_cb, NULL);
+	lyrics_wifi_run = run;
+	confirm_show(title, note, "lyrics_enable_wifi", lyrics_enable_wifi_cb, NULL);
 	return true;
+}
+
+static bool lyrics_offer_wifi(void) {
+	return player_offer_wifi("lyrics_download_title", "lyrics_wifi_off_note", lyrics_search_run);
 }
 
 // The file playing looked up on LRCLIB, on a thread of its own; what is found
@@ -2318,6 +2323,9 @@ static void zune_photo_drop(void) {
 	lv_image_set_src(zune_photo, NULL);
 	cover_free(&zune_photo_pic);
 }
+
+// The next poll asks for it.
+void player_photo_changed(void) { zune_photo_drop(); }
 
 static void zune_photo_ready(cover_image_t *photo, bool of_artist) {
 	(void)of_artist; // always

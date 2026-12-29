@@ -118,6 +118,14 @@ void player_restore_list(const char *const *list, int count, int start_index, bo
 // the setting off.
 const char *player_photo_artist(const device_state_t *state);
 
+// Another photo has been chosen for an artist: the one up is looked for again.
+void player_photo_changed(void);
+
+// With Wi-Fi off, asks to switch it on, under `title` and with `note` saying what
+// for, and calls `run` once it is connected, if the same track is still playing.
+// False, having done nothing, when Wi-Fi is on or cannot be had.
+bool player_offer_wifi(const char *title, const char *note, void (*run)(void));
+
 // The words being sung now, "" in a pause. False, with none, when the song has
 // no timed ones.
 bool player_lyric_now(char *out, size_t size);

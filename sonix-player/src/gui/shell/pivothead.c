@@ -17,7 +17,7 @@
 #define SWIPE_START_PX 12
 #define SWIPE_FRACTION 4 // of the width, to change the word
 #define SLIDE_MS 180
-#define HEADS 11 // music, Stats and its top 50, two of the settings, six of Wireless
+#define HEADS 13 // music, Stats and its top 50, two of the settings, six of Wireless, details, artist photo
 
 static pivothead_t *heads[HEADS];
 

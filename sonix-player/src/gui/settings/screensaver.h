@@ -61,6 +61,9 @@ bool screensaver_prepare(void);
 // change happens.
 void screensaver_release_artwork(void);
 void screensaver_hide(void);
+
+// Another photo has been chosen for an artist: the one held is let go.
+void screensaver_photo_changed(void);
 bool screensaver_is_visible(void);
 
 #endif /* SCREENSAVER_H */

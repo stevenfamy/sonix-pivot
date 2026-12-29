@@ -58,6 +58,7 @@
 #include "src/gui/settings/remap.h"
 #include "src/gui/audio/msebsettings.h"
 #include "src/gui/settings/musicsettings.h"
+#include "src/gui/nowplaying/photopage.h"
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/library/playlistpage.h"
 #include "src/gui/settings/powersettings.h"
@@ -569,6 +570,7 @@ void gui_init(gui_config_t *cfg) {
 	lyricsearch_screen = lv_obj_create(NULL);
 	queue_screen = lv_obj_create(NULL);
 	details_screen = lv_obj_create(NULL);
+	photopage_screen = lv_obj_create(NULL);
 	streaming_screen = lv_obj_create(NULL);
 	radiopage_screen = lv_obj_create(NULL);
 	dacpage_screen = lv_obj_create(NULL);
@@ -684,6 +686,7 @@ void gui_init(gui_config_t *cfg) {
 	chapters_init(cfg);
 	lyricsearch_init(cfg);
 	trackmenu_init(cfg);
+	photopage_init(cfg);
 
 	// The leftward swipe that pulls the player in works on the browsing pages
 	// -- menu, library lists, file browser -- but NOT on the settings pages
@@ -712,7 +715,7 @@ void gui_init(gui_config_t *cfg) {
 		devoptions_screen, processespage_screen, musicsettings_screen, powersettings_screen, appearance_screen,
 		language_screen,
 		medialist_screen,  medialist_tracks_screen, medialist_albums_screen, audiobooks_screen, audiobooksettings_screen,
-		queue_screen,	  chapters_screen,		 details_screen,   audiobookcontrols_screen,
+		queue_screen,	  chapters_screen,		 details_screen,   photopage_screen, audiobookcontrols_screen,
 		lyricsearch_screen,
 		wifisettings_screen,
 		btsettings_screen, btaudio_screen,	 airpodspage_screen, airplay_screen,   streaming_screen,

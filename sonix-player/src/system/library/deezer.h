@@ -30,6 +30,18 @@ typedef enum {
 typedef bool (*deezer_wait_t)(void *user);
 deezer_result_t deezer_artist_picture(const char *artist, char *url, size_t size, deezer_wait_t wait, void *user);
 
+// One of the photos an artist could have: where it is, where a small one of it
+// is, and the name it was found under.
+typedef struct {
+	char url[256], preview[256], name[128];
+} artist_picture_t;
+
+// The photos of all the artists called that, best known first, into `list`;
+// `count` is how many. More than one means namesakes: Deezer has a single photo
+// of each artist.
+deezer_result_t deezer_artist_pictures(const char *artist, artist_picture_t *list, int max, int *count, deezer_wait_t wait,
+									   void *user);
+
 // A name down to what tells it from another: no case, accents, spaces, signs or
 // leading "the". Two spellings of one artist come out the same.
 void deezer_name_key(const char *name, char *out, size_t size);

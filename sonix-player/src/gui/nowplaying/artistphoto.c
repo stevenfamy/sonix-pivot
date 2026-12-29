@@ -13,7 +13,7 @@
 #include "src/system/core/md5.h"
 #include "src/system/core/utils.h"
 #include "src/system/device/system.h"
-#include "src/system/library/deezer.h"
+#include "src/system/library/theaudiodb.h"
 #include "src/system/net/http.h"
 #include "src/system/net/wifi.h"
 
@@ -29,6 +29,8 @@
 // for this long: a try can hold the photos behind it up for most of a minute.
 #define PHOTO_RETRY_SECS 300
 #define PHOTO_FOLDERS_UP 2 // Artist/Album/CD 1
+#define PREVIEW_MAX_BYTES (512 * 1024)
+#define CHOICE_NONE "none"
 
 typedef struct {
 	artistphoto_user_t user;
@@ -79,30 +81,72 @@ static bool load(job_t *job, const char *path) {
 										 : cover_load_photo_backdrop(path, job->w, job->h, &job->photo);
 }
 
-// The user's own picture. Never from the root of the card, which is nobody's
-// folder.
-static bool load_own(job_t *job) {
+// The user's own picture for `track`: the first that `use` takes. Never from the
+// root of the card, which is nobody's folder.
+static bool find_own(const char *root, const char *track, bool (*use)(void *ctx, const char *path), void *ctx) {
 	static const char *const names[] = {"artist.jpg", "artist.jpeg", "artist.png"};
-	size_t root_len = strlen(job->root);
+	size_t root_len = strlen(root);
 	char folder[512], path[560];
-	snprintf(folder, sizeof(folder), "%s", job->track);
+	snprintf(folder, sizeof(folder), "%s", track);
 	for (int up = 0; up <= PHOTO_FOLDERS_UP; up++) {
 		char *slash = strrchr(folder, '/');
 		if (!slash) {
 			return false;
 		}
 		*slash = '\0';
-		if (strncmp(folder, job->root, root_len) != 0 || strlen(folder) <= root_len) {
+		if (strncmp(folder, root, root_len) != 0 || strlen(folder) <= root_len) {
 			return false;
 		}
 		for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
 			snprintf(path, sizeof(path), "%s/%s", folder, names[i]);
-			if (load(job, path)) {
+			if (use(ctx, path)) {
 				return true;
 			}
 		}
 	}
 	return false;
+}
+
+static bool load_own(void *job, const char *path) { return load(job, path); }
+
+// What is kept of an artist, in PHOTO_DIR: the photo, a mark that Deezer has
+// none, and what the user chose, which is where that photo came from or
+// CHOICE_NONE.
+typedef struct {
+	char photo[400], unknown[400], choice[400];
+} kept_t;
+
+static void kept_paths(const char *root, const char *artist, kept_t *kept) {
+	char key[256], hash[MD5_HEX_LEN];
+	deezer_name_key(artist, key, sizeof(key));
+	md5_hex(key, strlen(key), hash);
+	snprintf(kept->photo, sizeof(kept->photo), "%s/" PHOTO_DIR "/%s.jpg", root, hash);
+	snprintf(kept->unknown, sizeof(kept->unknown), "%s/" PHOTO_DIR "/%s.unknown", root, hash);
+	snprintf(kept->choice, sizeof(kept->choice), "%s/" PHOTO_DIR "/%s.choice", root, hash);
+}
+
+static bool read_choice(const kept_t *kept, char *out, size_t size) {
+	out[0] = '\0';
+	FILE *f = fopen(kept->choice, "rb");
+	if (!f) {
+		return false;
+	}
+	size_t len = fread(out, 1, size - 1, f);
+	out[len] = '\0';
+	fclose(f);
+	return len > 0;
+}
+
+// Held while any of those are written: a photo is chosen on another thread than
+// the one that looks them up.
+static pthread_mutex_t card = PTHREAD_MUTEX_INITIALIZER;
+
+static void make_dirs(const char *root) {
+	char dir[320];
+	snprintf(dir, sizeof(dir), "%s/.local", root);
+	mkdir(dir, 0777);
+	snprintf(dir, sizeof(dir), "%s/" PHOTO_DIR, root);
+	mkdir(dir, 0777);
 }
 
 // Written to a temporary name and renamed, so a card pulled halfway leaves no
@@ -131,7 +175,7 @@ static bool known_none(const char *path) {
 	return stat(path, &st) == 0 && labs((long)(time(NULL) - st.st_mtime)) < PHOTO_NONE_SECS;
 }
 
-static bool fetch(job_t *job, const char *path, const char *none) {
+static bool fetch(job_t *job, const kept_t *kept) {
 	static time_t failed_at; // since boot; 0 for not lately
 	struct timespec now;
 	clock_gettime(CLOCK_MONOTONIC, &now);
@@ -151,20 +195,19 @@ static bool fetch(job_t *job, const char *path, const char *none) {
 	failed_at = result == DEEZER_NETWORK ? now.tv_sec : 0;
 	bool jpeg = body && len > 3 && len < PHOTO_MAX_BYTES && memcmp(body, "\xFF\xD8\xFF", 3) == 0;
 	bool saved = false;
-	if (storage_sd_ready() && storage_sd_writable()) { // it may have gone while Deezer answered
-		char dir[320];
-		snprintf(dir, sizeof(dir), "%s/.local", job->root);
-		mkdir(dir, 0777);
-		snprintf(dir, sizeof(dir), "%s/" PHOTO_DIR, job->root);
-		mkdir(dir, 0777);
+	pthread_mutex_lock(&card);
+	// The card may have gone while Deezer answered, or the user have chosen.
+	if (storage_sd_ready() && storage_sd_writable() && access(kept->choice, F_OK) != 0) {
+		make_dirs(job->root);
 		if (jpeg) {
-			saved = save(path, body, len);
-			unlink(none);
+			saved = save(kept->photo, body, len);
+			unlink(kept->unknown);
 		} else if (result == DEEZER_NOT_FOUND) {
-			unlink(none); // so that its date is today's
-			save(none, "", 0);
+			unlink(kept->unknown); // so that its date is today's
+			save(kept->unknown, "", 0);
 		}
 	}
+	pthread_mutex_unlock(&card);
 	free(body);
 	fprintf(stderr, "artistphoto: '%s': %s\n", job->artist,
 			saved						   ? "saved"
@@ -175,23 +218,31 @@ static bool fetch(job_t *job, const char *path, const char *none) {
 }
 
 static bool find(job_t *job) {
-	if (load_own(job)) {
+	kept_t kept;
+	char choice[sizeof(((artist_picture_t *)0)->url)];
+	kept_paths(job->root, job->artist, &kept);
+	if (read_choice(&kept, choice, sizeof(choice))) {
+		if (strcmp(choice, CHOICE_NONE) == 0) {
+			return false;
+		}
+		if (load(job, kept.photo)) {
+			return true;
+		}
+	}
+	pthread_mutex_lock(&card);
+	if (access(kept.photo, F_OK) != 0) {
+		unlink(kept.choice); // of a photo that has been deleted: any will do again
+	}
+	pthread_mutex_unlock(&card);
+	if (find_own(job->root, job->track, load_own, job) || load(job, kept.photo)) {
 		return true;
 	}
-	char key[256], hash[MD5_HEX_LEN], path[400], none[400];
-	deezer_name_key(job->artist, key, sizeof(key));
-	md5_hex(key, strlen(key), hash);
-	snprintf(path, sizeof(path), "%s/" PHOTO_DIR "/%s.jpg", job->root, hash);
-	snprintf(none, sizeof(none), "%s/" PHOTO_DIR "/%s.unknown", job->root, hash);
-	if (load(job, path)) {
-		return true;
-	}
-	if (access(path, F_OK) == 0 || known_none(none)) {
+	if (access(kept.photo, F_OK) == 0 || known_none(kept.unknown)) {
 		return false; // one that does not decode would not the next time either
 	}
 	wifi_status_t wifi;
 	wifi_get_status(&wifi);
-	return wifi.state == WIFI_STATE_CONNECTED && settle(job, PHOTO_SETTLE_MS) && fetch(job, path, none) && load(job, path);
+	return wifi.state == WIFI_STATE_CONNECTED && settle(job, PHOTO_SETTLE_MS) && fetch(job, &kept) && load(job, kept.photo);
 }
 
 static void deliver(void *user) {
@@ -268,4 +319,108 @@ void artistphoto_cancel(artistphoto_user_t user) {
 	pending[user] = false;
 	pthread_cond_signal(&wakeup);
 	pthread_mutex_unlock(&lock);
+}
+
+// ---------------------------------------------------------------------------
+// choosing one
+// ---------------------------------------------------------------------------
+
+static bool note_own(void *options, const char *path) {
+	artistphoto_options_t *out = options;
+	if (access(path, R_OK) != 0) {
+		return false;
+	}
+	snprintf(out->own, sizeof(out->own), "%s", path);
+	return true;
+}
+
+void artistphoto_options(const char *artist, const char *track, artistphoto_options_t *out, deezer_wait_t wait, void *user) {
+	memset(out, 0, sizeof(*out));
+	if (find_own(storage_sd_root(), track, note_own, out)) {
+		out->count = 1;
+	}
+	int first = out->count; // what is shown without a choice, unless it is the user's own
+
+	artist_picture_t namesakes[ARTISTPHOTO_NAMESAKES];
+	int deezers;
+	deezer_result_t result = deezer_artist_pictures(artist, namesakes, ARTISTPHOTO_NAMESAKES, &deezers, wait, user);
+	if (deezers) {
+		out->picture[out->count++] = namesakes[0];
+	}
+	// Under the name Deezer has, which is in Latin letters and has no guests.
+	int others = audiodb_artist_pictures(deezers ? namesakes[0].name : artist, out->picture + out->count,
+										 ARTISTPHOTO_OPTIONS - out->count - ARTISTPHOTO_NAMESAKES + 1);
+	out->count += others > 0 ? others : 0;
+	for (int i = 1; i < deezers; i++) {
+		out->picture[out->count++] = namesakes[i];
+	}
+	out->answered = others >= 0 || result == DEEZER_OK || result == DEEZER_NOT_FOUND;
+
+	kept_t kept;
+	char choice[sizeof(out->picture[0].url)];
+	kept_paths(storage_sd_root(), artist, &kept);
+	bool photo = access(kept.photo, F_OK) == 0;
+	out->chosen = -1;
+	if (!read_choice(&kept, choice, sizeof(choice)) || (!photo && strcmp(choice, CHOICE_NONE) != 0)) {
+		out->chosen = out->own[0] ? 0 : photo && deezers ? first : -1;
+		return;
+	}
+	if (strcmp(choice, CHOICE_NONE) == 0) {
+		out->chosen = out->count;
+	}
+	for (int i = 0; i < out->count; i++) {
+		if (strcmp(choice, out->picture[i].url) == 0) {
+			out->chosen = i;
+		}
+	}
+}
+
+bool artistphoto_preview(const artistphoto_options_t *options, int index, int size, cover_image_t *out) {
+	if (index == 0 && options->own[0]) {
+		return cover_load_image_file(options->own, size, size, COVER_FIT_COVER, out);
+	}
+	memset(out, 0, sizeof(*out));
+	char *body = NULL;
+	size_t len = 0;
+	bool ok = http_get(options->picture[index].preview, &body, &len, PREVIEW_MAX_BYTES, PHOTO_TIMEOUT_SECS) &&
+			  len < PREVIEW_MAX_BYTES && cover_load_image_memory(body, len, size, size, COVER_FIT_COVER, out);
+	free(body);
+	return ok;
+}
+
+bool artistphoto_choose(const char *artist, const artistphoto_options_t *options, int index) {
+	bool none = index >= options->count, own = index == 0 && options->own[0];
+	char *body = NULL;
+	size_t len = 0;
+	if (!none && !own) {
+		cover_image_t tried;
+		// Whether it is a picture at all, before it takes the place of one that is.
+		if (!http_get(options->picture[index].url, &body, &len, PHOTO_MAX_BYTES, PHOTO_TIMEOUT_SECS) ||
+			len >= PHOTO_MAX_BYTES || !cover_load_image_memory(body, len, 64, 64, COVER_FIT_COVER, &tried)) {
+			free(body);
+			return false;
+		}
+		cover_free(&tried);
+	}
+	bool ok = false;
+	pthread_mutex_lock(&card);
+	if (storage_sd_ready() && storage_sd_writable()) {
+		kept_t kept;
+		kept_paths(storage_sd_root(), artist, &kept);
+		make_dirs(storage_sd_root());
+		if (own) {
+			ok = unlink(kept.choice) == 0 || errno == ENOENT;
+			unlink(kept.photo); // for albums without one, Deezer's again
+		} else {
+			const char *choice = none ? CHOICE_NONE : options->picture[index].url;
+			ok = none || save(kept.photo, body, len);
+			if (ok) {
+				unlink(kept.choice); // that of the photo before, should this one not be written
+				ok = save(kept.choice, choice, strlen(choice));
+			}
+		}
+	}
+	pthread_mutex_unlock(&card);
+	free(body);
+	return ok;
 }

@@ -12,6 +12,7 @@
 #include "src/system/core/json.h"
 #include "src/system/net/http.h"
 
+#define DEEZER_LIMIT 10 // as in the address
 #define DEEZER_SEARCH "https://api.deezer.com/search/artist?limit=10&q="
 #define DEEZER_TIMEOUT_SECS 15
 #define DEEZER_MAX_BYTES (64 * 1024)
@@ -197,43 +198,68 @@ static char *ask_musicbrainz(const char *name, deezer_wait_t wait, void *user) {
 	return NULL;
 }
 
-// The photo of the artist called `key` in Deezer's answer or, with `names`, of
-// one called anything that artist `known` of MusicBrainz's answer goes by.
-static deezer_result_t pick(const json_doc_t *doc, const char *key, const json_doc_t *names, int known, char *url, size_t size) {
-	deezer_result_t result = DEEZER_NOT_FOUND;
+// Where a photo goes: the best known artist first, no more than `max`.
+typedef struct {
+	artist_picture_t *list;
+	int max, count;
+	double fans[DEEZER_LIMIT];
+} found_t;
+
+static void keep(found_t *found, const artist_picture_t *picture, double fans) {
+	int at = found->count;
+	while (at > 0 && found->fans[at - 1] < fans) {
+		at--;
+	}
+	if (at >= found->max) {
+		return;
+	}
+	if (found->count < found->max) {
+		found->count++;
+	}
+	for (int i = found->count - 1; i > at; i--) {
+		found->list[i] = found->list[i - 1];
+		found->fans[i] = found->fans[i - 1];
+	}
+	found->list[at] = *picture;
+	found->fans[at] = fans;
+}
+
+// The photos of the artists called `key` in Deezer's answer or, with `names`, of
+// those called anything that artist `known` of MusicBrainz's answer goes by.
+static deezer_result_t pick(const json_doc_t *doc, const char *key, const json_doc_t *names, int known, found_t *out) {
 	int list = json_get(doc, json_root(doc), "data");
-	double most = -1;
 	for (int i = 0; i < json_len(doc, list); i++) {
 		int artist = json_at(doc, list, i);
-		char spelled[DEEZER_NAME_MAX], found[DEEZER_NAME_MAX], picture[512];
-		if (!json_obj_str(doc, artist, "name", spelled, sizeof(spelled)) ||
-			!json_obj_str(doc, artist, "picture_xl", picture, sizeof(picture))) {
+		char found[DEEZER_NAME_MAX];
+		artist_picture_t picture;
+		if (!json_obj_str(doc, artist, "name", picture.name, sizeof(picture.name)) ||
+			!json_obj_str(doc, artist, "picture_xl", picture.url, sizeof(picture.url))) {
 			continue;
 		}
-		// Without a photo the address has no id in it, or that of nothing.
-		if (strncmp(picture, "https://", 8) != 0 || strstr(picture, "/artist//") ||
-			strstr(picture, "/d41d8cd98f00b204e9800998ecf8427e/") || strlen(picture) >= size) {
+		// Without a photo the address has no id in it, or that of nothing. One
+		// that fills the room for it has been cut short.
+		if (strncmp(picture.url, "https://", 8) != 0 || strstr(picture.url, "/artist//") ||
+			strstr(picture.url, "/d41d8cd98f00b204e9800998ecf8427e/") || strlen(picture.url) >= sizeof(picture.url) - 1) {
 			continue;
 		}
-		deezer_name_key(spelled, found, sizeof(found));
+		deezer_name_key(picture.name, found, sizeof(found));
 		if (strcmp(found, key) != 0 && !(names && goes_by(names, known, found))) {
 			continue;
 		}
+		if (!json_obj_str(doc, artist, "picture_medium", picture.preview, sizeof(picture.preview)) ||
+			strncmp(picture.preview, "https://", 8) != 0) {
+			memcpy(picture.preview, picture.url, sizeof(picture.preview));
+		}
 		// ponytail: of several called the same, the best known. The album
 		// would tell them apart, at a search for every record.
-		double fans = json_double(doc, json_get(doc, artist, "nb_fan"), 0);
-		if (fans > most) {
-			most = fans;
-			snprintf(url, size, "%s", picture);
-			result = DEEZER_OK;
-		}
+		keep(out, &picture, json_double(doc, json_get(doc, artist, "nb_fan"), 0));
 	}
-	return result;
+	return out->count ? DEEZER_OK : DEEZER_NOT_FOUND;
 }
 
 // Among the same artists of Deezer's, by the other names of the one called
 // `name`.
-static deezer_result_t pick_by_other_names(const json_doc_t *doc, const char *name, const char *key, char *url, size_t size,
+static deezer_result_t pick_by_other_names(const json_doc_t *doc, const char *name, const char *key, found_t *out,
 										   deezer_wait_t wait, void *user) {
 	char *body = ask_musicbrainz(name, wait, user);
 	deezer_result_t result = DEEZER_ASK_AGAIN;
@@ -246,7 +272,7 @@ static deezer_result_t pick_by_other_names(const json_doc_t *doc, const char *na
 			for (int i = 0; i < json_len(&names, list); i++) {
 				int known = json_at(&names, list, i);
 				if (goes_by(&names, known, key)) {
-					result = pick(doc, key, &names, known, url, size);
+					result = pick(doc, key, &names, known, out);
 					break;
 				}
 			}
@@ -257,7 +283,7 @@ static deezer_result_t pick_by_other_names(const json_doc_t *doc, const char *na
 	return result;
 }
 
-static deezer_result_t search(const char *name, bool other_names, char *url, size_t size, deezer_wait_t wait, void *user) {
+static deezer_result_t search(const char *name, bool other_names, found_t *out, deezer_wait_t wait, void *user) {
 	char *body = ask_deezer(name);
 	deezer_result_t result = DEEZER_NETWORK; // an error, or a hotspot's sign-in page
 	json_doc_t doc;
@@ -266,9 +292,9 @@ static deezer_result_t search(const char *name, bool other_names, char *url, siz
 		if (list >= 0 && doc.toks[list].type == JSON_ARRAY) {
 			char key[DEEZER_NAME_MAX];
 			deezer_name_key(name, key, sizeof(key));
-			result = pick(&doc, key, NULL, -1, url, size);
+			result = pick(&doc, key, NULL, -1, out);
 			if (result == DEEZER_NOT_FOUND && other_names && json_len(&doc, list) > 0 && other_script(key)) {
-				result = pick_by_other_names(&doc, name, key, url, size, wait, user);
+				result = pick_by_other_names(&doc, name, key, out, wait, user);
 			}
 		}
 		json_free(&doc);
@@ -277,16 +303,27 @@ static deezer_result_t search(const char *name, bool other_names, char *url, siz
 	return result;
 }
 
-deezer_result_t deezer_artist_picture(const char *artist, char *url, size_t size, deezer_wait_t wait, void *user) {
-	url[0] = '\0';
+deezer_result_t deezer_artist_pictures(const char *artist, artist_picture_t *list, int max, int *count, deezer_wait_t wait,
+									   void *user) {
+	*count = 0;
 	if (!artist || !artist[0]) {
 		return DEEZER_NOT_FOUND;
 	}
+	found_t found = {.list = list, .max = max < DEEZER_LIMIT ? max : DEEZER_LIMIT};
 	char alone[DEEZER_NAME_MAX];
 	bool guests = without_guests(artist, alone, sizeof(alone));
-	deezer_result_t result = search(artist, !guests, url, size, wait, user);
+	deezer_result_t result = search(artist, !guests, &found, wait, user);
 	if (result == DEEZER_NOT_FOUND && guests) {
-		result = search(alone, true, url, size, wait, user);
+		result = search(alone, true, &found, wait, user);
 	}
+	*count = found.count;
+	return result;
+}
+
+deezer_result_t deezer_artist_picture(const char *artist, char *url, size_t size, deezer_wait_t wait, void *user) {
+	artist_picture_t best;
+	int count;
+	deezer_result_t result = deezer_artist_pictures(artist, &best, 1, &count, wait, user);
+	snprintf(url, size, "%s", count ? best.url : "");
 	return result;
 }

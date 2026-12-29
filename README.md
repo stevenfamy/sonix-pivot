@@ -101,10 +101,18 @@ with Microsoft or HiBy.
     the photo is kept in `.local/artists` on the card, so it is downloaded
     once. Deezer files many Japanese, Chinese and Korean artists under a Latin
     name, so for names in another script MusicBrainz (also without an account)
-    is asked what else the artist is called. Only an exact name counts; the
-    wrong one of two artists with the same name is put right with an
-    `artist.jpg`. In Music, settings >
+    is asked what else the artist is called. Only an exact name counts. In Music, settings >
     Now Playing > Artist photos turns it off, and nothing is sent.
+  - **Artist photo** in the menu, for a photo that is wrong or bad: it shows
+    every photo there is to choose from, and "no photo" for the blurred cover.
+    They are the `artist.jpg`, Deezer's of the artist and of others with the
+    same name, and up to six from [TheAudioDB](https://www.theaudiodb.com), a
+    free music database, which is asked for the artist's name only when this
+    page is opened. The one tapped is used from then on, also over an
+    `artist.jpg`, whose file is left alone. TheAudioDB is asked with the key it
+    gives everybody for testing; a firmware for the public needs one of its own.
+  - **Details** has two words: song, for the tags, and file, for the format,
+    size and place.
 
   The radio keeps its globe.
 - Fixes picked from upstream Sonix Player: the audiobook "PART" tag, up to 64

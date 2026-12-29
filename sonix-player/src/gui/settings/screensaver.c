@@ -353,6 +353,13 @@ static void refresh_content(void) {
 	refresh_clock();
 }
 
+void screensaver_photo_changed(void) {
+	back_drop();
+	if (screensaver_is_visible()) {
+		refresh_content();
+	}
+}
+
 // ---------------------------------------------------------------------------
 // raising and dismissing
 // ---------------------------------------------------------------------------

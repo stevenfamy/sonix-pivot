@@ -100,6 +100,29 @@ Shuffle and repeat are two buttons over the same five modes the single button
 cycles elsewhere: shuffle turns shuffling on and off and leaves repeating as it
 is; repeat goes off, all, one, or off and all while shuffling.
 
+## Choosing the artist photo
+
+Asked for because the photo is sometimes wrong or bad. Asking Deezer again brings
+the same picture, since it has one of each artist, so the menu's "artist photo"
+opens a page to choose on: two columns of small pictures, the one in use framed
+in the accent, "no photo" last. In order: the user's own, Deezer's of the best
+known artist of that name, TheAudioDB's, and Deezer's of the namesakes.
+TheAudioDB is asked under the name Deezer has, which finds those tagged in
+Japanese or Chinese.
+
+A tap downloads the picture, sees that it can be decoded, keeps it as the
+artist's photo and goes back to the player. What was chosen is kept beside it, as
+`.choice`, and comes before everything else, the user's own included; choosing
+the user's own takes the choice away again. With Wi-Fi off the page offers to
+switch it on, as the lyrics do.
+
+## Details
+
+A page with two words like the settings, in place of one long card: song (title,
+artist, album, album artist, genre, year, track, disc) and file (format, bitrate,
+ReplayGain, size, place on the card). Names in grey over their values, which are
+as the file has them. Picked over one long page with the cover on top.
+
 ## Special cases
 
 - **No cover:** the same square with the note, book or microphone icon.

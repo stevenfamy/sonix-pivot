@@ -10,9 +10,11 @@
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/library/medialist.h"
+#include "src/gui/nowplaying/photopage.h"
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/nowplaying/cassette.h"
 #include "src/gui/library/playlistpage.h"
+#include "src/gui/shell/pivothead.h"
 #include "src/gui/shell/popover.h"
 #include "src/gui/settings/musicsettings.h"
 #include "src/gui/shell/settingsrow.h"
@@ -165,8 +167,6 @@ static struct {
 	int32_t last;	 // where it was left last
 } queue_pull;
 
-static lv_obj_t *details_card;
-static lv_obj_t *details_scroll;
 static gui_config_t *g_cfg;
 
 // ---------------------------------------------------------------------------
@@ -1380,34 +1380,61 @@ static void build_queue_page(gui_config_t *cfg) {
 // Details: everything known about the playing file.
 // ---------------------------------------------------------------------------
 
-static void details_add_row(const char *name, const char *value) {
+// Two words, what the song is and what the file is. Both are filled in when the
+// page opens, and one is shown.
+enum { DETAILS_SONG, DETAILS_FILE, DETAILS_WORDS };
+static const char *const details_tags[DETAILS_WORDS] = {"trackmenu_song", "trackmenu_file"};
+static pivothead_t details_head;
+static lv_obj_t *details_bodies[DETAILS_WORDS];
+static int details_word;
+
+static void details_add_row(int word, const char *name, const char *value) {
 	if (!value || !value[0]) {
 		return; // an empty field is noise, not information
 	}
-
-	lv_obj_t *row = lv_obj_create(details_card);
-	lv_obj_set_size(row, lv_pct(100), LV_SIZE_CONTENT);
-	lv_obj_set_style_bg_opa(row, 0, 0);
-	lv_obj_set_style_border_width(row, 0, 0);
-	lv_obj_set_style_pad_all(row, 0, 0);
-	lv_obj_set_style_pad_gap(row, 2, 0);
-	lv_obj_set_scrollable(row, false);
-	// Presses over the text must climb to the scroll surface, or the swipe
-	// gestures can never start on the card's content.
-	lv_obj_set_event_bubble(row, true);
+	lv_obj_t *row = lv_obj_create(details_bodies[word]);
+	settingsrow_plain(row);
 	lv_obj_set_flex_flow(row, LV_FLEX_FLOW_COLUMN);
 
-	lv_obj_t *name_label = lv_label_create(row);
-	lv_label_set_text(name_label, tr(name));
-	lv_obj_add_style(name_label, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(name_label, &font_ui_18, 0);
+	lv_obj_t *label = lv_label_create(row);
+	lv_obj_add_style(label, &theme_style_text_dim, 0);
+	lv_obj_set_style_text_font(label, fonts_metro_line(), 0);
+	settingsrow_set_name(label, name);
 
-	lv_obj_t *value_label = lv_label_create(row);
-	lv_label_set_text(value_label, value);
-	lv_label_set_long_mode(value_label, LV_LABEL_LONG_WRAP);
-	lv_obj_set_width(value_label, lv_pct(100));
-	lv_obj_add_style(value_label, &theme_style_text, 0);
-	lv_obj_set_style_text_font(value_label, &font_ui_24, 0);
+	// As it is written in the file; a long one smaller.
+	label = lv_label_create(row);
+	lv_obj_set_width(label, lv_pct(100));
+	lv_obj_add_style(label, &theme_style_text, 0);
+	lv_point_t size;
+	lv_text_get_size(&size, value, fonts_metro_row(), 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+	bool fits = size.x <= g_cfg->screen_width - 2 * SETTINGSROW_LEFT;
+	lv_obj_set_style_text_font(label, fits ? fonts_metro_row() : fonts_metro_line(), 0);
+	lv_label_set_text(label, value);
+}
+
+static void details_show(int word, bool slide) {
+	details_word = word;
+	pivothead_light(&details_head, details_tags, word, slide);
+	for (int i = 0; i < DETAILS_WORDS; i++) {
+		lv_obj_set_hidden(details_bodies[i], i != word);
+	}
+}
+
+static bool details_turn(int step, bool now) {
+	int to = details_word + step;
+	bool there = to >= 0 && to < DETAILS_WORDS;
+	if (there && now) {
+		details_show(to, true);
+		pivothead_slide(details_bodies[to], step * lv_obj_get_width(details_bodies[to]) / 3);
+	}
+	return there;
+}
+
+static void details_word_cb(lv_event_t *e) {
+	int to = (int)(intptr_t)lv_event_get_user_data(e);
+	if (to != details_word && !player_sheet_drag_active() && !switcher_back_drag_active()) {
+		details_turn(to - details_word, true);
+	}
 }
 
 // Which file the page describes: a specific one (opened from a library
@@ -1445,7 +1472,7 @@ static void details_add_gain(const char *name, float gain_db, float peak) {
 	} else {
 		snprintf(buffer, sizeof(buffer), "%+.2f dB", gain_db);
 	}
-	details_add_row(name, buffer);
+	details_add_row(DETAILS_FILE, name, buffer);
 }
 
 // `playing` adds what the player is applying to this file right now, which
@@ -1456,23 +1483,23 @@ static void details_fill(const char *file, const song_metadata_t *tags, int bits
 	char buffer[64];
 
 	const char *slash = strrchr(file, '/');
-	details_add_row("trackmenu_title", tags->title[0] ? tags->title : (slash ? slash + 1 : file));
-	details_add_row("trackmenu_artist", tags->artist);
-	details_add_row("trackmenu_album_artist", tags->album_artist);
-	details_add_row("trackmenu_album", tags->album);
-	details_add_row("genre", tags->genre);
+	details_add_row(DETAILS_SONG, "trackmenu_title", tags->title[0] ? tags->title : (slash ? slash + 1 : file));
+	details_add_row(DETAILS_SONG, "trackmenu_artist", tags->artist);
+	details_add_row(DETAILS_SONG, "trackmenu_album_artist", tags->album_artist);
+	details_add_row(DETAILS_SONG, "trackmenu_album", tags->album);
+	details_add_row(DETAILS_SONG, "genre", tags->genre);
 
 	if (tags->year > 0) {
 		snprintf(buffer, sizeof(buffer), "%d", tags->year);
-		details_add_row("trackmenu_year", buffer);
+		details_add_row(DETAILS_SONG, "trackmenu_year", buffer);
 	}
 	if (tags->track_number > 0) {
 		snprintf(buffer, sizeof(buffer), "%d", tags->track_number);
-		details_add_row("track", buffer);
+		details_add_row(DETAILS_SONG, "track", buffer);
 	}
 	if (tags->disc_number > 0) {
 		snprintf(buffer, sizeof(buffer), "%d", tags->disc_number);
-		details_add_row("trackmenu_disc_number", buffer);
+		details_add_row(DETAILS_SONG, "trackmenu_disc_number", buffer);
 	}
 
 	// A lossy file is described by its bitrate, not by bits and kHz: those two
@@ -1487,12 +1514,12 @@ static void details_fill(const char *file, const song_metadata_t *tags, int bits
 			snprintf(buffer, sizeof(buffer), "%s", codec && codec[0] ? codec : "");
 		}
 		if (buffer[0]) {
-			details_add_row("trackmenu_format", buffer);
+			details_add_row(DETAILS_FILE, "trackmenu_format", buffer);
 		}
 	} else if (sample_rate > 0) {
 		snprintf(buffer, sizeof(buffer), tr("trackmenu_bit_khz_channels"), bits > 0 ? bits : 16,
 				 sample_rate / 1000.0, channels);
-		details_add_row("trackmenu_format", buffer);
+		details_add_row(DETAILS_FILE, "trackmenu_format", buffer);
 	}
 
 	// A separate bitrate row, only for lossless tracks: size over duration,
@@ -1503,7 +1530,7 @@ static void details_fill(const char *file, const song_metadata_t *tags, int bits
 		if (stat(file, &st_kbps) == 0 && st_kbps.st_size > 0) {
 			int avg = (int)((double)st_kbps.st_size * 8.0 / duration_secs / 1000.0 + 0.5);
 			snprintf(buffer, sizeof(buffer), "%d kbps", avg);
-			details_add_row("trackmenu_bitrate", buffer);
+			details_add_row(DETAILS_FILE, "trackmenu_bitrate", buffer);
 		}
 	}
 
@@ -1517,24 +1544,26 @@ static void details_fill(const char *file, const song_metadata_t *tags, int bits
 	// picks, lowered when the peak would clip, and capped at +12 dB.
 	if (playing && (tags->has_track_gain || tags->has_album_gain)) {
 		if (replaygain_mode() == REPLAYGAIN_OFF) {
-			details_add_row("trackmenu_rg_applied", tr("trackmenu_rg_off"));
+			details_add_row(DETAILS_FILE, "trackmenu_rg_applied", tr("trackmenu_rg_off"));
 		} else {
 			snprintf(buffer, sizeof(buffer), "%+.2f dB", replaygain_current_db());
-			details_add_row("trackmenu_rg_applied", buffer);
+			details_add_row(DETAILS_FILE, "trackmenu_rg_applied", buffer);
 		}
 	}
 
 	struct stat st;
 	if (stat(file, &st) == 0) {
 		snprintf(buffer, sizeof(buffer), "%.1f MB", st.st_size / (1024.0 * 1024.0));
-		details_add_row("trackmenu_size", buffer);
+		details_add_row(DETAILS_FILE, "trackmenu_size", buffer);
 	}
 
-	details_add_row("trackmenu_file", details_card_path(file));
+	details_add_row(DETAILS_FILE, "trackmenu_file", details_card_path(file));
 }
 
 static void details_rebuild(void) {
-	lv_obj_clean(details_card);
+	for (int i = 0; i < DETAILS_WORDS; i++) {
+		lv_obj_clean(details_bodies[i]);
+	}
 
 	if (details_path[0]) {
 		// An arbitrary library track: tags read from the file itself, format
@@ -1583,7 +1612,7 @@ static void details_rebuild(void) {
 	device_state_get(&state);
 
 	if (!state.current_file[0]) {
-		details_add_row("trackmenu_state", tr("trackmenu_nothing_is_playing"));
+		details_add_row(DETAILS_SONG, "trackmenu_state", tr("trackmenu_nothing_is_playing"));
 		return;
 	}
 
@@ -1608,56 +1637,22 @@ static void details_rebuild(void) {
 
 static void details_loaded_cb(lv_event_t *e) {
 	(void)e;
+	pivothead_set_heading(&details_head, "details");
 	details_rebuild();
-
-	// Always start at the top. The page is built once and refilled on every
-	// open, so the scroll container otherwise keeps the position from last time
-	// and the card for another track opens halfway down. The first row is the
-	// title, which is what should be visible on entry.
-	//
-	// After details_rebuild(), not before: that is what sets the content height,
-	// and LVGL clamps a scroll past the bottom of whatever was there before.
-	if (details_scroll) {
-		lv_obj_scroll_to_y(details_scroll, 0, LV_ANIM_OFF);
-	}
+	details_show(DETAILS_SONG, false);
 }
 
 static void build_details_page(gui_config_t *cfg) {
-	lv_obj_add_style(details_screen, &theme_style_screen, 0);
-	settingsrow_title(details_screen, cfg, "details");
-
-	int content_top = settingsrow_content_top(cfg);
-
-	lv_obj_t *scroll = lv_obj_create(details_screen);
-	lv_obj_set_size(scroll, cfg->screen_width, cfg->screen_height - content_top);
-	lv_obj_align(scroll, LV_ALIGN_TOP_LEFT, 0, content_top);
-	lv_obj_set_style_bg_opa(scroll, 0, 0);
-	lv_obj_set_style_border_width(scroll, 0, 0);
-	lv_obj_set_style_radius(scroll, 0, 0);
-	lv_obj_set_style_pad_hor(scroll, cfg->padding, 0);
-	lv_obj_set_style_pad_ver(scroll, 0, 0);
-	lv_obj_set_scroll_dir(scroll, LV_DIR_VER);
-	details_scroll = scroll;
-
-	details_card = lv_obj_create(scroll);
-	lv_obj_set_width(details_card, lv_pct(100));
-	lv_obj_set_height(details_card, LV_SIZE_CONTENT);
-	lv_obj_add_style(details_card, &theme_style_card, 0);
-	lv_obj_set_style_radius(details_card, 12, 0);
-	lv_obj_set_style_border_width(details_card, 0, 0);
-	lv_obj_set_style_shadow_width(details_card, 0, 0);
-	lv_obj_set_style_pad_all(details_card, 18, 0);
-	lv_obj_set_style_pad_gap(details_card, 14, 0);
-	lv_obj_set_scrollable(details_card, false);
-	lv_obj_set_event_bubble(details_card, true);
-	lv_obj_set_flex_flow(details_card, LV_FLEX_FLOW_COLUMN);
-
-	// Deliberately not player_sheet_attach_drag(): this page is opened from the
-	// player, so dragging it sideways back into the player was one gesture
-	// meaning two contradictory things. Removing details_screen from gui.c's
-	// swipe list was not enough on its own -- the drag was attached here, to the
-	// scroll container, and that is what kept working.
-	switcher_attach_back_gesture(scroll);
+	lv_obj_set_scrollable(details_screen, false); // or a page swiped right takes its heading along
+	pivothead_build(&details_head, details_screen, cfg, NULL, cfg->screen_width - cfg->padding);
+	for (int i = 0; i < DETAILS_WORDS; i++) {
+		pivothead_add_word(&details_head, details_word_cb, (void *)(intptr_t)i);
+		// Deliberately not player_sheet_attach_drag(): this page is opened from
+		// the player, so dragging it sideways back into the player was one
+		// gesture meaning two contradictory things.
+		details_bodies[i] = settingsrow_body(details_screen, cfg, settingsrow_content_top(cfg) + PIVOTHEAD_HEIGHT);
+		pivothead_swipe(details_bodies[i], details_turn);
+	}
 	lv_obj_add_event_cb(details_screen, details_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
 }
 
@@ -1744,6 +1739,11 @@ static void open_album_cb(void *user) {
 	}
 }
 
+static void open_photo_cb(void *user) {
+	(void)user;
+	photopage_open();
+}
+
 static void open_settings_cb(void *user) {
 	(void)user;
 	player_sheet_close(false);
@@ -1783,6 +1783,7 @@ void trackmenu_open(lv_obj_t *anchor) {
 		{"trackmenu_cassette", open_cassette_cb, NULL},
 		{"add_to_playlist", add_to_playlist_cb, NULL},
 		{"show_album", open_album_cb, NULL},
+		{"artist_photo", open_photo_cb, NULL},
 		{"details", open_details_cb, NULL},
 		{"settings", open_settings_cb, NULL},
 	};
@@ -1798,16 +1799,25 @@ void trackmenu_open(lv_obj_t *anchor) {
 	device_state_get(&state);
 	bool podcast = state.current_file[0] && podcastcache_is_episode(state.current_file);
 
-		if (podcast) {
+	if (podcast) {
 		popover_show(anchor, ITEMS_PODCAST, (int)(sizeof(ITEMS_PODCAST) / sizeof(ITEMS_PODCAST[0])));
-	} else {
-		popover_show(anchor, ITEMS, (int)(sizeof(ITEMS) / sizeof(ITEMS[0])));
+		return;
 	}
+	// Without the photo where there is nobody's to show: the setting is off, or
+	// the track names no artist.
+	popover_item_t items[sizeof(ITEMS) / sizeof(ITEMS[0])];
+	int count = 0;
+	bool photo = player_photo_artist(&state)[0] != '\0';
+	for (size_t i = 0; i < sizeof(ITEMS) / sizeof(ITEMS[0]); i++) {
+		if (photo || ITEMS[i].action != open_photo_cb) {
+			items[count++] = ITEMS[i];
+		}
+	}
+	popover_show(anchor, items, count);
 }
 
 void trackmenu_init(gui_config_t *cfg) {
 	g_cfg = cfg;
-	(void)g_cfg;
 	build_queue_page(cfg);
 	build_details_page(cfg);
 }

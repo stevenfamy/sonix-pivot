@@ -2,10 +2,12 @@
 #define ARTISTPHOTO_H
 
 #include "src/gui/nowplaying/cover.h"
+#include "src/system/library/deezer.h"
 
 // The photo of an artist, for behind the now-playing page and the lock screen.
 //
-// The user's own comes first: artist.jpg (or .jpeg, .png) beside the track or in
+// One chosen on the artist photo page comes before all others, and so does having
+// none there. The user's own is next: artist.jpg (or .jpeg, .png) beside the track or in
 // one of the two folders above it. Then the one kept on the card from before, in
 // .local/artists. Then, with Wi-Fi up, Deezer's, which is kept there; that
 // Deezer has none is kept too, for a month.
@@ -27,5 +29,31 @@ typedef void (*artistphoto_cb_t)(cover_image_t *picture, bool of_artist);
 void artistphoto_request(artistphoto_user_t user, const char *artist, const char *track, int w, int h,
 						 artistphoto_cb_t ready);
 void artistphoto_cancel(artistphoto_user_t user);
+
+// ---------------------------------------------------------------------------
+// Choosing one, for the artist photo page. These block, on the network and the
+// card: never on the interface thread.
+// ---------------------------------------------------------------------------
+
+#define ARTISTPHOTO_NAMESAKES 6 // from Deezer: the artist, and others called the same
+#define ARTISTPHOTO_OPTIONS (1 + ARTISTPHOTO_NAMESAKES + 6)
+
+typedef struct {
+	artist_picture_t picture[ARTISTPHOTO_OPTIONS]; // the first has no address when it is `own`
+	int count;
+	int chosen;	   // the one in use; `count` for no photo, -1 when it is none of these
+	bool answered; // false when nobody could be asked
+	char own[560]; // the user's own picture, "" for none
+} artistphoto_options_t;
+
+// Everything there is of `artist`, playing from `track`. `wait` as for Deezer.
+void artistphoto_options(const char *artist, const char *track, artistphoto_options_t *out, deezer_wait_t wait, void *user);
+
+// A small square picture of one of them.
+bool artistphoto_preview(const artistphoto_options_t *options, int index, int size, cover_image_t *out);
+
+// Keeps one of them, or none for `count`, as the photo of `artist` from now on.
+// False when it could not be had or written.
+bool artistphoto_choose(const char *artist, const artistphoto_options_t *options, int index);
 
 #endif

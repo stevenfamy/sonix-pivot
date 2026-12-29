@@ -8,6 +8,7 @@
 
 #include "src/system/core/json.c"
 #include "src/system/library/deezer.c"
+#include "src/system/library/theaudiodb.c"
 
 #define MAX_SEARCHES 16
 static const char BUSY[] = "503";
@@ -137,6 +138,51 @@ int main(void) {
 	assert(strstr(asked[1], "alias:\"周 杰 伦\""));
 	// Latin letters with accents are Latin.
 	assert(look("Sơn Tùng M‐TP ế☆", jay, NULL, url) == DEEZER_NOT_FOUND && searches == 1);
+
+	// All of those called that, to choose from: the best known first, and only as
+	// many as there is room for.
+	artist_picture_t list[3];
+	int count = 9;
+	const char *many = "{\"data\":[" ONE("Phoenix", "13", "aa") "," ONE("Blur", "999", "bb") "," ONE("Phoenix", "635100", "cc") ","
+					   ONE("The Phoenix", "452", "dd") "," ONE("Phoenix", "1600", "") "," ONE("PHOENIX", "1364", "ee") "]}";
+	answers[0] = many, searches = 0;
+	assert(deezer_artist_pictures("Phoenix", list, 3, &count, NULL, NULL) == DEEZER_OK && count == 3);
+	assert(strstr(list[0].url, "/cc/") && strstr(list[1].url, "/ee/") && strstr(list[2].url, "/dd/"));
+	assert(!strcmp(list[2].name, "The Phoenix"));
+	assert(!strcmp(list[0].preview, list[0].url)); // for want of a small one
+	answers[0] = "{\"data\":[{\"name\":\"Phoenix\",\"picture_xl\":\"https://cdn/x\",\"picture_medium\":\"https://cdn/m\",\"nb_fan\":1}]}", searches = 0;
+	assert(deezer_artist_pictures("Phoenix", list, 3, &count, NULL, NULL) == DEEZER_OK && count == 1);
+	assert(!strcmp(list[0].url, "https://cdn/x") && !strcmp(list[0].preview, "https://cdn/m"));
+	answers[0] = NULL, searches = 0;
+	assert(deezer_artist_pictures("Phoenix", list, 3, &count, NULL, NULL) == DEEZER_NETWORK && count == 0);
+
+	// TheAudioDB has several of one artist.
+	const char *db = "{\"artists\":[{\"strArtist\":\"Phoenix\",\"strArtistThumb\":\"https://db/t.jpg\",\"strArtistFanart\":\"https://db/1.jpg\","
+					 "\"strArtistFanart2\":null,\"strArtistFanart3\":\"\",\"strArtistFanart4\":\"http://db/4.jpg\",\"strArtistWideThumb\":\"https://db/w.jpg\"}]}";
+	answers[0] = db, searches = 0;
+	assert(audiodb_artist_pictures("The Phoenix", list, 3) == 3 && searches == 1);
+	assert(!strcmp(list[0].url, "https://db/t.jpg") && !strcmp(list[0].preview, "https://db/t.jpg/small"));
+	assert(!strcmp(list[1].url, "https://db/1.jpg") && !strcmp(list[2].url, "https://db/w.jpg"));
+	assert(strstr(asked[0], "https://www.theaudiodb.com/") && strstr(asked[0], "s=The Phoenix"));
+	answers[0] = db, searches = 0;
+	assert(audiodb_artist_pictures("Phoenix", list, 1) == 1);
+	// By another of the artist's names, but not somebody else's.
+	const char *hikki = "{\"artists\":[{\"strArtist\":\"Hikaru Utada\",\"strArtistAlternate\":\"宇多田ヒカル, Utada\",\"strArtistThumb\":\"https://db/u.jpg\"}]}";
+	answers[0] = hikki, searches = 0;
+	assert(audiodb_artist_pictures("宇多田ヒカル", list, 3) == 1);
+	answers[0] = hikki, searches = 0;
+	assert(audiodb_artist_pictures("UTADA", list, 3) == 1);
+	answers[0] = hikki, searches = 0;
+	assert(audiodb_artist_pictures("Hikaru", list, 3) == 0);
+	// Nobody of that name, no answer, and no name.
+	answers[0] = "{\"artists\":null}", searches = 0;
+	assert(audiodb_artist_pictures("Dewa 19", list, 3) == 0);
+	answers[0] = NULL, searches = 0;
+	assert(audiodb_artist_pictures("Dewa 19", list, 3) == -1);
+	answers[0] = "<html>sign in", searches = 0;
+	assert(audiodb_artist_pictures("Dewa 19", list, 3) == -1);
+	searches = 0;
+	assert(audiodb_artist_pictures("", list, 3) == 0 && searches == 0);
 
 	puts("artistphoto ok");
 	return 0;
