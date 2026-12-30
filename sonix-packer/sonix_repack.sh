@@ -1,8 +1,9 @@
 #!/bin/bash
 # Rebuilds a Sonix .upt that is known to work on the player, swapping in only
-# this tree's sonix_player, sonix_launch and usr/resource/sonix. The kernel,
-# the stock base, the start scripts and the libraries stay byte for byte as
-# they were, so a flash that fails can only be down to what was swapped.
+# this tree's sonix_player, sonix_launch and usr/resource/sonix, and leaving
+# out the stock files nothing uses (STOCK_UNUSED in sonix_firmware_packer.sh).
+# The kernel, the start scripts and everything else of the stock base stay byte
+# for byte as they were, so a flash that fails can only be down to those.
 #
 #   ./sonix_repack.sh visualiser_r1.upt R1 r1.upt
 #
@@ -48,6 +49,21 @@ install -m 755 sonix_launch "$W/root/usr/bin/sonix_launch"
 rm -rf "$W/root/usr/resource/sonix"
 cp -r "assets/$MODEL/usr/resource/sonix" "$W/root/usr/resource/sonix"
 chmod -R a+rX "$W/root/usr/resource/sonix"
+
+# The packer's own list, read from it so that there is one. A path the assets
+# bring is ours, not the stock player's, and stays.
+eval "$(sed -n '/^STOCK_UNUSED=(/,/^)/p' sonix_firmware_packer.sh)"
+[ "${#STOCK_UNUSED[@]}" -gt 0 ] || { echo "no STOCK_UNUSED in sonix_firmware_packer.sh" >&2; exit 1; }
+for pattern in "${STOCK_UNUSED[@]}"; do
+	for path in "$W/root"/$pattern; do # unquoted: the pattern expands here
+		[ -e "$path" ] || [ -L "$path" ] || continue
+		rel=${path#"$W/root/"}
+		if [ -e "assets/$MODEL/$rel" ] || [ -L "assets/$MODEL/$rel" ]; then continue; fi
+		rm -rf "$path"
+		echo "left out: $rel"
+	done
+done
+
 find "$W/root" \( -name '.DS_Store' -o -name '._*' \) -type f -delete
 
 # The Sonix images name the accented language files decomposed (NFD, as macOS

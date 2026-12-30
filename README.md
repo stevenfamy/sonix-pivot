@@ -710,7 +710,8 @@ check its `STOCK_UNUSED` list against `src/` the same way.
 **Repacking a known-good image.** `sonix_repack.sh` rebuilds a Sonix `.upt`
 that already works on the player (for example the Sonix Visualiser release),
 swapping in only `sonix_player`, `sonix_launch` and `usr/resource/sonix` from
-this tree; the kernel, stock base, start scripts and libraries stay byte for
+this tree, and leaving out the stock files in the packer's `STOCK_UNUSED` list;
+the kernel, the start scripts and the rest of the stock base stay byte for
 byte. It refuses an image built on v2.0 stock. This is how to test a change
 on the device without changing the base under it:
 
@@ -720,7 +721,7 @@ docker run --rm -v "$PWD":/src -w /src/sonix-packer sonix-build \
 ```
 
 To check the result, unpack both images and `diff -rq` the two rootfs trees:
-only the swapped files may differ.
+only the swapped files may differ, and only files from that list may be gone.
 
 **Sizes on the R1.** The stock rootfs is 40,103,936 bytes (squashfs, lzo,
 128 KiB blocks) and holds 88 MB unpacked; the stock kernel 3,731,520 bytes.
