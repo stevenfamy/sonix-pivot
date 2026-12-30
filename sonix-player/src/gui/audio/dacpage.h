@@ -17,8 +17,4 @@ extern lv_obj_t *dacpage_screen;
 
 void dacpage_init(gui_config_t *cfg);
 
-// True while the page owns the device, for the key handling and the gesture
-// guards elsewhere to ask.
-bool dacpage_is_holding(void);
-
 #endif /* DACPAGE_H */

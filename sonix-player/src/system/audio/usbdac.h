@@ -49,7 +49,7 @@ typedef struct {
 	int bits;		 // 32 for PCM, 1 for DSD
 	int channels;
 	bool dsd;
-	char error[128];
+	char error[128]; // with `active`: a stream that cannot be played, being thrown away
 } usbdac_state_t;
 
 // Turns DAC mode on: tears down whatever gadget owns the USB controller,
@@ -64,11 +64,17 @@ typedef struct {
 // `active` or `error`.
 bool usbdac_start(void);
 
-// Back to normal: stops the thread, closes the node, drops the UAC gadget and
-// puts the mass-storage one back on the controller.
+// Back to normal: closes the node, drops the UAC gadget and puts the
+// mass-storage one back on the controller. Returns immediately as well, also
+// while the mode is still being turned on: from here on the state says off, and
+// the worker puts everything back behind it. Turning it on again before that is
+// done is fine.
 void usbdac_stop(void);
 
 bool usbdac_is_active(void);
+
+// On, or being turned on: the player must not start anything of its own.
+bool usbdac_is_wanted(void);
 void usbdac_get_state(usbdac_state_t *out);
 
 // Bumped whenever the state changes, so a page can redraw only when there is

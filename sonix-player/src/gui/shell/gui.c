@@ -458,7 +458,7 @@ static void key_async_cb(void *user_data) {
 	// that transport is not what the device is doing. Pressing them then does
 	// not do nothing -- it starts a local track underneath whatever is actually
 	// going on, which is worse than nothing.
-	if (usbdac_is_active() || wifitransfer_running()) {
+	if (usbdac_is_wanted() || wifitransfer_running()) {
 		return;
 	}
 	// The same while the metronome holds the output.
@@ -632,7 +632,7 @@ void gui_init(gui_config_t *cfg) {
 	dacpage_init(cfg);
 	// After dacpage: the More section points at its pages.
 	gearboyplay_init(cfg);  // before the list: one of its rows leads here
-	gearboysettings_init(cfg); // before the page: its gear opens this
+	gearboysettings_init(cfg); // before the page: one of its words shows these
 	gearboypage_init(cfg);
 	flappybird_init(cfg);
 	metronomepage_init(cfg);

@@ -8,12 +8,14 @@
 #include "src/system/device/power.h"
 #include "src/system/device/system.h"
 #include "src/system/device/usb.h"
+#include "src/system/streaming/radio.h"
 
 #include <errno.h>
 #include <dirent.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdarg.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -57,6 +59,10 @@ struct uac_format {
 #define IDLE_POLL_US 100000	  // nothing playing: look again in a moment
 #define GAP_POLL_US 2000	  // mid-stream: a gap between buffers, not an end
 
+// How long the worker has to notice that the mode is off. It needs a buffer or
+// two, or two seconds when it is just opening the output.
+#define UNSTICK_US 2500000
+
 // A stream is not over because ioctl 0 said 0 once: it says 0 in the gaps
 // between buffers, which on a 10 ms buffer is most of the time. The output is
 // only let go after the host has been quiet for this long: far longer than any
@@ -94,30 +100,50 @@ static int frame_buffer_bytes(int rate) {
 	return (bytes + 7) & ~7;
 }
 
+// How long an output that would not open is left alone before it is tried again
+// in the middle of a stream: whoever held it may be done.
+#define REFUSED_RETRY_SECS 5
+
+// One worker does all of it, from taking the controller to giving it back, so
+// that the interface never waits: it only writes down what it wants. Each time
+// the mode is asked for is a session with a number of its own. The worker keeps
+// one up for as long as its number is the one wanted, and what a session that is
+// not wanted any more still has to say is not shown.
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static usbdac_state_t state;
 static unsigned serial;
-
-static pthread_t audio_thread;
-static bool thread_valid;
-static pthread_t start_thread;
-static bool start_thread_valid;
-static volatile bool running;
+static unsigned wanted; // 0 for off
+static bool working;	// there is a worker
 static int node_fd = -1;
+
+static unsigned session; // the worker's own
+static bool unbinding;	 // unstick() is at the controller: wait for it
 
 static void touch(void) {
 	serial++;
 }
 
-static void set_error(const char *fmt, ...) {
-	va_list ap;
+static bool still_wanted(void) {
 	pthread_mutex_lock(&lock);
-	va_start(ap, fmt);
-	vsnprintf(state.error, sizeof(state.error), fmt, ap);
-	va_end(ap);
-	touch();
+	bool is = wanted == session;
 	pthread_mutex_unlock(&lock);
-	fprintf(stderr, "usbdac: %s\n", state.error);
+	return is;
+}
+
+static void set_error(const char *fmt, ...) {
+	char text[sizeof(state.error)];
+	va_list ap;
+	va_start(ap, fmt);
+	vsnprintf(text, sizeof(text), fmt, ap);
+	va_end(ap);
+	fprintf(stderr, "usbdac: %s\n", text);
+
+	pthread_mutex_lock(&lock);
+	if (wanted == session) {
+		snprintf(state.error, sizeof(state.error), "%s", text);
+		touch();
+	}
+	pthread_mutex_unlock(&lock);
 }
 
 // ---------------------------------------------------------------------------
@@ -404,8 +430,12 @@ static void gadget_teardown(void) {
 // Charging
 // ---------------------------------------------------------------------------
 
+// Asked afresh under a lock, since the page and the worker both come here: the
+// last one through leaves the charger as it should be.
 static void apply_charging(void) {
-	bool on = usbdac_charging_enabled();
+	static pthread_mutex_t charger = PTHREAD_MUTEX_INITIALIZER;
+	pthread_mutex_lock(&charger);
+	bool on = !usbdac_is_active() || usbdac_charging_enabled();
 
 	// power.c owns the charger. It stops charging through the driver's
 	// step-charging bit, which leaves the input path feeding the system -- so
@@ -416,7 +446,8 @@ static void apply_charging(void) {
 	// Say so where the user looks: with the charger off the battery icon and
 	// the LED must stop claiming a charge is happening.
 	system_suppress_charging(!on);
-	printf("usbdac: charging %s while in DAC mode\n", on ? "allowed" : "held off");
+	printf("usbdac: charging %s\n", on ? "allowed" : "held off while in DAC mode");
+	pthread_mutex_unlock(&charger);
 }
 
 // The live answer, cached here rather than read back out of the config every
@@ -442,61 +473,75 @@ bool usbdac_charging_enabled(void) {
 }
 
 // ---------------------------------------------------------------------------
-// The audio thread
+// The worker
 // ---------------------------------------------------------------------------
 
-static bool wait_for_node(void) {
-	for (int i = 0; i < NODE_WAIT_TRIES && running; i++) {
-		if (access(UAC_NODE, F_OK) == 0) {
-			return true;
+static bool open_node(void) {
+	for (int i = 0; i < NODE_WAIT_TRIES && access(UAC_NODE, F_OK) != 0; i++) {
+		if (!still_wanted()) {
+			return false;
 		}
 		usleep(NODE_WAIT_US);
 	}
-	return access(UAC_NODE, F_OK) == 0;
+	if (access(UAC_NODE, F_OK) != 0) {
+		set_error(tr("usbdac_device_missing"));
+		return false;
+	}
+
+	int fd = open(UAC_NODE, O_RDWR | O_CLOEXEC);
+	if (fd < 0) {
+		set_error(tr("usbdac_open_failed"), UAC_NODE, strerror(errno));
+		return false;
+	}
+	pthread_mutex_lock(&lock);
+	node_fd = fd;
+	pthread_mutex_unlock(&lock);
+	return true;
 }
 
-static void *audio_main(void *arg) {
-	(void)arg;
-
+// Plays what the computer sends until the mode is not wanted any more.
+static void stream(void) {
 	char *buffer = NULL;
 	int buffer_size = 0;
-	int open_rate = 0, open_bits = 0;
+	bool streaming = false;
 	bool output_open = false;
-
-	struct uac_format current = {0};
-
+	int open_rate = 0, open_bits = 0;
+	int dropped = 0; // frames thrown away since the output would not open
 	int idle_us = 0;
 
-	while (running) {
+	while (still_wanted()) {
 		int host_state = 0;
 		if (ioctl(node_fd, UAC_IOCTL_STATE, &host_state) != 0) {
 			// The driver went away, or the host pulled the cable. Not fatal on
-			// its own: look again in a moment.
-			usleep(IDLE_POLL_US);
-			continue;
+			// its own, and the same as a host that sends nothing.
+			host_state = 0;
 		}
 
 		if (host_state <= 0) {
-			// Quiet. While the output is open this is almost always just the
-			// gap between two buffers, so wait a short time and ask again --
-			// and only give the DAC back once the quiet has lasted long enough
-			// to mean the computer really has stopped.
-			if (output_open) {
+			// Quiet. In a stream this is almost always just the gap between
+			// two buffers, so wait a short time and ask again -- and only give
+			// the DAC back once the quiet has lasted long enough to mean the
+			// computer really has stopped.
+			if (streaming) {
 				idle_us += GAP_POLL_US;
 				if (idle_us < IDLE_CLOSE_MS * 1000) {
 					usleep(GAP_POLL_US);
 					continue;
 				}
-				audio_external_end();
-				output_open = false;
-				open_rate = open_bits = 0;
+				if (output_open) {
+					audio_external_end();
+					output_open = false;
+				}
+				streaming = false;
 				pthread_mutex_lock(&lock);
-				state.streaming = false;
-				touch();
+				if (wanted == session) {
+					state.streaming = false;
+					state.error[0] = '\0'; // it was about that stream
+					touch();
+				}
 				pthread_mutex_unlock(&lock);
 				printf("usbdac: host stopped; DAC released\n");
 			}
-			idle_us = 0;
 			usleep(IDLE_POLL_US);
 			continue;
 		}
@@ -505,7 +550,7 @@ static void *audio_main(void *arg) {
 
 		struct uac_format fmt;
 		memset(&fmt, 0, sizeof(fmt));
-		if (ioctl(node_fd, UAC_IOCTL_FORMAT, &fmt) != 0) {
+		if (ioctl(node_fd, UAC_IOCTL_FORMAT, &fmt) != 0 || fmt.rate <= 0) {
 			usleep(IDLE_POLL_US);
 			continue;
 		}
@@ -515,30 +560,48 @@ static void *audio_main(void *arg) {
 		int bits = (fmt.flags == 1) ? 1 : 32;
 		bool dsd = (bits == 1);
 
-		if (fmt.rate <= 0) {
-			usleep(IDLE_POLL_US);
-			continue;
-		}
-
 		int want = frame_buffer_bytes(fmt.rate);
 		if (want != buffer_size) {
 			free(buffer);
 			buffer = malloc((size_t)want);
 			if (!buffer) {
-				buffer_size = 0;
 				set_error(tr("usbdac_no_memory"));
 				break;
 			}
 			buffer_size = want;
 		}
 
-		if (!output_open || fmt.rate != open_rate || bits != open_bits) {
+		// Not at every buffer while the output is refused: an attempt can take
+		// two seconds, in which nothing is read.
+		if (!streaming || fmt.rate != open_rate || bits != open_bits ||
+			(!output_open && dropped / REFUSED_RETRY_SECS >= fmt.rate)) {
 			if (output_open) {
 				audio_external_end();
-				output_open = false;
 			}
 			// DSD is handed to the DAC as it comes; the chip does the rest.
-			output_open = audio_external_begin_latency(fmt.rate, 2, dsd ? 32 : bits, output_ms());
+			output_open = audio_external_begin_latency(fmt.rate, 2, 32, output_ms());
+			open_rate = fmt.rate;
+			open_bits = bits;
+			dropped = 0;
+			streaming = true;
+
+			// fmt.format is logged because it is the only field left that could
+			// carry the host's own bit depth. The driver always hands over
+			// 32-bit words -- that is why the page shows no depth -- but if this
+			// number moves when the host setting changes, it is the one to map.
+			printf("usbdac: host is sending %d Hz, %s (format=%d flags=%d), output buffer %d ms\n", fmt.rate,
+				   dsd ? "DSD" : "32 bit PCM", fmt.format, fmt.flags, output_ms());
+			pthread_mutex_lock(&lock);
+			if (wanted == session) {
+				state.streaming = true;
+				state.sample_rate = fmt.rate;
+				state.bits = bits;
+				state.channels = 2;
+				state.dsd = dsd;
+				state.error[0] = '\0';
+				touch();
+			}
+			pthread_mutex_unlock(&lock);
 			if (!output_open) {
 				// Say so, but keep reading: the gadget's OUT endpoint has to
 				// go on being drained or the host sees a device that stopped
@@ -546,28 +609,7 @@ static void *audio_main(void *arg) {
 				// keeps the link alive.
 				set_error(tr("usbdac_rate_refused"), fmt.rate);
 			}
-			open_rate = fmt.rate;
-			open_bits = bits;
-
-			// fmt.format is logged because it is the only field left that could
-			// carry the host's own bit depth. The driver always hands over
-			// 32-bit words -- that is why the page says 32 whatever the Mac is
-			// set to -- but if this number moves when the host setting changes,
-			// it is the one to map.
-			printf("usbdac: host is sending %d Hz, %s (format=%d flags=%d), output buffer %d ms\n", fmt.rate,
-				   dsd ? "DSD" : "32 bit PCM", fmt.format, fmt.flags, output_ms());
-			pthread_mutex_lock(&lock);
-			state.streaming = true;
-			state.sample_rate = fmt.rate;
-			state.bits = bits;
-			state.channels = 2;
-			state.dsd = dsd;
-			state.error[0] = '\0';
-			touch();
-			pthread_mutex_unlock(&lock);
-			current = fmt;
 		}
-		(void)current;
 
 		ssize_t got = read(node_fd, buffer, (size_t)buffer_size);
 		if (got <= 0) {
@@ -580,6 +622,8 @@ static void *audio_main(void *arg) {
 		// Eight bytes to a frame, and audio_external_write() counts frames.
 		if (output_open) {
 			audio_external_write(buffer, (int)(got / 8));
+		} else {
+			dropped += (int)(got / 8);
 		}
 	}
 
@@ -587,149 +631,149 @@ static void *audio_main(void *arg) {
 		audio_external_end();
 	}
 	free(buffer);
-
-	pthread_mutex_lock(&lock);
-	state.streaming = false;
-	touch();
-	pthread_mutex_unlock(&lock);
-	printf("usbdac: audio thread finished\n");
-	return NULL;
 }
 
-// The slow half of usbdac_start(), off the UI thread: storage_restore() shells
-// out to umount and mount, and wait_for_node() waits up to five seconds for
-// /dev/uac_sa to appear. Inline, that would freeze the interface for the whole
-// of it.
-static void *start_main(void *arg) {
-	(void)arg;
-
+static void run_session(void) {
 	// One PCM takes one writer, and in DAC mode the player is not playing
-	// anything of its own.
+	// anything of its own. A station holds the output by the same door as this
+	// mode, which would then write into the station's.
 	audio_stop();
+	if (radio_is_active()) {
+		radio_stop();
+	}
 
 	// Tell usb.c to keep off the controller first: its watcher thread reacts to
 	// the cable being in by rebuilding the mass-storage gadget, which would
-	// land straight on top of this one.
+	// land straight on top of this one. It takes the card back from the
+	// computer, which can take seconds and is always finished.
 	usb_set_dac_mode(true);
 
-	if (!gadget_build()) {
-		usb_set_dac_mode(false);
-		goto failed;
-	}
-
-	apply_charging();
-
-	running = true;
-	if (!wait_for_node()) {
-		set_error(tr("usbdac_device_missing"));
-		running = false;
-		gadget_teardown();
-		usb_set_dac_mode(false);
-		goto failed;
-	}
-
-	node_fd = open(UAC_NODE, O_RDWR);
-	if (node_fd < 0) {
-		set_error(tr("usbdac_open_failed"), UAC_NODE, strerror(errno));
-		running = false;
-		gadget_teardown();
-		usb_set_dac_mode(false);
-		goto failed;
-	}
-
-	if (pthread_create(&audio_thread, NULL, audio_main, NULL) != 0) {
-		set_error(tr("usbdac_thread_failed"));
-		running = false;
-		close(node_fd);
-		node_fd = -1;
-		gadget_teardown();
-		usb_set_dac_mode(false);
-		goto failed;
-	}
-	thread_valid = true;
-
-	pthread_mutex_lock(&lock);
-	state.starting = false;
-	state.active = true;
-	touch();
-	pthread_mutex_unlock(&lock);
-	printf("usbdac: DAC mode on\n");
-	return NULL;
-
-failed:
-	pthread_mutex_lock(&lock);
-	state.starting = false;
-	state.active = false;
-	touch();
-	pthread_mutex_unlock(&lock);
-	return NULL;
-}
-
-bool usbdac_start(void) {
-	if (usbdac_is_active() || start_thread_valid) {
-		return true;
-	}
-
-	pthread_mutex_lock(&lock);
-	memset(&state, 0, sizeof(state));
-	state.starting = true;
-	touch();
-	pthread_mutex_unlock(&lock);
-
-	if (pthread_create(&start_thread, NULL, start_main, NULL) != 0) {
-		set_error(tr("usbdac_cannot_start_dac_mode"));
+	if (still_wanted() && gadget_build() && open_node()) {
 		pthread_mutex_lock(&lock);
-		state.starting = false;
-		touch();
+		if (wanted == session) {
+			state.starting = false;
+			state.active = true;
+			touch();
+		}
 		pthread_mutex_unlock(&lock);
-		return false;
-	}
-	start_thread_valid = true;
-	return true; // "accepted", not "finished" -- watch the state
-}
-
-void usbdac_stop(void) {
-	// A start still in flight has to be waited for, or its thread would come
-	// back and switch the mode on again behind this.
-	if (start_thread_valid) {
-		pthread_join(start_thread, NULL);
-		start_thread_valid = false;
-	}
-	if (!usbdac_is_active() && !thread_valid) {
-		return;
+		printf("usbdac: DAC mode on\n");
+		apply_charging();
+		stream();
 	}
 
-	running = false;
-
-	// Closing the node under the thread is what brings it back if it is
-	// sitting in read(). A char device gives no shutdown() to lean on the way
-	// a socket does, so this relies on the driver returning from the pending
-	// read when its file is closed -- which it does, and in the worst case the
-	// loop is never blocked for longer than one 10 ms buffer anyway.
-	if (node_fd >= 0) {
-		close(node_fd);
-		node_fd = -1;
+	pthread_mutex_lock(&lock);
+	while (unbinding) { // unstick() must not reach the disk's gadget
+		pthread_mutex_unlock(&lock);
+		usleep(GAP_POLL_US);
+		pthread_mutex_lock(&lock);
 	}
-	if (thread_valid) {
-		pthread_join(audio_thread, NULL);
-		thread_valid = false;
+	int fd = node_fd;
+	node_fd = -1;
+	if (wanted == session) { // it failed; the error stays to be read
+		wanted = 0;
+		state.starting = state.active = state.streaming = false;
+		touch();
+	}
+	pthread_mutex_unlock(&lock);
+	if (fd >= 0) {
+		close(fd);
 	}
 
 	// Leaving DAC mode gives the charger back, and the indication with it.
-	power_set_charging_allowed(true);
-	system_suppress_charging(false);
+	apply_charging();
 
+	// And the controller: usb.c rebuilds and rebinds the mass-storage gadget
+	// itself, so the computer sees the card again instead of nothing.
 	gadget_teardown();
-
-	// Give the controller back. usb.c rebuilds and rebinds the mass-storage
-	// gadget itself, so the computer sees the card again instead of nothing.
 	usb_set_dac_mode(false);
-
-	pthread_mutex_lock(&lock);
-	memset(&state, 0, sizeof(state));
-	touch();
-	pthread_mutex_unlock(&lock);
 	printf("usbdac: DAC mode off\n");
+}
+
+static void *worker_main(void *arg) {
+	(void)arg;
+	for (;;) {
+		pthread_mutex_lock(&lock);
+		session = wanted;
+		bool more = working = session != 0;
+		pthread_mutex_unlock(&lock);
+		// Not `session`: with `working` down there may be a new worker already.
+		if (!more) {
+			return NULL;
+		}
+		run_session();
+	}
+}
+
+bool usbdac_start(void) {
+	pthread_mutex_lock(&lock);
+	if (!wanted) {
+		static unsigned sessions;
+		memset(&state, 0, sizeof(state));
+		wanted = ++sessions;
+		// A worker still putting the last session away takes this one next.
+		pthread_t thread;
+		if (!working && pthread_create(&thread, NULL, worker_main, NULL) == 0) {
+			pthread_detach(thread);
+			working = true;
+		}
+		if (working) {
+			state.starting = true;
+		} else {
+			wanted = 0;
+			snprintf(state.error, sizeof(state.error), "%s", tr("usbdac_cannot_start_dac_mode"));
+		}
+		touch();
+	}
+	bool accepted = wanted != 0;
+	pthread_mutex_unlock(&lock);
+	return accepted; // not "finished" -- watch the state
+}
+
+// A read() that is waiting keeps the node open whatever is done to its number,
+// and the driver may wait for sound that never comes: the cable pulled in the
+// middle of a stream. Without a controller there is nothing left to wait for.
+static void *unstick(void *arg) {
+	usleep(UNSTICK_US);
+	pthread_mutex_lock(&lock);
+	unbinding = session == (unsigned)(uintptr_t)arg && node_fd >= 0;
+	bool stuck = unbinding;
+	pthread_mutex_unlock(&lock);
+	if (stuck) {
+		printf("usbdac: still waiting for the computer; taking the gadget down\n");
+		write_file(GADGET "/UDC", "\n");
+		pthread_mutex_lock(&lock);
+		unbinding = false;
+		pthread_mutex_unlock(&lock);
+	}
+	return NULL;
+}
+
+void usbdac_stop(void) {
+	pthread_mutex_lock(&lock);
+	if (wanted) {
+		wanted = 0;
+		memset(&state, 0, sizeof(state));
+		touch();
+		// The next read() finds nothing. Something else is put in the node's
+		// place, so that the number stays the worker's to close.
+		int nothing = node_fd >= 0 ? open("/dev/null", O_RDWR | O_CLOEXEC) : -1;
+		if (nothing >= 0) {
+			dup2(nothing, node_fd);
+			close(nothing);
+			pthread_t thread;
+			if (pthread_create(&thread, NULL, unstick, (void *)(uintptr_t)session) == 0) {
+				pthread_detach(thread);
+			}
+		}
+	}
+	pthread_mutex_unlock(&lock);
+}
+
+bool usbdac_is_wanted(void) {
+	pthread_mutex_lock(&lock);
+	bool on = wanted != 0;
+	pthread_mutex_unlock(&lock);
+	return on;
 }
 
 bool usbdac_is_active(void) {

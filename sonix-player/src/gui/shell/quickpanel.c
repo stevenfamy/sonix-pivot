@@ -382,7 +382,7 @@ bool quickpanel_blocked(void) {
 	// thttpd takes a moment and the answer about the process is cached on top of
 	// that, so asking the process left the control centre refusing to open for
 	// seconds after the page said the transfer was off.
-	return usbdac_is_active() || wifitransfer_get_enabled() || btreceiver_is_active();
+	return usbdac_is_wanted() || wifitransfer_get_enabled() || btreceiver_is_active();
 }
 
 void quickpanel_open(void) {

@@ -1,284 +1,290 @@
 #include "dacpage.h"
 
+#include <limits.h>
 #include <stdio.h>
 
-#include "src/gui/shell/confirm.h"
 #include "src/gui/fonts/fonts.h"
+#include "src/gui/shell/confirm.h"
+#include "src/gui/shell/dialog.h"
 #include "src/gui/shell/icons.h"
+#include "src/gui/shell/metrolist.h"
 #include "src/gui/shell/pagetimer.h"
+#include "src/gui/shell/pivothead.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/switcher.h"
 #include "src/gui/shell/theme.h"
-#include "src/system/core/lang.h"
 #include "src/system/audio/usbdac.h"
+#include "src/system/core/lang.h"
+
+// The heading, the rates one under the other with the one in use large in its
+// place among them, a line that says what is going on, and two round buttons.
+// The rates only show: the computer picks one.
+
+#define COLUMN_TOP 158
+#define RATE_PITCH 41
+#define RATE_BASELINE 32 // in its 41 pixels
+#define LIT_PITCH 112	 // the large one
+#define LIT_BASELINE 94
+#define UNIT_GAP 14
+
+#define RING 60
+#define RING_WIDTH 4
+#define FOOT 44 // under the buttons
+#define WORD_GAP 12
+#define CHARGE_WORD_WIDTH 180
+#define STATUS_GAP 14 // over the buttons
 
 lv_obj_t *dacpage_screen;
 
-static lv_obj_t *mode_switch;
-static lv_obj_t *big_icon;
-static lv_obj_t *format_label;
-static lv_obj_t *status_label;
-static lv_obj_t *charge_btn;
-static lv_obj_t *charge_glyph;
-static lv_timer_t *poll_timer;
-static unsigned last_serial = (unsigned)-1;
-static lv_color_t status_normal_color; // the theme's colour, captured at build time
+// What usbdac.c offers the computer. A computer may send another.
+static const int RATES[] = {32000, 44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000};
+#define RATE_COUNT ((int)(sizeof(RATES) / sizeof(RATES[0])))
+#define DSD INT_MAX // stands after the last
 
-static void refresh_charge_glyph(void) {
-	if (!charge_glyph) {
+static pivothead_t head;
+static lv_obj_t *rates[RATE_COUNT];
+static lv_obj_t *lit_number, *lit_unit;
+static lv_obj_t *status_label;
+static lv_obj_t *power_btn, *power_word;
+static lv_obj_t *charge_btn, *charge_word;
+static unsigned last_serial;
+
+static void rate_text(int rate, char *text, size_t size) {
+	if (rate % 1000 == 0) {
+		snprintf(text, size, "%d", rate / 1000);
+	} else {
+		snprintf(text, size, "%.1f", rate / 1000.0);
+	}
+}
+
+static void put_on_line(lv_obj_t *label, int baseline) {
+	const lv_font_t *font = lv_obj_get_style_text_font(label, 0);
+	lv_obj_set_y(label, baseline - (lv_font_get_line_height(font) - font->base_line));
+}
+
+// Lays the column out around `lit`: a rate, DSD, or 0 for none.
+static void show_column(int lit) {
+	int y = COLUMN_TOP;
+	bool placed = lit == 0;
+	for (int i = 0; i <= RATE_COUNT; i++) {
+		if (!placed && (i == RATE_COUNT || lit <= RATES[i])) {
+			placed = true;
+			put_on_line(lit_number, y + LIT_BASELINE);
+			put_on_line(lit_unit, y + LIT_BASELINE);
+			y += LIT_PITCH;
+		}
+		if (i == RATE_COUNT) {
+			break;
+		}
+		lv_obj_set_hidden(rates[i], RATES[i] == lit);
+		if (RATES[i] != lit) {
+			put_on_line(rates[i], y + RATE_BASELINE);
+			y += RATE_PITCH;
+		}
+	}
+	lv_obj_set_hidden(lit_number, lit == 0);
+	lv_obj_set_hidden(lit_unit, lit == 0);
+}
+
+static void show_rate(const usbdac_state_t *st) {
+	// One that is refused is not in use.
+	int lit = !st->streaming || st->error[0] ? 0 : st->dsd ? DSD : st->sample_rate;
+	static int shown = -1, shown_dsd;
+	int dsd_rate = lit == DSD ? st->sample_rate : 0;
+	if (lit == shown && dsd_rate == shown_dsd) {
 		return;
 	}
-	// A lightning bolt when the cable is allowed to charge, the struck-through
-	// one when it is not.
-	lv_image_set_src(charge_glyph, usbdac_charging_enabled() ? &icon_zap : &icon_zap_off);
+	shown = lit;
+	shown_dsd = dsd_rate;
+
+	if (lit) {
+		// Sample rate only: the driver always delivers 32-bit words whatever
+		// the computer sends, so a bit depth here would always read 32.
+		char text[32];
+		if (lit == DSD) {
+			lv_label_set_text(lit_number, "DSD");
+			lv_label_set_text_fmt(lit_unit, "%d Hz", dsd_rate);
+		} else {
+			rate_text(lit, text, sizeof(text));
+			lv_label_set_text(lit_number, text);
+			lv_label_set_text(lit_unit, "kHz");
+		}
+		lv_obj_set_style_text_font(lit_unit, lit == DSD ? fonts_metro_row() : fonts_metro_heading_least(), 0);
+		lv_obj_update_layout(lit_number);
+		lv_obj_set_x(lit_unit, lv_obj_get_x(lit_number) + lv_obj_get_width(lit_number) + UNIT_GAP);
+	}
+	show_column(lit);
 }
+
+static bool mode_is_on(const usbdac_state_t *st) { return st->active || st->starting; }
 
 static void refresh(void) {
 	usbdac_state_t st;
+	last_serial = usbdac_serial();
 	usbdac_get_state(&st);
 
-	// The switch follows the mode rather than the finger: a start that failed
-	// must not leave the toggle sitting proudly in the on position.
-	if (st.active || st.starting) {
-		lv_obj_add_state(mode_switch, LV_STATE_CHECKED);
-	} else {
-		lv_obj_remove_state(mode_switch, LV_STATE_CHECKED);
-	}
+	show_rate(&st);
 
-	// Dimmed when the mode is off, but never LV_STATE_DISABLED: a disabled LVGL
-	// object stops receiving presses altogether, so the button stays clickable
-	// and explains itself instead of silently doing nothing.
-	lv_obj_set_style_opa(charge_glyph, st.active ? LV_OPA_COVER : LV_OPA_40, 0);
-	refresh_charge_glyph();
+	const char *status = st.error[0]	 ? st.error
+						 : st.starting	 ? tr("dac_turning_on_2")
+						 : !st.active	 ? tr("dac_note")
+						 : !st.streaming ? tr("dac_waiting")
+										 : tr("dac_playing");
+	lv_label_set_text(status_label, status);
+	lv_obj_set_style_text_color(status_label, st.error[0] ? lv_color_make(224, 27, 36) : theme()->text_secondary, 0);
 
-	// Back to the theme's colour unless the checks below make it red. Set, never
-	// removed: lv_obj_remove_style(obj, NULL, ...) drops every local style on
-	// that part, width, font and alignment included. The colour to restore is
-	// captured at build time, before anything local is set over it.
-	lv_obj_set_style_text_color(status_label, status_normal_color, 0);
+	// The button follows the mode rather than the finger: a start that failed
+	// must not leave it lit.
+	bool on = mode_is_on(&st);
+	dialog_block_accent(power_btn, on);
+	settingsrow_set_name(power_word, on ? "on" : "peq_off");
 
-	if (st.error[0]) {
-		lv_label_set_text(format_label, "");
-		lv_label_set_text(status_label, st.error);
-		lv_obj_set_style_text_color(status_label, lv_color_make(224, 27, 36), 0);
-		return;
-	}
-
-	if (st.starting) {
-		lv_label_set_text(format_label, "");
-		lv_label_set_text(status_label, tr("dac_turning_on_2"));
-		return;
-	}
-
-	if (!st.active) {
-		lv_label_set_text(format_label, "");
-		lv_label_set_text(status_label, tr("dac_note"));
-		return;
-	}
-
-	if (!st.streaming) {
-		lv_label_set_text(format_label, "");
-		lv_label_set_text(status_label, tr("dac_waiting"));
-		return;
-	}
-
-	// The numbers under the icon. The rate is the host's choice: the gadget
-	// announces the whole range and the computer picks one.
-	//
-	// Sample rate only: the driver always delivers 32-bit words whatever the
-	// host negotiated, so a bit depth printed here would always read 32.
-	char text[64];
-	if (st.dsd) {
-		snprintf(text, sizeof(text), "DSD  %d Hz", st.sample_rate);
-	} else if (st.sample_rate % 1000 == 0) {
-		snprintf(text, sizeof(text), "%d kHz", st.sample_rate / 1000);
-	} else {
-		snprintf(text, sizeof(text), "%.1f kHz", st.sample_rate / 1000.0);
-	}
-	lv_label_set_text(format_label, text);
-	lv_label_set_text(status_label, tr("dac_playing"));
+	// Dimmed while the mode is off, but not disabled: a disabled LVGL object
+	// gets no presses, and this one explains itself. The bolt and the bolt
+	// struck through differ by one thin line, so it is said in words as well.
+	bool charging = usbdac_charging_enabled();
+	lv_image_set_src(lv_obj_get_child(charge_btn, 0), charging ? &icon_zap : &icon_zap_off);
+	settingsrow_set_name(charge_word, charging ? "dac_usb_charging_on" : "dac_usb_charging_off");
+	lv_obj_set_style_opa(charge_btn, on ? LV_OPA_COVER : LV_OPA_40, 0);
+	lv_obj_set_style_opa(charge_word, on ? LV_OPA_COVER : LV_OPA_40, 0);
 }
 
 static void poll_cb(lv_timer_t *timer) {
 	(void)timer;
-	if (lv_screen_active() != dacpage_screen) {
-		return;
+	if (usbdac_serial() != last_serial) {
+		refresh();
 	}
-	unsigned now = usbdac_serial();
-	if (now == last_serial) {
-		return;
-	}
-	last_serial = now;
+}
+
+static void loaded_cb(lv_event_t *e) {
+	(void)e;
+	pivothead_set_heading(&head, "dac"); // in the language of now
 	refresh();
 }
 
-// Applies whatever the switch currently says.
-static void apply_mode_from_switch(void) {
-	if (lv_obj_has_state(mode_switch, LV_STATE_CHECKED)) {
-		usbdac_start(); // a failure lands in the state, and refresh() shows it
-	} else {
+static void power_cb(lv_event_t *e) {
+	(void)e;
+	if (metrolist_dragged()) {
+		return;
+	}
+	usbdac_state_t st;
+	usbdac_get_state(&st);
+	if (mode_is_on(&st)) {
 		usbdac_stop();
-	}
-	last_serial = (unsigned)-1;
-	refresh();
-}
-
-// The whole row toggles, not just the switch: a 68x36 switch at the far edge of
-// the screen is a small target, and the row gives one the width of the page
-// whatever else may sit over that corner.
-static void mode_row_cb(lv_event_t *e) {
-	(void)e;
-	if (lv_obj_has_state(mode_switch, LV_STATE_CHECKED)) {
-		lv_obj_remove_state(mode_switch, LV_STATE_CHECKED);
 	} else {
-		lv_obj_add_state(mode_switch, LV_STATE_CHECKED);
+		usbdac_start(); // a failure lands in the state, and refresh() shows it
 	}
-	apply_mode_from_switch();
-}
-
-static void mode_cb(lv_event_t *e) {
-	(void)e;
-	// The stored switch rather than the event target, matching every other
-	// toggle in the settings pages: the target of a VALUE_CHANGED can be the
-	// row rather than the switch depending on how the row was built.
-	apply_mode_from_switch();
-}
-
-static bool leaving;
-
-// Leaves for real; the guard below lets the chevron through once `leaving` is
-// set. Deferred by one turn of the event loop because really_leave() runs from
-// inside the confirmation dialog's own handler, and navigating out from under a
-// dialog that is still closing leaves the screen change undone.
-static void leave_async(void *user) {
-	(void)user;
-	back_btn_cb(NULL);
-	leaving = false;
-}
-
-static void really_leave(void *user) {
-	(void)user;
-	usbdac_stop();
-	last_serial = (unsigned)-1;
 	refresh();
-	leaving = true;
-	lv_async_call(leave_async, NULL);
-}
-
-// The back chevron and the swipe both come through here. Returning true means
-// "handled, stay put": DAC mode is not something to wander out of by accident
-// with a computer streaming through the cable. Once it is off the guard steps
-// aside and back works as it does anywhere else.
-static bool back_guard(void) {
-	if (leaving || !usbdac_is_active()) {
-		return false;
-	}
-	confirm_show("dac_leave_dac_mode",
-				 "dac_leave_confirm_note", "leave",
-				 really_leave, NULL);
-	return true;
 }
 
 static void charge_cb(lv_event_t *e) {
 	(void)e;
-	if (!usbdac_is_active()) {
+	if (metrolist_dragged()) {
+		return;
+	}
+	usbdac_state_t st;
+	usbdac_get_state(&st);
+	if (!mode_is_on(&st)) {
 		gui_notify_popup("dac_turn_dac_mode_on_first");
 		return;
 	}
 	// The choice is written to the config, so a player set never to charge in
 	// DAC mode stays that way across reboots.
-	bool now_on = !usbdac_charging_enabled();
-	usbdac_set_charging(now_on);
-	refresh_charge_glyph();
-
-	// The two glyphs differ by one thin diagonal stroke, which at 34 px is not
-	// enough to tell a state change from a button that did nothing. Say it in
-	// words as well.
-	gui_notify_popup(now_on ? "dac_usb_charging_on" : "dac_usb_charging_off");
-}
-
-bool dacpage_is_holding(void) {
-	return usbdac_is_active() && lv_screen_active() == dacpage_screen;
-}
-
-// Same shape as the corner buttons on the music page.
-static lv_obj_t *corner_button(gui_config_t *cfg, int slot, const lv_image_dsc_t *glyph, lv_obj_t **glyph_out) {
-	lv_obj_t *button = lv_btn_create(dacpage_screen);
-	lv_obj_set_size(button, 56, 56);
-	lv_obj_set_style_bg_opa(button, LV_OPA_TRANSP, 0);
-	lv_obj_set_style_border_width(button, 0, 0);
-	lv_obj_set_style_shadow_width(button, 0, 0);
-	lv_obj_set_style_pad_all(button, 0, 0);
-	lv_obj_align(button, LV_ALIGN_TOP_RIGHT, -cfg->padding - slot * (56 + 6), cfg->padding + cfg->top_bar_height);
-
-	lv_obj_t *icon = lv_image_create(button);
-	lv_image_set_src(icon, glyph);
-	lv_obj_add_style(icon, &theme_style_icon, 0);
-	lv_obj_center(icon);
-	if (glyph_out) {
-		*glyph_out = icon;
-	}
-	return button;
-}
-
-static void loaded_cb(lv_event_t *e) {
-	(void)e;
-	last_serial = (unsigned)-1;
+	usbdac_set_charging(!usbdac_charging_enabled());
 	refresh();
 }
 
+static void really_leave(void *user) {
+	(void)user;
+	usbdac_stop();
+	back_btn_cb(NULL);
+}
+
+// The heading and the swipe both come through here. Returning true means
+// "handled, stay put": DAC mode is not something to wander out of by accident
+// with a computer streaming through the cable. Once it is off the guard steps
+// aside and back works as it does anywhere else.
+static bool back_guard(void) {
+	if (!usbdac_is_active()) {
+		// Still being turned on, it is called off: it must not come up behind
+		// another page, where nothing says why the keys are dead.
+		usbdac_stop();
+		return false;
+	}
+	confirm_show("dac_leave_dac_mode", "dac_leave_confirm_note", "leave", really_leave, NULL);
+	return true;
+}
+
+static lv_obj_t *add_label(const lv_font_t *font, lv_style_t *ink) {
+	lv_obj_t *label = lv_label_create(dacpage_screen);
+	lv_obj_add_style(label, ink, 0);
+	lv_obj_set_style_text_font(label, font, 0);
+	lv_label_set_text(label, "");
+	return label;
+}
+
+// A round button at the foot of the page and the word beside it.
+static lv_obj_t *add_ring(bool right, const lv_image_dsc_t *icon, lv_event_cb_t clicked, lv_obj_t **word_out) {
+	lv_align_t corner = right ? LV_ALIGN_BOTTOM_RIGHT : LV_ALIGN_BOTTOM_LEFT;
+	int side = right ? -1 : 1;
+
+	lv_obj_t *ring = lv_btn_create(dacpage_screen);
+	lv_obj_remove_style_all(ring);
+	lv_obj_set_size(ring, RING, RING);
+	lv_obj_set_style_radius(ring, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_border_width(ring, RING_WIDTH, 0);
+	lv_obj_set_style_border_color(ring, theme()->text_primary, 0);
+	lv_obj_set_ext_click_area(ring, WORD_GAP);
+	lv_obj_align(ring, corner, side * SETTINGSROW_LEFT, -FOOT);
+	lv_obj_add_event_cb(ring, clicked, LV_EVENT_CLICKED, NULL);
+
+	lv_obj_t *image = lv_image_create(ring);
+	lv_image_set_src(image, icon);
+	lv_obj_add_style(image, &theme_style_icon, 0);
+	lv_obj_center(image);
+
+	*word_out = add_label(fonts_metro(false), &theme_style_text_dim);
+	// Its middle level with the button's, however many lines it takes.
+	lv_obj_align(*word_out, corner, side * (SETTINGSROW_LEFT + RING + WORD_GAP), -(FOOT + RING / 2));
+	lv_obj_set_style_translate_y(*word_out, lv_pct(50), 0);
+	return ring;
+}
+
 void dacpage_init(gui_config_t *cfg) {
-	lv_obj_t *container = settingsrow_page(dacpage_screen, cfg, "dac");
+	lv_obj_add_style(dacpage_screen, &theme_style_screen, 0);
+	lv_obj_set_scrollable(dacpage_screen, false);
+	pivothead_build(&head, dacpage_screen, cfg, "dac", cfg->screen_width - cfg->padding);
+	lv_obj_set_clickable(head.strip, false); // no words in it: a swipe back may start there too
+	switcher_attach_back_gesture(dacpage_screen);
 
-	// The mode is a switch, not a side effect of arriving: the page can be
-	// looked at, and the charging button read, without the cable being taken
-	// over the moment it opens.
-	mode_switch = NULL;
-	lv_obj_t *mode_row = settingsrow_toggle(container, "dac_mode", &mode_switch, mode_cb);
-	lv_obj_set_clickable(mode_row, true);
-	lv_obj_add_event_cb(mode_row, mode_row_cb, LV_EVENT_CLICKED, NULL);
+	for (int i = 0; i < RATE_COUNT; i++) {
+		char text[16];
+		rate_text(RATES[i], text, sizeof(text));
+		rates[i] = add_label(fonts_metro_row(), &theme_style_text_dim);
+		lv_obj_set_style_text_color(rates[i], PIVOTHEAD_QUIET, 0);
+		lv_label_set_text(rates[i], text);
+		lv_obj_set_x(rates[i], SETTINGSROW_LEFT);
+	}
+	lit_number = add_label(fonts_metro_clock(), &theme_style_accent_text);
+	lv_obj_set_x(lit_number, SETTINGSROW_LEFT - 5); // the large figures stand off their edge
+	lit_unit = add_label(fonts_metro_row(), &theme_style_accent_text);
 
-	// Straight into the flex flow, with no alignment of its own: the container
-	// settingsrow_page() builds already centres its children on the cross axis,
-	// and an object positioned by alignment leaves the flow and is measured as
-	// taking no space, so it would overlap the row above and steal its presses.
-	big_icon = lv_image_create(container);
-	lv_image_set_src(big_icon, &icon_dac_page);
-	lv_obj_set_style_margin_top(big_icon, 40, 0);
+	power_btn = add_ring(false, &icon_power_off, power_cb, &power_word);
+	lv_image_set_scale(lv_obj_get_child(power_btn, 0), LV_SCALE_NONE / 2); // it is drawn for the power menu
+	charge_btn = add_ring(true, &icon_zap, charge_cb, &charge_word);
+	lv_label_set_long_mode(charge_word, LV_LABEL_LONG_WRAP);
+	lv_obj_set_width(charge_word, CHARGE_WORD_WIDTH);
+	lv_obj_set_style_text_align(charge_word, LV_TEXT_ALIGN_RIGHT, 0);
 
-	format_label = lv_label_create(container);
-	lv_obj_set_width(format_label, lv_pct(100));
-	lv_label_set_long_mode(format_label, LV_LABEL_LONG_WRAP);
-	// The theme's own text style, not the inherited default, which is black and
-	// so invisible here.
-	lv_obj_add_style(format_label, &theme_style_text, 0);
-	lv_obj_set_style_text_align(format_label, LV_TEXT_ALIGN_CENTER, 0);
-	lv_obj_set_style_text_font(format_label, &font_ui_24_bold, 0);
-	lv_obj_set_style_margin_top(format_label, 20, 0);
-	lv_label_set_text(format_label, "");
-
-	status_label = lv_label_create(container);
-	lv_obj_set_width(status_label, lv_pct(100));
+	// Grows upwards, into the room the column leaves while nothing is lit.
+	status_label = add_label(fonts_metro_line(), &theme_style_text_dim);
 	lv_label_set_long_mode(status_label, LV_LABEL_LONG_WRAP);
-	lv_obj_set_style_text_align(status_label, LV_TEXT_ALIGN_CENTER, 0);
-	lv_obj_add_style(status_label, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(status_label, fonts_metro_line(), 0);
-	lv_obj_set_style_margin_top(status_label, 10, 0);
-	lv_label_set_text(status_label, "");
-	status_normal_color = lv_obj_get_style_text_color(status_label, LV_PART_MAIN);
-
-	charge_btn = corner_button(cfg, 0, &icon_zap, &charge_glyph);
-	lv_obj_add_event_cb(charge_btn, charge_cb, LV_EVENT_CLICKED, NULL);
-	// settingsrow_title reserves CORNER_BTN_SIZE on the right, but the settings
-	// container spans the whole screen and is built after this button, so the
-	// button must come to the front to stay reachable.
-	lv_obj_move_foreground(charge_btn);
-	lv_obj_set_style_opa(charge_glyph, LV_OPA_40, 0);
-	refresh_charge_glyph();
+	lv_obj_set_width(status_label, cfg->screen_width - 2 * SETTINGSROW_LEFT);
+	lv_obj_align(status_label, LV_ALIGN_BOTTOM_LEFT, SETTINGSROW_LEFT, -(FOOT + RING + STATUS_GAP));
 
 	lv_obj_add_event_cb(dacpage_screen, loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
 	switcher_set_back_guard(dacpage_screen, back_guard);
+	switcher_set_back_guard_peek(dacpage_screen, usbdac_is_active);
 
-	poll_timer = lv_timer_create(poll_cb, 500, NULL);
-	pagetimer_bind(poll_timer, dacpage_screen, NULL);
+	pagetimer_bind(lv_timer_create(poll_cb, 500, NULL), dacpage_screen, NULL);
 }
