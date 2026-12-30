@@ -33,6 +33,7 @@ int main(int argc, char **argv) {
 	assert(argc == 2);
 	lyrics_t timed = load(argv[1], "lrc", "[00:10.00]First\n[00:12.50]\n[00:15.00]v1: Second\n");
 	assert(timed.synced && timed.count == 3);
+	assert(lyrics_line_at(&timed, 11000) == 0 && lyrics_line_last(&timed, 0) == 0);
 	is(&timed, 0, false, ""); // before the singing: room, and no words
 	is(&timed, 9999, false, "");
 	is(&timed, 10000, false, "First");
@@ -41,6 +42,27 @@ int main(int argc, char **argv) {
 	is(&timed, 15000, false, "v1: Second");
 	is(&timed, 900000, true, "Second"); // the last one stays
 	lyrics_free(&timed);
+
+	// Two languages: both lines carry the same time, and one may have no words.
+	lyrics_t pair = load(argv[1], "lrc",
+						 "[00:10.00]Hola\n[00:10.00]Hello\n[00:12.00]\n[00:12.00]Bye\n[00:14.00]v1:\n[00:14.00]End\n");
+	assert(pair.synced && pair.count == 6);
+	assert(lyrics_line_at(&pair, 9999) == -1);
+	assert(lyrics_line_at(&pair, 10000) == 0 && lyrics_line_last(&pair, 0) == 1);
+	assert(lyrics_line_at(&pair, 12500) == 2 && lyrics_line_last(&pair, 2) == 3);
+	assert(lyrics_line_at(&pair, 900000) == 4 && lyrics_line_last(&pair, 4) == 5);
+	is(&pair, 11000, false, "Hola");
+	is(&pair, 12500, false, "Bye");
+	is(&pair, 14000, true, "End"); // only the singer's mark is not words
+	lyrics_free(&pair);
+
+	// An offset longer than the first lines' times: they stay apart.
+	lyrics_t early = load(argv[1], "lrc", "[offset:5000]\n[00:01.00]One\n[00:02.00]Two\n[00:08.00]Three\n");
+	assert(early.synced && early.count == 3);
+	assert(lyrics_line_at(&early, 0) == 1 && lyrics_line_last(&early, 1) == 1);
+	is(&early, 0, false, "Two");
+	is(&early, 3000, false, "Three");
+	lyrics_free(&early);
 
 	lyrics_t plain = load(argv[1], "txt", "First\nSecond\n");
 	assert(!plain.synced && plain.count >= 2);

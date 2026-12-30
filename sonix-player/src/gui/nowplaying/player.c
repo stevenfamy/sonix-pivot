@@ -1199,16 +1199,19 @@ static void lyrics_request(const device_state_t *state) {
 	}
 }
 
-// Brings `label` to the middle of the column, always in the same short time
-// whatever the distance, so the words step up like a typewriter's paper.
-static void lyrics_centre(lv_obj_t *label) {
+// Brings `line` and the others of its moment to the middle of the column, always
+// in the same short time whatever the distance, so the words step up like a
+// typewriter's paper.
+static void lyrics_centre(int line) {
 	lv_obj_update_layout(lyrics_view);
-	lv_area_t line_area;
+	lv_area_t first_area;
+	lv_area_t last_area;
 	lv_area_t view_area;
-	lv_obj_get_coords(label, &line_area);
+	lv_obj_get_coords(lv_obj_get_child(lyrics_view, line), &first_area);
+	lv_obj_get_coords(lv_obj_get_child(lyrics_view, lyrics_line_last(&lyrics_cur, line)), &last_area);
 	lv_obj_get_coords(lyrics_view, &view_area);
 	int32_t from = lv_obj_get_scroll_y(lyrics_view);
-	int32_t to = from + (line_area.y1 + line_area.y2) / 2 - (view_area.y1 + view_area.y2) / 2;
+	int32_t to = from + (first_area.y1 + last_area.y2) / 2 - (view_area.y1 + view_area.y2) / 2;
 	if (to < 0) {
 		to = 0;
 	}
@@ -1227,18 +1230,21 @@ static void lyrics_centre(lv_obj_t *label) {
 	lv_anim_start(&a);
 }
 
+// The line and the others of its moment: the same words in another language.
 static void lyrics_paint_line(int index, bool lit) {
 	if (!lyrics_view || index < 0 || index >= (int)lv_obj_get_child_count(lyrics_view)) {
 		return;
 	}
-	lv_obj_t *label = lv_obj_get_child(lyrics_view, index);
-	// Unlit, the line wears the column's colour (see lyrics_ink_sync()).
-	if (lit) {
-		lv_obj_set_style_text_color(label, chrome_accent(), 0);
-	} else {
-		lv_obj_remove_local_style_prop(label, LV_STYLE_TEXT_COLOR, 0);
+	for (int last = lyrics_line_last(&lyrics_cur, index); index <= last; index++) {
+		lv_obj_t *label = lv_obj_get_child(lyrics_view, index);
+		// Unlit, the line wears the column's colour (see lyrics_ink_sync()).
+		if (lit) {
+			lv_obj_set_style_text_color(label, chrome_accent(), 0);
+		} else {
+			lv_obj_remove_local_style_prop(label, LV_STYLE_TEXT_COLOR, 0);
+		}
+		lv_obj_set_style_text_opa(label, lit ? LV_OPA_COVER : LYRICS_DIM_OPA, 0);
 	}
-	lv_obj_set_style_text_opa(label, lit ? LV_OPA_COVER : LYRICS_DIM_OPA, 0);
 }
 
 bool player_lyric_now(char *out, size_t size) {
@@ -1291,9 +1297,9 @@ static void lyrics_follow(double seconds) {
 	lyrics_user_until = 0;
 	lyrics_centred = true;
 	if (line >= 0 && line < (int)lv_obj_get_child_count(lyrics_view)) {
-		lyrics_centre(lv_obj_get_child(lyrics_view, line));
+		lyrics_centre(line);
 	} else {
-		lyrics_centre(lv_obj_get_child(lyrics_view, 0));
+		lyrics_centre(0);
 	}
 }
 
@@ -1898,10 +1904,8 @@ static void lyrics_tap_cb(lv_event_t *e) {
 		lv_obj_get_coords(lv_obj_get_child(lyrics_view, i), &area);
 		// The gap between two lines belongs to the one above it.
 		if (p.y >= area.y1 && p.y <= area.y2 + LYRICS_LINE_GAP) {
-			int32_t ms = lyrics_cur.lines[i].ms;
-			if (ms < 0) {
-				return;
-			}
+			// Below zero when the file's offset puts it before the start.
+			int32_t ms = LV_MAX(lyrics_cur.lines[i].ms, 0);
 			device_state_seek((double)ms / 1000.0);
 			// Back to following at once: the finger chose this line.
 			lyrics_user_until = 0;

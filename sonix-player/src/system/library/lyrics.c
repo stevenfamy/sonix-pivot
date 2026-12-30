@@ -370,10 +370,10 @@ static bool parse(char *text, lyrics_t *out) {
 	if (synced) {
 		qsort(lines, (size_t)count, sizeof(*lines), by_time);
 		for (int i = 0; i < count; i++) {
-			lines[i].line.ms -= offset; // a positive offset shows the words sooner
-			if (lines[i].line.ms < 0) {
-				lines[i].line.ms = 0;
-			}
+			// A positive offset shows the words sooner. A time may fall below
+			// zero and stays there: lines put at zero together would read as one
+			// line in several languages.
+			lines[i].line.ms -= offset;
 		}
 	}
 
@@ -456,7 +456,17 @@ int lyrics_line_at(const lyrics_t *lyrics, int32_t ms) {
 			hi = mid - 1;
 		}
 	}
+	while (lo > 0 && lyrics->lines[lo - 1].ms == lyrics->lines[lo].ms) {
+		lo--;
+	}
 	return lo;
+}
+
+int lyrics_line_last(const lyrics_t *lyrics, int line) {
+	while (line + 1 < lyrics->count && lyrics->lines[line + 1].ms == lyrics->lines[line].ms) {
+		line++;
+	}
+	return line;
 }
 
 const char *lyrics_words(const char *text, bool strip_prefix) {
@@ -474,5 +484,12 @@ const char *lyrics_text_at(const lyrics_t *lyrics, int32_t ms, bool strip_prefix
 		return NULL;
 	}
 	int line = lyrics_line_at(lyrics, ms);
-	return line < 0 ? "" : lyrics_words(lyrics->lines[line].text, strip_prefix);
+	if (line < 0) {
+		return "";
+	}
+	const char *words = "";
+	for (int last = lyrics_line_last(lyrics, line); line <= last && !words[0]; line++) {
+		words = lyrics_words(lyrics->lines[line].text, strip_prefix);
+	}
+	return words;
 }

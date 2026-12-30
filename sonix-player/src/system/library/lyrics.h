@@ -18,7 +18,8 @@
 // UTF-16 with a BOM, or Latin-1.
 
 typedef struct {
-	int32_t ms;		  // when the line is sung, -1 when the lyrics are not timed
+	int32_t ms;		  // when the line is sung, below zero when [offset:] puts it before
+					  // the start; -1 when the lyrics are not timed
 	const char *text; // may be empty: a pause between verses
 } lyrics_line_t;
 
@@ -41,10 +42,13 @@ bool lyrics_beside(const char *path, const char *title);
 void lyrics_free(lyrics_t *lyrics);
 
 // The line being sung at `ms` into the track: the last one whose time has
-// come. -1 before the first line, and for untimed lyrics.
+// come. -1 before the first line, and for untimed lyrics. Lyrics in two
+// languages give both lines the same time: this is the first of them, and
+// lyrics_line_last() the last.
 int lyrics_line_at(const lyrics_t *lyrics, int32_t ms);
+int lyrics_line_last(const lyrics_t *lyrics, int line);
 
-// Its words: "" before the first line and in a pause between verses, NULL for
+// Its words, the first of its lines that has any: "" before the first line and in a pause between verses, NULL for
 // lyrics that are not timed. `strip_prefix` takes the singer's "v1:" off.
 const char *lyrics_text_at(const lyrics_t *lyrics, int32_t ms, bool strip_prefix);
 const char *lyrics_words(const char *text, bool strip_prefix);
