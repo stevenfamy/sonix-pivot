@@ -134,6 +134,13 @@ void audio_set_fade(bool enabled, int seconds);
 // started; the end may be corrected while it plays.
 void audio_set_fade_join(bool in, bool out);
 
+// The sleep timer: the sound goes down over the 20 seconds before `ms` on
+// CLOCK_MONOTONIC and stays down, whatever track is playing by then; 0 is
+// never. The volume is not touched, and bit-perfect gives way for those
+// seconds. A DSD stream cannot be scaled and stays as it is. A pause that has
+// taken effect clears it.
+void audio_set_silence_at(long long ms);
+
 void audio_resume();
 
 void audio_stop();

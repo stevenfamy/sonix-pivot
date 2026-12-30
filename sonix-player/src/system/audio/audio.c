@@ -496,6 +496,42 @@ static void fade_apply_s32(int32_t *samples, int count, int gain) {
 		samples[i] = (int32_t)(((int64_t)samples[i] * gain) >> 10);
 	}
 }
+
+// When the sleep timer wants silence (audio_set_silence_at), 0 for never. Under
+// audio_mutex: 64 bits are two loads on the device.
+static long long silence_at_ms;
+
+void audio_set_silence_at(long long ms) {
+	pthread_mutex_lock(&audio_mutex);
+	silence_at_ms = ms;
+	pthread_mutex_unlock(&audio_mutex);
+}
+
+// What is written now is heard once the queue ahead of it has played, most of a
+// second later, and a pause throws that queue away: the ramp ends this much
+// early, or the pause would still cut into sound.
+#define SILENCE_LEAD_MS 1000
+
+// The gain for the buffer about to be written: the ends of the track and the
+// sleep timer, on top of each other.
+static int buffer_gain_q10(double pos_secs, double total_secs, bool pure) {
+	int gain = 1024;
+	if (fade_enabled && !pure) {
+		gain = fade_gain_q10(pos_secs, total_secs, fade_secs, fade_join_in, fade_join_out);
+	}
+
+	pthread_mutex_lock(&audio_mutex);
+	long long at = silence_at_ms;
+	pthread_mutex_unlock(&audio_mutex);
+	if (at) {
+		struct timespec ts;
+		clock_gettime(CLOCK_MONOTONIC, &ts);
+		long long now = (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000; // log_ms() is 32 bits on the device
+		gain = gain * silence_gain_q10(at, now + SILENCE_LEAD_MS) >> 10;
+	}
+	return gain;
+}
+
 static bool stop_thread = false;
 
 static double seek_target_secs = -1.0;
@@ -2803,6 +2839,7 @@ static void play_wav_file(const char *filepath) {
 			if (entering) {
 				is_paused = true;
 				playback_status = AUDIO_STATUS_PAUSED;
+				silence_at_ms = 0; // not before: a buffer could still get out at full level
 			}
 			pthread_mutex_unlock(&audio_mutex);
 
@@ -3039,9 +3076,8 @@ static void play_wav_file(const char *filepath) {
 		}
 
 		snd_pcm_uframes_t frames_to_write = (snd_pcm_uframes_t)frames_read;
-		if (fade_enabled && !pure_now()) {
-			int gain = fade_gain_q10((double)bytes_played / bytes_per_sec, (double)info.data_size / bytes_per_sec, fade_secs,
-									 fade_join_in, fade_join_out);
+		int gain = buffer_gain_q10((double)bytes_played / bytes_per_sec, (double)info.data_size / bytes_per_sec, pure_now());
+		if (gain < 1024) {
 			int samples = (int)frames_to_write * info.channels;
 			if (info.out_bits == 32) {
 				fade_apply_s32((int32_t *)buffer, samples, gain);
@@ -3496,6 +3532,7 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 			if (entering) {
 				is_paused = true;
 				playback_status = AUDIO_STATUS_PAUSED;
+				silence_at_ms = 0; // not before: a buffer could still get out at full level
 			}
 			pthread_mutex_unlock(&audio_mutex);
 
@@ -3813,9 +3850,10 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 		}
 
 		// The fade is a gain, so it is one more thing a DoP stream cannot have.
-		if (fade_enabled && !passthrough && !pure_now()) {
-			int gain = fade_gain_q10((double)bytes_played / bytes_per_sec, (double)total_frames / sample_rate, fade_secs,
-									 fade_join_in, fade_join_out);
+		int gain = passthrough ? 1024
+							   : buffer_gain_q10((double)bytes_played / bytes_per_sec, (double)total_frames / sample_rate,
+												 pure_now());
+		if (gain < 1024) {
 			int samples = (int)frames_read * channels;
 			if (out_bits == 32) {
 				fade_apply_s32((int32_t *)buffer, samples, gain);

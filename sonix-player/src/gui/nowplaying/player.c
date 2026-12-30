@@ -507,6 +507,13 @@ static void apply_playback_status(audio_status_t status) {
 	// told without being told twice. It is also the one place that knows what
 	// is playing well enough to say which of the three it belongs to.
 	sleeptimer_note_playing(playing ? sleeptimer_kind_playing() : SLEEPTIMER_COUNT);
+	// Music goes quiet before its timer stops it; a book or an episode is
+	// listened to until the last word. Said again at every poll, so a timer
+	// called off or set anew brings the sound back. Not on a pause: the engine
+	// drops it itself once the pause has taken effect.
+	if (status != AUDIO_STATUS_PAUSED) {
+		audio_set_silence_at(sleeptimer_ends_at(SLEEPTIMER_MUSIC));
+	}
 	if (sleep_timer) {
 		if (sleeptimer_any_running()) {
 			lv_timer_resume(sleep_timer);

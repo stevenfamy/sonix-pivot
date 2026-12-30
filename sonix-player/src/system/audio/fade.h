@@ -26,4 +26,16 @@ static inline int fade_gain_q10(double pos_secs, double total_secs, int fade_sec
 	return gain < 0 ? 0 : gain;
 }
 
+#define SILENCE_RAMP_MS 20000
+
+// 0..1024 at `now_ms`, for a sound that has to be gone by `at_ms` (both on the
+// same clock, an `at_ms` of 0 for never) and stays gone after it.
+static inline int silence_gain_q10(long long at_ms, long long now_ms) {
+	long long left = at_ms - now_ms;
+	if (at_ms == 0 || left >= SILENCE_RAMP_MS) {
+		return 1024;
+	}
+	return left > 0 ? (int)(left * 1024 / SILENCE_RAMP_MS) : 0;
+}
+
 #endif /* FADE_H */

@@ -66,4 +66,8 @@ bool sleeptimer_expired(sleeptimer_kind_t kind);
 // What is left of that stretch, in seconds, or 0 when it is not counting.
 int sleeptimer_remaining(sleeptimer_kind_t kind);
 
+// When that stretch runs out, in milliseconds on CLOCK_MONOTONIC, or 0 when it
+// is not counting.
+long long sleeptimer_ends_at(sleeptimer_kind_t kind);
+
 #endif /* SLEEPTIMER_H */

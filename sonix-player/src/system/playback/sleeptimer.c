@@ -172,3 +172,7 @@ int sleeptimer_remaining(sleeptimer_kind_t kind) {
 	}
 	return (int)((timers[kind].remaining_ms + 999) / 1000);
 }
+
+long long sleeptimer_ends_at(sleeptimer_kind_t kind) {
+	return sleeptimer_running(kind) ? timers[kind].last_ms + timers[kind].remaining_ms : 0;
+}

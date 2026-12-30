@@ -1,4 +1,4 @@
-// How loud a buffer is at the ends of a track.
+// How loud a buffer is at the ends of a track, and before the sleep timer.
 #include <assert.h>
 #include <stdio.h>
 
@@ -24,6 +24,15 @@ int main(void) {
 	// In the middle of the record.
 	assert(fade_gain_q10(0, 100, 4, true, true) == 1024);
 	assert(fade_gain_q10(100, 100, 4, true, true) == 1024);
+
+	// The sleep timer, due at 100000 ms: down over the 20 s before it.
+	assert(silence_gain_q10(0, 100000) == 1024); // no timer
+	assert(silence_gain_q10(100000, 0) == 1024);
+	assert(silence_gain_q10(100000, 80000) == 1024);
+	assert(silence_gain_q10(100000, 90000) == 512);
+	assert(silence_gain_q10(100000, 100000) == 0);
+	assert(silence_gain_q10(100000, 105000) == 0); // a late tick: still nothing to hear
+	assert(silence_gain_q10(3000000000LL, 2999990000LL) == 512); // a player up for a month
 
 	puts("fade ok");
 	return 0;
