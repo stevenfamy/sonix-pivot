@@ -711,6 +711,7 @@ static void build_password_page(gui_config_t *cfg) {
 
 	password_eye_icon = lv_image_create(password_eye_btn);
 	lv_obj_add_style(password_eye_icon, &theme_style_icon, 0);
+	lv_obj_set_style_image_recolor(password_eye_icon, lv_color_black(), 0); // on the white field
 	lv_obj_set_style_image_opa(password_eye_icon, LV_OPA_70, 0);
 	lv_obj_center(password_eye_icon);
 	password_eye_refresh();

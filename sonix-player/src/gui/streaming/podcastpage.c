@@ -2300,6 +2300,7 @@ static void build_search_page(gui_config_t *cfg) {
 	lv_obj_t *search_clear_icon = lv_image_create(search_clear_btn);
 	lv_image_set_src(search_clear_icon, &icon_clear);
 	lv_obj_add_style(search_clear_icon, &theme_style_icon, 0);
+	lv_obj_set_style_image_recolor(search_clear_icon, lv_color_black(), 0); // on the white field
 	lv_obj_set_style_image_opa(search_clear_icon, LV_OPA_70, 0);
 	lv_obj_center(search_clear_icon);
 

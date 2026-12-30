@@ -263,6 +263,7 @@ static void build_login(gui_config_t *cfg) {
 
 	password_eye_icon = lv_image_create(eye);
 	lv_obj_add_style(password_eye_icon, &theme_style_icon, 0);
+	lv_obj_set_style_image_recolor(password_eye_icon, lv_color_black(), 0); // on the white field
 	lv_image_set_src(password_eye_icon, &icon_eye);
 	lv_obj_center(password_eye_icon);
 

@@ -20,8 +20,9 @@
 
 // ---------------------------------------------------------------------------
 // The keyboard, built by hand out of real buttons: the stock LVGL keyboard
-// could neither carry icon keys nor follow the theme. Shift and the accept
-// key wear the accent; 123 swaps the letter caps for digits and symbols.
+// could neither carry icon keys nor follow the theme. The letters stand bare on
+// black, the control keys on dark blocks; the accept key and an active shift wear
+// the accent; 123 swaps the letter caps for digits and symbols.
 //
 // One instance per page that needs one. The only per-page differences are the
 // textarea being typed into and what the accent key does.
@@ -148,15 +149,12 @@ struct keyboard_s {
 	lv_obj_t *shift_btn;
 	lv_obj_t *shift_icon;
 	lv_obj_t *mode_label; // "123" / "abc"
-	lv_obj_t *accept_btn;
 
-	// The T9 panel: the nine letter keys, its own shift and accept keys (the
-	// theme repaints both), and the multitap state.
+	// The T9 panel: the nine letter keys, its own shift key, and the multitap state.
 	lv_obj_t *t9_label[KB_T9_KEYS];
 	lv_obj_t *t9_mode_label;  // the mode-switch key: "123" / "abc"
 	lv_obj_t *t9_shift_btn;
 	lv_obj_t *t9_shift_icon;
-	lv_obj_t *t9_accept_btn;
 	key_ref_t t9_refs[KB_T9_MAX_KEYS];
 	int t9_last_key; // -1 = no pending character
 	int t9_tap;		 // position in the key's cycle
@@ -196,14 +194,13 @@ struct keyboard_s {
 	lv_obj_t *kpad;
 	lv_obj_t *kp_label[KB_KP_KEYS];
 	lv_obj_t *kp_jp_label;
-	lv_obj_t *kp_accept_btn;
 	bool kana_overflow; // a letter did not fit in the field (max length) while it was being written
 
 	// The Japanese parts (mode key, kana pad, candidate strip) are built the first
 	// time the layout is Japanese (kb_japanese_ensure), so that a keyboard that never
 	// types Japanese does not carry their objects. What building them needs is kept.
 	bool jp_built;
-	int jp_width, jp_height, jp_row_h, jp_key_w;
+	int width, height, row_h;
 	lv_obj_t *qwerty_row4;
 	const lv_image_dsc_t *accept_icon;
 	const char *accept_text;
@@ -243,33 +240,58 @@ struct keyboard_s {
 	struct keyboard_s *next; // the chain below
 };
 
-// Every live keyboard, chained, so one theme-refresh callback can repaint them
-// all (theme_register_refresh carries no user pointer). A list rather than an
-// array: there is no number of keyboards at which silently dropping one is the
-// right answer.
+// Every live keyboard, chained, so that a change of the keyboard settings reaches
+// them all. A list rather than an array: there is no number of keyboards at which
+// silently dropping one is the right answer.
 static keyboard_t *kb_list;
-static bool refresh_registered;
 
-// Every textarea whose caret has been styled. The colour is the accent, and
-// the accent changes at runtime (Appearance > Accent colour), so the fields
-// have to be reachable when it does -- LVGL repaints styles it owns, but this
-// caret is a set of local style properties on each field.
-#define KB_MAX_CARETS 12
-static lv_obj_t *caret_fields[KB_MAX_CARETS];
-static int caret_field_count;
+// The look of every text field and of its caret, which are shared because they
+// wear the accent: it changes at runtime (Appearance > Accent colour), and a
+// colour set on each field would stay what it was when the field was built.
+static lv_style_t field_style;
+static lv_style_t hint_style;
+static lv_style_t caret_style;
 
-static void kb_refresh_theme(void);
+// A key fills its whole cell to the touch, so that no tap falls between two, and
+// draws its block this much smaller on every side.
+#define KB_KEY_INSET 3
+static lv_style_t key_inset;
 
-static void kb_register_refresh(void) {
-	if (!refresh_registered) {
-		refresh_registered = true;
-		theme_register_refresh(kb_refresh_theme);
-	}
+#define KB_CARET_WIDTH 3
+
+static void kb_refresh_theme(void) {
+	lv_style_set_border_color(&field_style, theme()->accent);
+	lv_style_set_border_color(&caret_style, theme()->accent);
 }
 
-// The tray the keys sit on: darker than the keys.
-static lv_color_t kb_tray_color(void) {
-	return lv_color_make(22, 22, 22);
+static void kb_styles_init(void) {
+	static bool done;
+	if (done) {
+		return;
+	}
+	done = true;
+	lv_style_init(&key_inset);
+	lv_style_set_transform_width(&key_inset, -KB_KEY_INSET);
+	lv_style_set_transform_height(&key_inset, -KB_KEY_INSET);
+
+	lv_style_init(&field_style);
+	lv_style_set_bg_color(&field_style, lv_color_white());
+	lv_style_set_bg_opa(&field_style, LV_OPA_COVER);
+	lv_style_set_text_color(&field_style, lv_color_black());
+	lv_style_init(&hint_style);
+	lv_style_set_text_color(&hint_style, lv_color_hex(0x767676));
+	lv_style_set_text_font(&hint_style, fonts_metro_line()); // also in a password, whose bullets have another
+
+	// The caret is the left border of the CURSOR part, not a block: three pixels
+	// of accent, like a system text field's cursor.
+	lv_style_init(&caret_style);
+	lv_style_set_bg_opa(&caret_style, LV_OPA_TRANSP);
+	lv_style_set_border_side(&caret_style, LV_BORDER_SIDE_LEFT);
+	lv_style_set_border_opa(&caret_style, LV_OPA_COVER);
+	lv_style_set_border_width(&caret_style, KB_CARET_WIDTH);
+
+	kb_refresh_theme();
+	theme_register_refresh(kb_refresh_theme);
 }
 
 // ---------------------------------------------------------------------------
@@ -670,6 +692,13 @@ static void kb_layouts_cb(lv_event_t *e) {
 	}
 }
 
+// Shift wears the caps-lock icon while caps lock is on (set by a fast double tap),
+// and the accent while it is active.
+static void kb_shift_paint(lv_obj_t *key, lv_obj_t *icon, bool caps, bool active) {
+	lv_image_set_src(icon, caps ? &icon_caps_lock : &icon_shift);
+	lv_obj_set_state(key, LV_STATE_CHECKED, active);
+}
+
 // Repaints the letter caps and the shift key for the current mode.
 static void kb_refresh_caps(keyboard_t *kb) {
 	kb_show_panel(kb);
@@ -692,19 +721,7 @@ static void kb_refresh_caps(keyboard_t *kb) {
 		lv_label_set_text(kb->kp_jp_label, jp_cap);
 	}
 
-	// Shift wears the caps-lock icon while caps lock is on (set by a fast
-	// double tap), on both keyboards.
-	lv_image_set_src(kb->shift_icon, kb->caps ? &icon_caps_lock : &icon_shift);
-	if (kb->symbols ? kb->symbols2 : kb->shift) {
-		lv_obj_set_style_bg_color(kb->shift_btn, theme()->accent, 0);
-		lv_obj_set_style_bg_opa(kb->shift_btn, LV_OPA_COVER, 0);
-		lv_obj_set_style_image_recolor(kb->shift_icon, lv_color_white(), 0);
-	} else {
-		lv_obj_remove_local_style_prop(kb->shift_btn, LV_STYLE_BG_COLOR, 0);
-		lv_obj_remove_local_style_prop(kb->shift_btn, LV_STYLE_BG_OPA, 0);
-		lv_obj_set_style_image_recolor(kb->shift_icon, theme()->text_primary, 0);
-	}
-	lv_obj_set_style_image_recolor_opa(kb->shift_icon, LV_OPA_COVER, 0);
+	kb_shift_paint(kb->shift_btn, kb->shift_icon, kb->caps, kb->symbols ? kb->symbols2 : kb->shift);
 
 	// The T9 caps, from the current mode's table: in letter mode the case
 	// follows shift, in number mode the digit sits above its share of symbols.
@@ -741,18 +758,8 @@ static void kb_refresh_caps(keyboard_t *kb) {
 		lv_label_set_text(kb->t9_mode_label, kb->t9_numbers ? "abc" : "123");
 	}
 	if (kb->t9_shift_btn && kb->t9_shift_icon) {
-		lv_image_set_src(kb->t9_shift_icon, kb->caps ? &icon_caps_lock : &icon_shift);
 		// In number mode shift turns to the second symbol set; the 0 is on 9.
-		if (kb->t9_numbers ? kb->symbols2 : kb->shift) {
-			lv_obj_set_style_bg_color(kb->t9_shift_btn, theme()->accent, 0);
-			lv_obj_set_style_bg_opa(kb->t9_shift_btn, LV_OPA_COVER, 0);
-			lv_obj_set_style_image_recolor(kb->t9_shift_icon, lv_color_white(), 0);
-		} else {
-			lv_obj_remove_local_style_prop(kb->t9_shift_btn, LV_STYLE_BG_COLOR, 0);
-			lv_obj_remove_local_style_prop(kb->t9_shift_btn, LV_STYLE_BG_OPA, 0);
-			lv_obj_set_style_image_recolor(kb->t9_shift_icon, theme()->text_primary, 0);
-		}
-		lv_obj_set_style_image_recolor_opa(kb->t9_shift_icon, LV_OPA_COVER, 0);
+		kb_shift_paint(kb->t9_shift_btn, kb->t9_shift_icon, kb->caps, kb->t9_numbers ? kb->symbols2 : kb->shift);
 	}
 
 	// Every change of mode, layout or field passes through here, and the strip
@@ -1068,6 +1075,8 @@ static void kb_accept_flush_cb(lv_event_t *e) {
 // the key preview
 // ---------------------------------------------------------------------------
 
+#define KB_BUBBLE 72
+
 static void kb_preview_hide(keyboard_t *kb) {
 	if (kb->preview) {
 		lv_obj_set_hidden(kb->preview, true);
@@ -1096,14 +1105,14 @@ static void kb_preview_show(keyboard_t *kb, lv_obj_t *key, const char *text) {
 	lv_obj_get_coords(kb->host, &host_coords);
 
 	int x = (coords.x1 + coords.x2) / 2 - w / 2 - host_coords.x1;
-	int right_limit = lv_obj_get_width(kb->host) - w - 2;
+	int right_limit = lv_obj_get_width(kb->host) - w;
 	if (x > right_limit) {
 		x = right_limit;
 	}
-	if (x < 2) {
-		x = 2;
+	if (x < 0) {
+		x = 0;
 	}
-	lv_obj_set_pos(kb->preview, x, coords.y1 - host_coords.y1 - h - 6);
+	lv_obj_set_pos(kb->preview, x, coords.y1 - host_coords.y1 - h);
 }
 
 static void kb_preview_cb(lv_event_t *e) {
@@ -1133,6 +1142,7 @@ static void kb_preview_cb(lv_event_t *e) {
 // ---------------------------------------------------------------------------
 
 #define KB_VARIANT_PAD 6
+#define KB_VARIANT_W 41 // the nine of a letter that has them all fit the page
 
 // The key the strip was opened from. While it is open a slide along the strip
 // must not scroll whatever page holds the keyboard.
@@ -1231,7 +1241,7 @@ static void kb_variants_open(keyboard_t *kb, lv_obj_t *key, const char *cap) {
 	if (x < 2) {
 		x = 2;
 	}
-	lv_obj_set_pos(kb->variants, x, coords.y1 - host_coords.y1 - h - 6);
+	lv_obj_set_pos(kb->variants, x, coords.y1 - host_coords.y1 - h);
 	lv_obj_update_layout(kb->variants);
 
 	kb->variant_sel = kb_variant_at(kb, (coords.x1 + coords.x2) / 2);
@@ -1287,46 +1297,59 @@ static void kb_variants_cb(lv_event_t *e) {
 // construction
 // ---------------------------------------------------------------------------
 
+// Shift, delete and the Japanese mode key; and "123" and the accept key.
+#define KB_SIDE_KEY_W 64
+#define KB_WIDE_KEY_W 96
+
 static lv_obj_t *kb_make_row(lv_obj_t *parent, int height) {
 	lv_obj_t *row = lv_obj_create(parent);
+	lv_obj_remove_style_all(row);
 	lv_obj_set_size(row, lv_pct(100), height);
-	lv_obj_set_style_bg_opa(row, 0, 0);
-	lv_obj_set_style_border_width(row, 0, 0);
-	lv_obj_set_style_pad_all(row, 0, 0);
-	lv_obj_set_style_pad_gap(row, 6, 0);
 	lv_obj_set_scrollable(row, false);
 	lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
 	lv_obj_set_flex_align(row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 	return row;
 }
 
+// One of the panels of the tray, of which one is shown: a column of rows.
+static lv_obj_t *kb_make_panel(lv_obj_t *tray) {
+	lv_obj_t *panel = lv_obj_create(tray);
+	lv_obj_remove_style_all(panel);
+	lv_obj_set_size(panel, lv_pct(100), lv_pct(100));
+	lv_obj_set_scrollable(panel, false);
+	lv_obj_set_flex_flow(panel, LV_FLEX_FLOW_COLUMN);
+	return panel;
+}
+
+// A key that writes: nothing around it but the light under a finger. A width of
+// 0 takes its share of the row.
 static lv_obj_t *kb_make_key(lv_obj_t *row, int width, lv_event_cb_t cb, void *user) {
 	lv_obj_t *btn = lv_btn_create(row);
-	if (width > 0) {
-		lv_obj_set_size(btn, width, lv_pct(100));
-	} else {
-		lv_obj_set_height(btn, lv_pct(100));
-		lv_obj_set_flex_grow(btn, 1);
-	}
-	lv_obj_add_style(btn, &theme_style_card, 0);
+	lv_obj_remove_style_all(btn);
+	lv_obj_set_size(btn, width, lv_pct(100));
+	lv_obj_set_flex_grow(btn, width == 0);
 	lv_obj_add_style(btn, &theme_style_card_pressed, LV_STATE_PRESSED);
-	lv_obj_set_style_radius(btn, 0, 0);
-	lv_obj_set_style_border_width(btn, 0, 0);
-	lv_obj_set_style_shadow_width(btn, 2, 0);
-	lv_obj_set_style_shadow_opa(btn, LV_OPA_20, 0);
-	lv_obj_set_style_shadow_color(btn, lv_color_black(), 0);
-	lv_obj_set_style_shadow_offset_y(btn, 1, 0);
-	lv_obj_set_style_pad_all(btn, 0, 0);
+	lv_obj_add_style(btn, &key_inset, 0);
+	lv_obj_add_style(btn, &key_inset, LV_STATE_PRESSED); // over the pressed style's own 0
 	if (cb) {
 		lv_obj_add_event_cb(btn, cb, LV_EVENT_CLICKED, user);
 	}
 	return btn;
 }
 
-static lv_obj_t *kb_key_label(lv_obj_t *btn) {
+// A key that does something else: a dark block, in the accent while it is checked.
+static lv_obj_t *kb_make_control(lv_obj_t *row, int width, lv_event_cb_t cb, void *user) {
+	lv_obj_t *btn = kb_make_key(row, width, cb, user);
+	lv_obj_add_style(btn, &theme_style_card, 0);
+	lv_obj_add_style(btn, &theme_style_accent_bg, LV_STATE_CHECKED);
+	return btn;
+}
+
+static lv_obj_t *kb_key_label(lv_obj_t *btn, const lv_font_t *font) {
 	lv_obj_t *label = lv_label_create(btn);
 	lv_obj_add_style(label, &theme_style_text, 0);
-	lv_obj_set_style_text_font(label, &font_ui_26, 0);
+	lv_obj_set_style_text_font(label, font, 0);
+	lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
 	lv_obj_center(label);
 	return label;
 }
@@ -1335,9 +1358,32 @@ static lv_obj_t *kb_key_icon(lv_obj_t *btn, const lv_image_dsc_t *glyph) {
 	lv_obj_t *icon = lv_image_create(btn);
 	lv_image_set_src(icon, glyph);
 	lv_obj_add_style(icon, &theme_style_icon, 0);
-	lv_obj_set_style_image_recolor_opa(icon, LV_OPA_COVER, 0);
 	lv_obj_center(icon);
 	return icon;
+}
+
+// Held, delete keeps deleting.
+static void kb_make_delete(keyboard_t *kb, lv_obj_t *row, int width, lv_obj_t **key_out) {
+	lv_obj_t *key = kb_make_control(row, width, kb_delete_cb, kb);
+	kb_key_icon(key, &icon_delete);
+	lv_obj_add_event_cb(key, kb_delete_cb, LV_EVENT_LONG_PRESSED_REPEAT, kb);
+	if (key_out) {
+		*key_out = key;
+	}
+}
+
+// The page's own key, with its picture or its word.
+static void kb_make_accept(keyboard_t *kb, lv_obj_t *row, int width) {
+	lv_obj_t *key = kb_make_control(row, width, kb_accept_flush_cb, kb);
+	lv_obj_add_state(key, LV_STATE_CHECKED);
+	if (kb->on_accept) {
+		lv_obj_add_event_cb(key, kb->on_accept, LV_EVENT_CLICKED, kb->accept_user);
+	}
+	if (kb->accept_icon) {
+		kb_key_icon(key, kb->accept_icon);
+	} else {
+		lv_label_set_text(kb_key_label(key, fonts_metro_line()), tr(kb->accept_text ? kb->accept_text : "ok"));
+	}
 }
 
 // Flick on the kana pad. The finger's way across the key is followed while it
@@ -1410,12 +1456,8 @@ static lv_obj_t *kb_make_kana_key(keyboard_t *kb, lv_obj_t *row, int width, int 
 	lv_obj_add_event_cb(btn, kb_flick_cb, LV_EVENT_PRESSING, &kb->t9_refs[k]);
 	lv_obj_add_event_cb(btn, kb_flick_cb, LV_EVENT_RELEASED, &kb->t9_refs[k]);
 	lv_obj_add_event_cb(btn, kb_flick_cb, LV_EVENT_PRESS_LOST, &kb->t9_refs[k]);
-	kb->kp_label[k] = lv_label_create(btn);
-	lv_obj_add_style(kb->kp_label[k], &theme_style_text, 0);
 	// The punctuation key is as wide as half a key, and carries two marks.
-	lv_obj_set_style_text_font(kb->kp_label[k], k == 9 ? &font_ui_20 : &font_ui_26, 0);
-	lv_obj_set_style_text_align(kb->kp_label[k], LV_TEXT_ALIGN_CENTER, 0);
-	lv_obj_center(kb->kp_label[k]);
+	kb->kp_label[k] = kb_key_label(btn, k == 9 ? &font_ui_20 : fonts_metro_row());
 	if (k == 9) {
 		lv_obj_set_style_translate_x(kb->kp_label[k], KB_PUNCT_SHIFT, 0); // moves the ink, not the layout
 	}
@@ -1430,52 +1472,17 @@ static void kb_attach_preview(lv_obj_t *btn, key_ref_t *ref) {
 	lv_obj_add_event_cb(btn, kb_preview_cb, LV_EVENT_PRESS_LOST, ref);
 }
 
-// The accent bits, the tray and every caret re-read the palette after a
-// theme/colour switch, for every keyboard and every field that exists.
-static void kb_refresh_theme(void) {
-	for (keyboard_t *kb = kb_list; kb; kb = kb->next) {
-		if (kb->accept_btn) {
-			lv_obj_set_style_bg_color(kb->accept_btn, theme()->accent, 0);
-		}
-		if (kb->t9_accept_btn) {
-			lv_obj_set_style_bg_color(kb->t9_accept_btn, theme()->accent, 0);
-		}
-		if (kb->kp_accept_btn) {
-			lv_obj_set_style_bg_color(kb->kp_accept_btn, theme()->accent, 0);
-		}
-		if (kb->tray) {
-			lv_obj_set_style_bg_color(kb->tray, kb_tray_color(), 0);
-			lv_obj_set_style_bg_opa(kb->tray, LV_OPA_COVER, 0);
-		}
-		if (kb->cand_bar) {
-			lv_obj_set_style_bg_color(kb->cand_bar, kb_tray_color(), 0);
-		}
-		kb_refresh_caps(kb);
-	}
-
-	for (int i = 0; i < caret_field_count; i++) {
-		keyboard_style_caret(caret_fields[i]);
-	}
-}
-
 // The Japanese parts of the keyboard, built the first time its layout is Japanese
 // (kb_japanese_ensure): the mode key on the QWERTY rows, the kana pad of the tray
 // and the candidate strip above it. A keyboard that never types Japanese does not
 // carry them.
 static void kb_build_japanese(keyboard_t *kb) {
-	int width = kb->jp_width;
-	int height = kb->jp_height;
-	int row_h = kb->jp_row_h;
-	int key_w = kb->jp_key_w;
-	lv_obj_t *parent = kb->host;
-	const lv_image_dsc_t *accept_icon = kb->accept_icon;
-	const char *accept_text = kb->accept_text;
-	lv_event_cb_t on_accept = kb->on_accept;
-	void *user = kb->accept_user;
+	int width = kb->width;
+	int row_h = kb->row_h;
 
 	// The mode key sits right after "123": hiragana / katakana / Latin.
-	kb->jp_btn = kb_make_key(kb->qwerty_row4, key_w + 14, kb_jp_mode_cb, kb);
-	kb->jp_label = kb_key_label(kb->jp_btn);
+	kb->jp_btn = kb_make_control(kb->qwerty_row4, KB_SIDE_KEY_W, kb_jp_mode_cb, kb);
+	kb->jp_label = kb_key_label(kb->jp_btn, fonts_metro_line());
 	lv_obj_move_to_index(kb->jp_btn, 1);
 
 	// --- the Japanese kana pad ---
@@ -1491,45 +1498,33 @@ static void kb_build_japanese(keyboard_t *kb) {
 	// is the dakuten / handakuten / small-kana key, and the punctuation key holds the
 	// comma, the full stop and a few more). The mode key steps through hiragana,
 	// katakana and Latin; Latin is typed on the QWERTY (kb_show_panel).
-	kb->kpad = lv_obj_create(kb->tray);
-	lv_obj_set_size(kb->kpad, lv_pct(100), lv_pct(100));
-	lv_obj_set_style_bg_opa(kb->kpad, 0, 0);
-	lv_obj_set_style_border_width(kb->kpad, 0, 0);
-	lv_obj_set_style_pad_all(kb->kpad, 0, 0);
-	lv_obj_set_style_pad_gap(kb->kpad, 7, 0);
-	lv_obj_set_scrollable(kb->kpad, false);
-	lv_obj_set_flex_flow(kb->kpad, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_flex_align(kb->kpad, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	kb->kpad = kb_make_panel(kb->tray);
 
-	int kp_w = (width - 16 - 3 * 6) / 4;
-	int kp_half = (kp_w - 6) / 2;
+	int kp_w = width / 4;
+	int kp_half = kp_w / 2;
 	for (int r = 0; r < 3; r++) {
 		lv_obj_t *prow = kb_make_row(kb->kpad, row_h);
 		for (int c = 0; c < 3; c++) {
 			kb_make_kana_key(kb, prow, kp_w, r * 3 + c);
 		}
 		if (r == 0) {
-			lv_obj_t *del = kb_make_key(prow, kp_w, kb_delete_cb, kb);
-			kb_key_icon(del, &icon_delete);
-			lv_obj_add_event_cb(del, kb_delete_cb, LV_EVENT_LONG_PRESSED_REPEAT, kb);
+			kb_make_delete(kb, prow, kp_w, NULL);
 		} else if (r == 1) {
 			// Letters <-> numbers, the same key as the T9 panel's; held, it offers the layouts.
-			lv_obj_t *mode = kb_make_key(prow, kp_w, kb_t9_mode_cb, kb);
-			lv_label_set_text(kb_key_label(mode), "123");
+			lv_obj_t *mode = kb_make_control(prow, kp_w, kb_t9_mode_cb, kb);
+			lv_label_set_text(kb_key_label(mode, fonts_metro_line()), "123");
 			lv_obj_add_event_cb(mode, kb_layouts_cb, LV_EVENT_LONG_PRESSED, kb);
 		} else {
-			lv_obj_t *space = kb_make_key(prow, kp_w, kb_t9_space_cb, kb);
-			lv_label_set_text(kb_key_label(space), "\xe7\xa9\xba\xe7\x99\xbd"); // the word for "space", as on a Japanese phone
+			lv_obj_t *space = kb_make_control(prow, kp_w, kb_t9_space_cb, kb);
+			lv_label_set_text(kb_key_label(space, fonts_metro_line()), "\xe7\xa9\xba\xe7\x99\xbd"); // the word for "space", as on a Japanese phone
 		}
 	}
 	lv_obj_t *prow4 = kb_make_row(kb->kpad, row_h);
 	// The voiced / half-voiced / small form of the kana before the caret.
 	lv_obj_t *mark = kb_make_key(prow4, kp_w, kb_t9_mark_cb, kb);
 	lv_obj_t *mark_row = lv_obj_create(mark);
+	lv_obj_remove_style_all(mark_row);
 	lv_obj_set_size(mark_row, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-	lv_obj_set_style_bg_opa(mark_row, 0, 0);
-	lv_obj_set_style_border_width(mark_row, 0, 0);
-	lv_obj_set_style_pad_all(mark_row, 0, 0);
 	lv_obj_set_scrollable(mark_row, false);
 	lv_obj_set_clickable(mark_row, false); // the press belongs to the key
 	lv_obj_set_flex_flow(mark_row, LV_FLEX_FLOW_ROW);
@@ -1550,62 +1545,40 @@ static void kb_build_japanese(keyboard_t *kb) {
 		}
 	}
 	kb_make_kana_key(kb, prow4, kp_w, 11); // the wa row
-	lv_obj_t *kp_jp = kb_make_key(prow4, kp_half, kb_jp_mode_cb, kb);
-	kb->kp_jp_label = kb_key_label(kp_jp);
+	lv_obj_t *kp_jp = kb_make_control(prow4, kp_half, kb_jp_mode_cb, kb);
+	kb->kp_jp_label = kb_key_label(kp_jp, fonts_metro_line());
 	kb_make_kana_key(kb, prow4, kp_half, 9); // the punctuation
-	kb->kp_accept_btn = kb_make_key(prow4, kp_w, NULL, NULL);
-	lv_obj_add_event_cb(kb->kp_accept_btn, kb_accept_flush_cb, LV_EVENT_CLICKED, kb);
-	if (on_accept) {
-		lv_obj_add_event_cb(kb->kp_accept_btn, on_accept, LV_EVENT_CLICKED, user);
-	}
-	lv_obj_set_style_bg_color(kb->kp_accept_btn, theme()->accent, 0);
-	if (accept_icon) {
-		lv_obj_t *glyph = kb_key_icon(kb->kp_accept_btn, accept_icon);
-		lv_obj_set_style_image_recolor(glyph, lv_color_white(), 0);
-	} else {
-		lv_obj_t *label = kb_key_label(kb->kp_accept_btn);
-		lv_label_set_text(label, tr(accept_text ? accept_text : "ok"));
-		lv_obj_set_style_text_color(label, lv_color_white(), 0);
-	}
+	kb_make_accept(kb, prow4, kp_w);
 
 	// The kanji candidates: a strip standing on the tray, in the host page like
 	// the bubble so the keys keep their size. The candidates are buttons as wide
 	// as their text, in a row that scrolls sideways when they do not all fit; the
 	// key that turns the page stays at the right end, out of the row.
-	kb->cand_bar = lv_obj_create(parent);
+	kb->cand_bar = lv_obj_create(kb->host);
+	lv_obj_remove_style_all(kb->cand_bar);
 	lv_obj_set_size(kb->cand_bar, width, row_h);
-	lv_obj_align(kb->cand_bar, LV_ALIGN_BOTTOM_MID, 0, -height);
-	lv_obj_set_style_bg_color(kb->cand_bar, kb_tray_color(), 0);
+	lv_obj_align(kb->cand_bar, LV_ALIGN_BOTTOM_MID, 0, -kb->height);
+	lv_obj_set_style_bg_color(kb->cand_bar, lv_color_black(), 0);
 	lv_obj_set_style_bg_opa(kb->cand_bar, LV_OPA_COVER, 0);
-	lv_obj_set_style_border_width(kb->cand_bar, 0, 0);
-	lv_obj_set_style_radius(kb->cand_bar, 0, 0);
-	lv_obj_set_style_pad_all(kb->cand_bar, 6, 0);
 	lv_obj_set_scrollable(kb->cand_bar, false);
 
-	int next_w = key_w + 14;
-	kb->cand_next = kb_make_key(kb->cand_bar, next_w, kb_cand_next_cb, kb);
+	kb->cand_next = kb_make_control(kb->cand_bar, KB_SIDE_KEY_W, kb_cand_next_cb, kb);
 	lv_obj_align(kb->cand_next, LV_ALIGN_RIGHT_MID, 0, 0);
-	lv_label_set_text(kb_key_label(kb->cand_next), ">");
+	lv_label_set_text(kb_key_label(kb->cand_next, fonts_metro_line()), ">");
 
 	kb->cand_list = lv_obj_create(kb->cand_bar);
-	lv_obj_set_size(kb->cand_list, width - 12 - next_w - 6, lv_pct(100));
-	lv_obj_align(kb->cand_list, LV_ALIGN_LEFT_MID, 0, 0);
-	lv_obj_set_style_bg_opa(kb->cand_list, 0, 0);
-	lv_obj_set_style_border_width(kb->cand_list, 0, 0);
-	lv_obj_set_style_pad_all(kb->cand_list, 0, 0);
-	lv_obj_set_style_pad_gap(kb->cand_list, 6, 0);
+	lv_obj_remove_style_all(kb->cand_list);
+	lv_obj_set_size(kb->cand_list, width - KB_SIDE_KEY_W, lv_pct(100));
 	lv_obj_set_flex_flow(kb->cand_list, LV_FLEX_FLOW_ROW);
-	lv_obj_set_flex_align(kb->cand_list, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 	lv_obj_set_scroll_dir(kb->cand_list, LV_DIR_HOR);
 	lv_obj_set_scrollbar_mode(kb->cand_list, LV_SCROLLBAR_MODE_OFF);
 	for (int i = 0; i < KB_CAND_PAGE; i++) {
 		kb->cand_refs[i].kb = kb;
 		kb->cand_refs[i].index = i;
-		kb->cand_btn[i] = kb_make_key(kb->cand_list, key_w, kb_cand_cb, &kb->cand_refs[i]);
-		lv_obj_set_width(kb->cand_btn[i], LV_SIZE_CONTENT);
-		lv_obj_set_style_min_width(kb->cand_btn[i], key_w, 0);
-		lv_obj_set_style_pad_hor(kb->cand_btn[i], 14, 0);
-		kb->cand_label[i] = kb_key_label(kb->cand_btn[i]);
+		kb->cand_btn[i] = kb_make_key(kb->cand_list, LV_SIZE_CONTENT, kb_cand_cb, &kb->cand_refs[i]);
+		lv_obj_set_style_min_width(kb->cand_btn[i], width / 10, 0);
+		lv_obj_set_style_pad_hor(kb->cand_btn[i], 17, 0);
+		kb->cand_label[i] = kb_key_label(kb->cand_btn[i], fonts_metro_row());
 	}
 	kb_cand_hide(kb);
 	kb->jp_built = true;
@@ -1625,47 +1598,32 @@ keyboard_t *keyboard_create(lv_obj_t *parent, int width, int height, lv_obj_t *f
 	if (!kb) {
 		return NULL;
 	}
+	kb_styles_init();
 	kb->field = field;
 	kb->host = parent;
 	kb->jp_mode = KB_JP_DEFAULT_MODE;
-	kb->jp_width = width;
-	kb->jp_height = height;
+	kb->width = width;
+	kb->height = height;
+	kb->row_h = height / 4;
 	kb->accept_icon = accept_icon;
 	kb->accept_text = accept_text;
 	kb->on_accept = on_accept;
 	kb->accept_user = user;
 
 	kb->tray = lv_obj_create(parent);
+	lv_obj_remove_style_all(kb->tray);
 	lv_obj_set_size(kb->tray, width, height);
 	lv_obj_align(kb->tray, LV_ALIGN_BOTTOM_MID, 0, 0);
-	lv_obj_set_style_bg_color(kb->tray, kb_tray_color(), 0);
+	lv_obj_set_style_bg_color(kb->tray, lv_color_black(), 0);
 	lv_obj_set_style_bg_opa(kb->tray, LV_OPA_COVER, 0);
-	lv_obj_set_style_border_width(kb->tray, 0, 0);
-	lv_obj_set_style_radius(kb->tray, 0, 0);
-	lv_obj_set_style_pad_all(kb->tray, 8, 0);
-	lv_obj_set_style_pad_gap(kb->tray, 7, 0);
 	lv_obj_set_scrollable(kb->tray, false);
-	lv_obj_set_flex_flow(kb->tray, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_flex_align(kb->tray, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
-	int row_h = (height - 16 - 3 * 7) / 4;
-	int key_w = (width - 16 - 9 * 6) / 10;
-	kb->jp_row_h = row_h;
-	kb->jp_key_w = key_w;
-	int index = 0;
+	int row_h = kb->row_h;
 
-	// The two panels, stacked inside the tray: QWERTY and T9. Only one stays
+	// The two panels, one over the other in the tray: QWERTY and T9. Only one is
 	// visible (keyboard_refresh_type), and every keyboard in the player
 	// switches together when the setting changes.
-	kb->qwerty = lv_obj_create(kb->tray);
-	lv_obj_set_size(kb->qwerty, lv_pct(100), lv_pct(100));
-	lv_obj_set_style_bg_opa(kb->qwerty, 0, 0);
-	lv_obj_set_style_border_width(kb->qwerty, 0, 0);
-	lv_obj_set_style_pad_all(kb->qwerty, 0, 0);
-	lv_obj_set_style_pad_gap(kb->qwerty, 7, 0);
-	lv_obj_set_scrollable(kb->qwerty, false);
-	lv_obj_set_flex_flow(kb->qwerty, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_flex_align(kb->qwerty, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	kb->qwerty = kb_make_panel(kb->tray);
 
 	// One key_ref per letter, inside this instance: they live exactly as long
 	// as the keyboard they belong to, and no two keyboards can share them.
@@ -1679,14 +1637,14 @@ keyboard_t *keyboard_create(lv_obj_t *parent, int width, int height, lv_obj_t *f
 	kb->rows[1] = kb_make_row(kb->qwerty, row_h);
 	kb->rows[2] = kb_make_row(kb->qwerty, row_h);
 
-	kb->shift_btn = kb_make_key(kb->rows[2], key_w + 14, kb_shift_cb, kb);
+	kb->shift_btn = kb_make_control(kb->rows[2], KB_SIDE_KEY_W, kb_shift_cb, kb);
 	kb->shift_icon = kb_key_icon(kb->shift_btn, &icon_shift);
 
-	for (index = 0; index < KB_MAX_KEYS; index++) {
+	for (int index = 0; index < KB_MAX_KEYS; index++) {
 		kb->refs[index].kb = kb;
 		kb->refs[index].index = index;
 		kb->letter_btn[index] = kb_make_key(kb->rows[0], 0, kb_letter_cb, &kb->refs[index]);
-		kb->letter_label[index] = kb_key_label(kb->letter_btn[index]);
+		kb->letter_label[index] = kb_key_label(kb->letter_btn[index], fonts_metro_row());
 		kb_attach_preview(kb->letter_btn[index], &kb->refs[index]);
 		lv_obj_add_event_cb(kb->letter_btn[index], kb_variants_cb, LV_EVENT_PRESSED, &kb->refs[index]);
 		lv_obj_add_event_cb(kb->letter_btn[index], kb_variants_cb, LV_EVENT_LONG_PRESSED, &kb->refs[index]);
@@ -1695,91 +1653,44 @@ keyboard_t *keyboard_create(lv_obj_t *parent, int width, int height, lv_obj_t *f
 		lv_obj_add_event_cb(kb->letter_btn[index], kb_variants_cb, LV_EVENT_PRESS_LOST, &kb->refs[index]);
 	}
 
-	kb->delete_btn = kb_make_key(kb->rows[2], key_w + 14, kb_delete_cb, kb);
-	kb_key_icon(kb->delete_btn, &icon_delete);
-	// Holding delete keeps deleting.
-	lv_obj_add_event_cb(kb->delete_btn, kb_delete_cb, LV_EVENT_LONG_PRESSED_REPEAT, kb);
+	kb_make_delete(kb, kb->rows[2], KB_SIDE_KEY_W, &kb->delete_btn);
 
 	lv_obj_t *row4 = kb_make_row(kb->qwerty, row_h);
-	lv_obj_t *mode = kb_make_key(row4, 84, kb_mode_cb, kb);
-	kb->mode_label = kb_key_label(mode);
+	lv_obj_t *mode = kb_make_control(row4, KB_WIDE_KEY_W, kb_mode_cb, kb);
+	kb->mode_label = kb_key_label(mode, fonts_metro_line());
 	// Held rather than tapped, the same key offers the other alphabets in use.
 	lv_obj_add_event_cb(mode, kb_layouts_cb, LV_EVENT_LONG_PRESSED, kb);
 	kb->qwerty_row4 = row4;
-	lv_obj_t *space = kb_make_key(row4, 0, kb_space_cb, kb); // grows
-	kb_key_icon(space, &icon_space);
-	kb->accept_btn = kb_make_key(row4, 84, NULL, NULL);
-	lv_obj_add_event_cb(kb->accept_btn, kb_accept_flush_cb, LV_EVENT_CLICKED, kb);
-	if (on_accept) {
-		lv_obj_add_event_cb(kb->accept_btn, on_accept, LV_EVENT_CLICKED, user);
-	}
-	lv_obj_set_style_bg_color(kb->accept_btn, theme()->accent, 0);
-	if (accept_icon) {
-		lv_obj_t *glyph = kb_key_icon(kb->accept_btn, accept_icon);
-		lv_obj_set_style_image_recolor(glyph, lv_color_white(), 0);
-	} else {
-		lv_obj_t *label = kb_key_label(kb->accept_btn);
-		lv_label_set_text(label, tr(accept_text ? accept_text : "ok"));
-		lv_obj_set_style_text_color(label, lv_color_white(), 0);
-	}
+	kb_make_control(row4, 0, kb_space_cb, kb);
+	kb_make_accept(kb, row4, KB_WIDE_KEY_W);
 
 	// --- the T9 panel ---
 	// Four rows like the QWERTY: 1-2-3 / 4-5-6 / 7-8-9 / mode, shift, space,
 	// delete, accept. In number mode the digit is the first step of its key's
 	// cycle; in letter mode punctuation lives on the 1.
-	kb->t9 = lv_obj_create(kb->tray);
-	lv_obj_set_size(kb->t9, lv_pct(100), lv_pct(100));
-	lv_obj_set_style_bg_opa(kb->t9, 0, 0);
-	lv_obj_set_style_border_width(kb->t9, 0, 0);
-	lv_obj_set_style_pad_all(kb->t9, 0, 0);
-	lv_obj_set_style_pad_gap(kb->t9, 7, 0);
-	lv_obj_set_scrollable(kb->t9, false);
-	lv_obj_set_flex_flow(kb->t9, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_flex_align(kb->t9, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	kb->t9 = kb_make_panel(kb->tray);
 
 	kb->t9_last_key = -1;
-	int t9_key_w = (width - 16 - 2 * 6) / 3;
 	for (int r = 0; r < 3; r++) {
 		lv_obj_t *trow = kb_make_row(kb->t9, row_h);
 		for (int c = 0; c < 3; c++) {
 			int k = r * 3 + c;
 			kb->t9_refs[k].kb = kb;
 			kb->t9_refs[k].index = k;
-			lv_obj_t *btn = kb_make_key(trow, t9_key_w, kb_t9_key_cb, &kb->t9_refs[k]);
-			kb->t9_label[k] = lv_label_create(btn);
-			lv_obj_add_style(kb->t9_label[k], &theme_style_text, 0);
-			lv_obj_set_style_text_font(kb->t9_label[k], &font_ui_20, 0);
-			lv_obj_set_style_text_align(kb->t9_label[k], LV_TEXT_ALIGN_CENTER, 0);
-			lv_obj_center(kb->t9_label[k]);
+			lv_obj_t *btn = kb_make_key(trow, width / 3, kb_t9_key_cb, &kb->t9_refs[k]);
+			kb->t9_label[k] = kb_key_label(btn, fonts_metro_line());
 		}
 	}
 	lv_obj_t *t9_row4 = kb_make_row(kb->t9, row_h);
 	// The mode switch, always first: "123" in letter mode, "abc" in number mode.
-	lv_obj_t *t9_mode = kb_make_key(t9_row4, 84, kb_t9_mode_cb, kb);
-	kb->t9_mode_label = kb_key_label(t9_mode);
+	lv_obj_t *t9_mode = kb_make_control(t9_row4, KB_WIDE_KEY_W, kb_t9_mode_cb, kb);
+	kb->t9_mode_label = kb_key_label(t9_mode, fonts_metro_line());
 	lv_obj_add_event_cb(t9_mode, kb_layouts_cb, LV_EVENT_LONG_PRESSED, kb);
-	kb->t9_shift_btn = kb_make_key(t9_row4, key_w + 14, kb_t9_shift_cb, kb);
+	kb->t9_shift_btn = kb_make_control(t9_row4, KB_SIDE_KEY_W, kb_t9_shift_cb, kb);
 	kb->t9_shift_icon = kb_key_icon(kb->t9_shift_btn, &icon_shift);
-	// The "0" that takes the shift icon's place in number mode.
-	lv_obj_t *t9_space = kb_make_key(t9_row4, 0, kb_t9_space_cb, kb); // grows
-	kb_key_icon(t9_space, &icon_space);
-	lv_obj_t *t9_del = kb_make_key(t9_row4, key_w + 14, kb_delete_cb, kb);
-	kb_key_icon(t9_del, &icon_delete);
-	lv_obj_add_event_cb(t9_del, kb_delete_cb, LV_EVENT_LONG_PRESSED_REPEAT, kb);
-	kb->t9_accept_btn = kb_make_key(t9_row4, 84, NULL, NULL);
-	lv_obj_add_event_cb(kb->t9_accept_btn, kb_accept_flush_cb, LV_EVENT_CLICKED, kb);
-	if (on_accept) {
-		lv_obj_add_event_cb(kb->t9_accept_btn, on_accept, LV_EVENT_CLICKED, user);
-	}
-	lv_obj_set_style_bg_color(kb->t9_accept_btn, theme()->accent, 0);
-	if (accept_icon) {
-		lv_obj_t *glyph = kb_key_icon(kb->t9_accept_btn, accept_icon);
-		lv_obj_set_style_image_recolor(glyph, lv_color_white(), 0);
-	} else {
-		lv_obj_t *label = kb_key_label(kb->t9_accept_btn);
-		lv_label_set_text(label, tr(accept_text ? accept_text : "ok"));
-		lv_obj_set_style_text_color(label, lv_color_white(), 0);
-	}
+	kb_make_control(t9_row4, 0, kb_t9_space_cb, kb);
+	kb_make_delete(kb, t9_row4, KB_SIDE_KEY_W, NULL);
+	kb_make_accept(kb, t9_row4, KB_WIDE_KEY_W);
 
 	// The pause that commits a multitap character. Paused until something is
 	// typed.
@@ -1792,36 +1703,20 @@ keyboard_t *keyboard_create(lv_obj_t *parent, int width, int height, lv_obj_t *f
 	// The preview bubble lives above the keyboard, on the page itself, so it
 	// can overhang the top row.
 	kb->preview = lv_obj_create(parent);
-	lv_obj_set_size(kb->preview, key_w + 22, row_h + 12);
-	lv_obj_add_style(kb->preview, &theme_style_card, 0);
-	lv_obj_set_style_radius(kb->preview, 0, 0);
-	lv_obj_set_style_border_width(kb->preview, 0, 0);
-	lv_obj_set_style_shadow_width(kb->preview, 14, 0);
-	lv_obj_set_style_shadow_opa(kb->preview, LV_OPA_30, 0);
-	lv_obj_set_style_shadow_color(kb->preview, lv_color_black(), 0);
-	lv_obj_set_style_shadow_offset_y(kb->preview, 3, 0);
-	lv_obj_set_style_pad_all(kb->preview, 0, 0);
+	lv_obj_remove_style_all(kb->preview);
+	lv_obj_set_size(kb->preview, KB_BUBBLE, KB_BUBBLE);
+	lv_obj_add_style(kb->preview, &theme_style_accent_bg, 0);
 	lv_obj_set_scrollable(kb->preview, false);
 	lv_obj_set_clickable(kb->preview, false);
 	lv_obj_set_hidden(kb->preview, true);
+	kb->preview_label = kb_key_label(kb->preview, fonts_metro_heading_least());
 
-	kb->preview_label = lv_label_create(kb->preview);
-	lv_obj_add_style(kb->preview_label, &theme_style_text, 0);
-	lv_obj_set_style_text_font(kb->preview_label, &font_ui_32, 0);
-	lv_obj_center(kb->preview_label);
-
-	// The accented-letter strip, beside the bubble and in the same style: one
-	// cell per letter, as wide as a key.
+	// The accented-letter strip, beside the bubble: one cell per letter.
 	kb->variant_sel = -1;
 	kb->variants = lv_obj_create(parent);
-	lv_obj_set_size(kb->variants, LV_SIZE_CONTENT, row_h + 12);
+	lv_obj_remove_style_all(kb->variants);
+	lv_obj_set_size(kb->variants, LV_SIZE_CONTENT, KB_BUBBLE);
 	lv_obj_add_style(kb->variants, &theme_style_card, 0);
-	lv_obj_set_style_radius(kb->variants, 0, 0);
-	lv_obj_set_style_border_width(kb->variants, 0, 0);
-	lv_obj_set_style_shadow_width(kb->variants, 14, 0);
-	lv_obj_set_style_shadow_opa(kb->variants, LV_OPA_30, 0);
-	lv_obj_set_style_shadow_color(kb->variants, lv_color_black(), 0);
-	lv_obj_set_style_shadow_offset_y(kb->variants, 3, 0);
 	lv_obj_set_style_pad_all(kb->variants, KB_VARIANT_PAD, 0);
 	lv_obj_set_style_pad_gap(kb->variants, KB_VARIANT_PAD, 0);
 	lv_obj_set_flex_flow(kb->variants, LV_FLEX_FLOW_ROW);
@@ -1830,23 +1725,15 @@ keyboard_t *keyboard_create(lv_obj_t *parent, int width, int height, lv_obj_t *f
 	lv_obj_set_hidden(kb->variants, true);
 	for (int i = 0; i < KB_LAYOUT_MAX_VARIANTS; i++) {
 		kb->variant_cell[i] = lv_obj_create(kb->variants);
-		lv_obj_set_size(kb->variant_cell[i], key_w, lv_pct(100));
-		lv_obj_set_style_radius(kb->variant_cell[i], 0, 0);
-		lv_obj_set_style_border_width(kb->variant_cell[i], 0, 0);
-		lv_obj_set_style_bg_opa(kb->variant_cell[i], LV_OPA_TRANSP, 0);
-		lv_obj_set_style_pad_all(kb->variant_cell[i], 0, 0);
+		lv_obj_remove_style_all(kb->variant_cell[i]);
+		lv_obj_set_size(kb->variant_cell[i], KB_VARIANT_W, lv_pct(100));
 		lv_obj_set_scrollable(kb->variant_cell[i], false);
 		lv_obj_set_clickable(kb->variant_cell[i], false);
-
-		kb->variant_label[i] = lv_label_create(kb->variant_cell[i]);
-		lv_obj_add_style(kb->variant_label[i], &theme_style_text, 0);
-		lv_obj_set_style_text_font(kb->variant_label[i], &font_ui_28, 0);
-		lv_obj_center(kb->variant_label[i]);
+		kb->variant_label[i] = kb_key_label(kb->variant_cell[i], fonts_metro_row());
 	}
 
 	kb->next = kb_list;
 	kb_list = kb;
-	kb_register_refresh();
 
 	kb->layout = kblayout_default();
 	kb_apply_layout(kb);
@@ -1889,9 +1776,6 @@ void keyboard_set_field(keyboard_t *kb, lv_obj_t *field) {
 	}
 }
 
-// The caret is the left border of the CURSOR part, not a block: three pixels
-// of accent, like a system text field's cursor.
-#define KB_CARET_WIDTH 3
 #define KB_CARET_BLINK_MS 900 // a calm blink
 
 static void caret_set_blink(lv_obj_t *field, uint32_t ms) {
@@ -1914,37 +1798,27 @@ static void caret_park(lv_obj_t *field) { caret_set_blink(field, 0); }
 
 static void caret_unpark(lv_obj_t *field) { caret_set_blink(field, KB_CARET_BLINK_MS); }
 
+// The border is inside the field, so it comes out of the padding: a line of text
+// has the height it had.
+#define FIELD_BORDER 3
+#define FIELD_PAD 11
+
 void keyboard_style_caret(lv_obj_t *field) {
 	if (!field) {
 		return;
 	}
-
-	// Remembered, so the caret can be repainted when the accent changes. The
-	// colour below is a local style property on the field, and nothing in
-	// LVGL's own repaint knows to come back for it, so without this list the
-	// caret keeps the colour it was born with.
-	bool known = false;
-	for (int i = 0; i < caret_field_count; i++) {
-		if (caret_fields[i] == field) {
-			known = true;
-			break;
-		}
-	}
-	if (!known && caret_field_count < KB_MAX_CARETS) {
-		caret_fields[caret_field_count++] = field;
-		kb_register_refresh();
-	}
+	kb_styles_init();
+	lv_obj_add_style(field, &field_style, 0);
+	lv_obj_add_style(field, &hint_style, LV_PART_TEXTAREA_PLACEHOLDER);
+	lv_obj_set_style_border_width(field, FIELD_BORDER, 0);
+	lv_obj_set_style_pad_all(field, FIELD_PAD, 0);
+	lv_obj_set_style_text_font(field, fonts_metro_line(), 0);
 
 	const lv_style_selector_t parts[] = {LV_PART_CURSOR, LV_PART_CURSOR | LV_STATE_FOCUSED};
 	for (unsigned i = 0; i < sizeof(parts) / sizeof(parts[0]); i++) {
-		lv_obj_set_style_bg_opa(field, LV_OPA_TRANSP, parts[i]);
-		lv_obj_set_style_border_side(field, LV_BORDER_SIDE_LEFT, parts[i]);
-		lv_obj_set_style_border_color(field, theme()->accent, parts[i]);
-		lv_obj_set_style_border_opa(field, LV_OPA_COVER, parts[i]);
-		lv_obj_set_style_border_width(field, KB_CARET_WIDTH, parts[i]);
-		// Styled again at every theme change: a parked caret stays parked.
-		lv_obj_set_style_anim_duration(field, animpark_is_parked(field) ? 0 : KB_CARET_BLINK_MS, parts[i]);
+		lv_obj_add_style(field, &caret_style, parts[i]);
 	}
+	caret_unpark(field);
 	animpark_watch(field, caret_park, caret_unpark);
 }
 
@@ -2013,6 +1887,7 @@ void keyboard_style_password(lv_obj_t *field, uint32_t show_ms) {
 	}
 	lv_textarea_set_password_mode(field, true);
 	lv_textarea_set_password_show_time(field, show_ms);
+	lv_obj_set_style_text_font(field, &font_ui_24, 0); // the face the spacing of the bullets is made for
 	// The field goes between empty and non-empty on every key, which is where
 	// the letter spacing has to be switched on or off.
 	lv_obj_add_event_cb(field, kb_password_changed_cb, LV_EVENT_VALUE_CHANGED, NULL);
@@ -2029,6 +1904,7 @@ void keyboard_show_caret(lv_obj_t *field, bool on) {
 	for (unsigned i = 0; i < sizeof(parts) / sizeof(parts[0]); i++) {
 		lv_obj_set_style_border_opa(field, on ? LV_OPA_COVER : LV_OPA_TRANSP, parts[i]);
 	}
+	lv_obj_set_style_border_opa(field, on ? LV_OPA_COVER : LV_OPA_TRANSP, 0); // and the frame goes with it
 }
 
 void keyboard_reset(keyboard_t *kb) {

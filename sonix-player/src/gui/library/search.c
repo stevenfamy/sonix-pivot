@@ -15,6 +15,8 @@
 #include "src/gui/library/playlistpage.h"
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/shell/gui.h"
+#include "src/gui/shell/metrolist.h"
+#include "src/gui/shell/pivothead.h"
 #include "src/gui/shell/popover.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/switcher.h"
@@ -32,8 +34,8 @@ lv_obj_t *search_screen;
 // The search page
 //
 // The query is typed in full and run by the keyboard's search key. Its hits
-// come back as three lists -- tracks, albums, artists -- each one whole, with
-// a pill per list to choose which one is on screen.
+// come back as three lists -- tracks, albums, artists -- each one whole, under
+// the words of the page, which stay when there is nothing in theirs.
 //
 // A list holds row ids, not rows (library_index_t): a query that matches most
 // of the card costs four bytes a hit. What is drawn is a pool of rows that
@@ -41,13 +43,14 @@ lv_obj_t *search_screen;
 // work.
 // ---------------------------------------------------------------------------
 
-#define SEARCH_THUMB 56
-#define SEARCH_ROW_H 76
-#define SEARCH_ROW_GAP 8
-#define SEARCH_PITCH (SEARCH_ROW_H + SEARCH_ROW_GAP)
+#define SEARCH_THUMB 72
+#define SEARCH_ROW_H 96
+#define SEARCH_PITCH 108
 #define SEARCH_THUMB_POLL_MS 200
-#define SEARCH_PILLS_H 56
-#define SEARCH_PILLS_GAP 10
+#define SEARCH_FIELD_TOP 150 // under the heading
+#define SEARCH_FIELD_H 56
+#define SEARCH_WORDS_DOWN 58 // from where the words of other pages are
+#define SEARCH_KEYBOARD_H 316 // tall enough for honest fingertip-sized keys
 
 // Rows on screen at once on the tallest panel, plus one beyond each edge. One
 // coverloader slot each, out of the page's COVERLOADER_SEARCH_COUNT.
@@ -66,17 +69,14 @@ static const char *const CAT_LABEL[CAT_COUNT] = {"search_tracks_2", "albums", "a
 static lv_obj_t *field;		// the textarea the keyboard types into
 static lv_obj_t *clear_btn; // the x that empties it
 static keyboard_t *keyboard;
-static lv_obj_t *pills;		// the three category pills
-static lv_obj_t *pill[CAT_COUNT];
-static lv_obj_t *pill_name[CAT_COUNT];
-static lv_obj_t *pill_count[CAT_COUNT];
+static pivothead_t head;
 static lv_obj_t *results;	  // the scrolling list
 static lv_obj_t *body;		  // inside it, as tall as every hit of the category
+static lv_obj_t *count_label; // on the body, over the first row
 static lv_obj_t *empty_label; // "no results"
 static void search_keyboard_show(bool visible);
-static int results_top; // where the scrolling area starts
-static int screen_h;
-static int keyboard_height;
+static int results_height; // without the keyboard
+static int row_width;
 
 // The query the results answer, and the hits of each category. NULL handles
 // while no search stands.
@@ -91,7 +91,6 @@ typedef struct {
 	lv_obj_t *icon;
 	lv_obj_t *title;
 	lv_obj_t *subtitle;
-	lv_obj_t *chevron;
 	int index; // the hit bound, -1 for none
 	char name[256]; // a track's title, an album's value, an artist
 	char path[512]; // a track's file, an album's first track
@@ -289,7 +288,7 @@ static bool collect_playlist_cb(const char *name, void *user) {
 }
 
 static void track_long_pressed_cb(lv_event_t *e) {
-	if (player_sheet_drag_active() || switcher_back_drag_active()) {
+	if (metrolist_dragged()) {
 		return;
 	}
 	row_t *row = lv_event_get_user_data(e);
@@ -330,6 +329,9 @@ static void track_long_pressed_cb(lv_event_t *e) {
 
 static void run_search(const char *query, bool keep_place);
 
+// The line with the number of hits, over the rows.
+static int count_height(void) { return lv_font_get_line_height(fonts_metro(false)) + 12; }
+
 // One hit, read out of a window of the index.
 typedef struct {
 	char name[256];
@@ -357,27 +359,19 @@ static void row_bind(row_t *row, int index, const hit_t *hit) {
 	snprintf(row->name, sizeof(row->name), "%s", hit->name);
 	snprintf(row->path, sizeof(row->path), "%s", hit->path);
 
-	switch (current_cat) {
-	case CAT_TRACKS:
-		row->glyph = &icon_music2;
-		break;
-	case CAT_ALBUMS:
-		row->glyph = &icon_album;
-		break;
-	default:
-		// An artist row never carries artwork: the glyph is the final image,
-		// not a stand-in.
-		row->glyph = &icon_artist;
+	// An artist is a name alone.
+	if (current_cat == CAT_ARTISTS) {
 		row->path[0] = '\0';
-		break;
 	}
+	row->glyph = current_cat == CAT_ALBUMS ? &icon_album : &icon_music2;
 	lv_image_set_src(row->icon, row->glyph);
 	lv_obj_set_style_image_recolor_opa(row->icon, LV_OPA_COVER, 0);
+	lv_obj_set_hidden(row->icon, current_cat == CAT_ARTISTS);
 
 	// An album comes named by its value (name and key, see library.h).
 	char shown[256];
 	library_album_title(hit->name, shown, sizeof(shown));
-	lv_label_set_text(row->title, shown);
+	metrolist_name(row->title, shown, row_width - (current_cat == CAT_ARTISTS ? 0 : SEARCH_THUMB + METROLIST_GAP), 2);
 
 	// Who it is by, under the title: a track's artist, an album's artist.
 	if (current_cat != CAT_ARTISTS && hit->artist[0]) {
@@ -386,9 +380,8 @@ static void row_bind(row_t *row, int index, const hit_t *hit) {
 	} else {
 		lv_obj_set_hidden(row->subtitle, true);
 	}
-	lv_obj_set_hidden(row->chevron, current_cat == CAT_TRACKS);
 
-	lv_obj_set_y(row->button, index * SEARCH_PITCH);
+	lv_obj_set_y(row->button, count_height() + index * SEARCH_PITCH);
 	lv_obj_set_hidden(row->button, false);
 }
 
@@ -413,7 +406,7 @@ static void window_update(void) {
 		return;
 	}
 
-	int first = (int)lv_obj_get_scroll_y(results) / SEARCH_PITCH - 1;
+	int first = ((int)lv_obj_get_scroll_y(results) - count_height()) / SEARCH_PITCH - 1;
 	if (first > count - SEARCH_POOL) {
 		first = count - SEARCH_POOL;
 	}
@@ -466,7 +459,7 @@ static void scroll_cb(lv_event_t *e) {
 }
 
 static void row_clicked_cb(lv_event_t *e) {
-	if (player_sheet_drag_active() || switcher_back_drag_active()) {
+	if (metrolist_dragged()) {
 		return;
 	}
 	row_t *row = lv_event_get_user_data(e);
@@ -503,138 +496,85 @@ static void row_clicked_cb(lv_event_t *e) {
 }
 
 static void row_create(row_t *row) {
-	lv_obj_t *button = lv_btn_create(body);
-	row->button = button;
 	row->index = -1;
-	lv_obj_set_size(button, lv_pct(100), SEARCH_ROW_H);
-	lv_obj_add_style(button, &theme_style_card, 0);
-	lv_obj_add_style(button, &theme_style_card_pressed, LV_STATE_PRESSED);
-	lv_obj_set_style_radius(button, 12, 0);
-	lv_obj_set_style_border_width(button, 0, 0);
-	lv_obj_set_style_shadow_width(button, 0, 0);
-	lv_obj_set_style_pad_hor(button, 16, 0);
-	lv_obj_set_event_bubble(button, true);
-	lv_obj_set_flex_flow(button, LV_FLEX_FLOW_ROW);
-	lv_obj_set_flex_align(button, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-	lv_obj_set_style_pad_column(button, 12, 0);
-	lv_obj_add_event_cb(button, row_clicked_cb, LV_EVENT_CLICKED, row);
-	lv_obj_add_event_cb(button, track_long_pressed_cb, LV_EVENT_LONG_PRESSED, row);
-	lv_obj_set_hidden(button, true);
+	row->button = metrolist_row(body, SEARCH_ROW_H, row_clicked_cb, row);
+	lv_obj_set_ext_click_area(row->button, (SEARCH_PITCH - SEARCH_ROW_H) / 2);
+	lv_obj_add_event_cb(row->button, track_long_pressed_cb, LV_EVENT_LONG_PRESSED, row);
 
-	row->icon = lv_image_create(button);
+	row->icon = lv_image_create(row->button);
 	lv_obj_add_style(row->icon, &theme_style_icon, 0);
-	lv_obj_set_style_image_recolor_opa(row->icon, LV_OPA_COVER, 0);
 	lv_obj_set_size(row->icon, SEARCH_THUMB, SEARCH_THUMB);
 	lv_image_set_inner_align(row->icon, LV_IMAGE_ALIGN_CENTER);
-	lv_obj_set_style_radius(row->icon, 8, 0);
-	lv_obj_set_style_clip_corner(row->icon, true, 0);
-
-	lv_obj_t *texts = lv_obj_create(button);
-	lv_obj_set_flex_grow(texts, 1);
-	lv_obj_set_height(texts, LV_SIZE_CONTENT);
-	lv_obj_set_style_bg_opa(texts, 0, 0);
-	lv_obj_set_style_border_width(texts, 0, 0);
-	lv_obj_set_style_pad_all(texts, 0, 0);
-	lv_obj_set_style_pad_row(texts, 2, 0);
-	lv_obj_set_scrollable(texts, false);
-	lv_obj_set_clickable(texts, false);
-	lv_obj_set_flex_flow(texts, LV_FLEX_FLOW_COLUMN);
-
-	row->title = lv_label_create(texts);
-	lv_label_set_long_mode(row->title, LV_LABEL_LONG_DOT);
-	lv_obj_set_width(row->title, lv_pct(100));
-	lv_obj_set_height(row->title, lv_font_get_line_height(&font_ui_24));
-	lv_obj_add_style(row->title, &theme_style_text, 0);
-	lv_obj_set_style_text_font(row->title, &font_ui_24, 0);
-
-	row->subtitle = lv_label_create(texts);
-	lv_label_set_long_mode(row->subtitle, LV_LABEL_LONG_DOT);
-	lv_obj_set_width(row->subtitle, lv_pct(100));
-	lv_obj_set_height(row->subtitle, lv_font_get_line_height(&font_ui_18));
-	lv_obj_add_style(row->subtitle, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(row->subtitle, &font_ui_18, 0);
-
-	row->chevron = lv_image_create(button);
-	lv_image_set_src(row->chevron, &icon_chevron_right);
-	lv_obj_add_style(row->chevron, &theme_style_icon, 0);
-	lv_obj_set_style_image_opa(row->chevron, LV_OPA_60, 0);
+	metrolist_row_text(row->button, &row->title, &row->subtitle);
 }
 
 // ---------------------------------------------------------------------------
 // The categories
 // ---------------------------------------------------------------------------
 
-static void pill_paint(category_t cat) {
-	bool on = cat == current_cat;
-	lv_obj_set_style_bg_color(pill[cat], on ? theme()->accent : theme()->surface_pressed, 0);
-	lv_obj_set_style_text_color(pill_name[cat], on ? lv_color_white() : theme()->text_primary, 0);
-	lv_obj_set_style_text_color(pill_count[cat], on ? lv_color_white() : theme()->text_secondary, 0);
+// The number of hits, or that there are none.
+static void count_show(void) {
+	static const char *const ONE[CAT_COUNT] = {"playlist_track_2", "%d album", "%d artist"};
+	static const char *const MANY[CAT_COUNT] = {"playlist_tracks", "%d albums", "%d artists"};
+	int count = cat_count[current_cat];
+	lv_label_set_text_fmt(count_label, tr((count == 1 ? ONE : MANY)[current_cat]), count);
+	lv_obj_set_hidden(count_label, count == 0);
+	lv_label_set_text(empty_label, tr("no_results"));
+	lv_obj_set_hidden(empty_label, count > 0);
 }
 
-static void pills_paint(void) {
-	for (int i = 0; i < CAT_COUNT; i++) {
-		pill_paint((category_t)i);
+// Over the keyboard there is room for two rows, once the line with their number
+// has gone up; it comes back with the room.
+static void settle_count(void) {
+	if (lv_obj_get_scroll_y(results) <= count_height()) {
+		lv_obj_scroll_to_y(results, keyboard_is_visible(keyboard) ? count_height() : 0, LV_ANIM_OFF);
 	}
 }
 
 // Puts one category's hits on screen, at the place that list was left.
-static void show_category(category_t cat) {
+static void show_category(category_t cat, bool slide) {
 	current_cat = cat;
-	pills_paint();
+	pivothead_light(&head, CAT_LABEL, cat, slide);
 	for (int i = 0; i < SEARCH_POOL; i++) {
 		row_unbind(&rows[i]);
 	}
+	count_show();
 	int count = cat_count[cat];
-	lv_obj_set_height(body, count > 0 ? count * SEARCH_PITCH - SEARCH_ROW_GAP : 0);
-	lv_obj_update_layout(results);
+	metrolist_set_height(results, body, count > 0 ? count_height() + count * SEARCH_PITCH : 0);
 	lv_obj_scroll_to_y(results, cat_scroll[cat], LV_ANIM_OFF);
+	settle_count();
 	window_update();
 }
 
-static void pill_clicked_cb(lv_event_t *e) {
-	if (player_sheet_drag_active() || switcher_back_drag_active()) {
-		return;
+static bool turn(int step, bool now) {
+	int to = (int)current_cat + step;
+	bool there = lv_screen_active() == search_screen && searched[0] && to >= 0 && to < CAT_COUNT;
+	if (there && now) {
+		cat_scroll[current_cat] = (int)lv_obj_get_scroll_y(results);
+		show_category((category_t)to, true);
+		pivothead_slide(results, (step > 0 ? 1 : -1) * lv_obj_get_width(results) / 3);
 	}
-	category_t cat = (category_t)(intptr_t)lv_event_get_user_data(e);
-	if (cat == current_cat || cat_count[cat] <= 0) {
-		return;
-	}
-	cat_scroll[current_cat] = (int)lv_obj_get_scroll_y(results);
-	show_category(cat);
+	return there;
 }
 
-static lv_obj_t *pill_create(category_t cat) {
-	lv_obj_t *btn = lv_btn_create(pills);
-	lv_obj_set_height(btn, SEARCH_PILLS_H);
-	lv_obj_set_flex_grow(btn, 1);
-	lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0);
-	lv_obj_set_style_shadow_width(btn, 0, 0);
-	lv_obj_set_style_border_width(btn, 0, 0);
-	lv_obj_set_style_pad_hor(btn, 8, 0);
-	lv_obj_set_style_pad_ver(btn, 4, 0);
-	lv_obj_set_style_pad_row(btn, 0, 0);
-	lv_obj_set_flex_flow(btn, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_flex_align(btn, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-	lv_obj_add_event_cb(btn, pill_clicked_cb, LV_EVENT_CLICKED, (void *)(intptr_t)cat);
+static void word_clicked_cb(lv_event_t *e) {
+	int cat = (int)(intptr_t)lv_event_get_user_data(e);
+	if (!metrolist_dragged() && cat != (int)current_cat) {
+		turn(cat - (int)current_cat, true);
+	}
+}
 
-	// The name over the number of hits: two short lines fit every language,
-	// where "Исполнители (1234)" on one would not.
-	pill_name[cat] = lv_label_create(btn);
-	lv_label_set_text(pill_name[cat], tr(CAT_LABEL[cat]));
-	lv_label_set_long_mode(pill_name[cat], LV_LABEL_LONG_DOT);
-	lv_obj_set_style_max_width(pill_name[cat], lv_pct(100), 0);
-	lv_obj_set_style_text_font(pill_name[cat], &font_ui_20, 0);
-
-	pill_count[cat] = lv_label_create(btn);
-	lv_obj_set_style_text_font(pill_count[cat], &font_ui_16, 0);
-	return btn;
+// The words and the list, which are there once something has been searched for.
+static void results_set_hidden(bool hidden) {
+	lv_obj_set_hidden(head.strip, hidden);
+	lv_obj_set_hidden(results, hidden);
 }
 
 // ---------------------------------------------------------------------------
 // Running the query
 // ---------------------------------------------------------------------------
 
-// Puts the hits away: no pills, no rows, no handles.
+// Puts the hits away: no words, no rows, no handles.
 static void results_clear(void) {
 	for (int i = 0; i < SEARCH_POOL; i++) {
 		row_unbind(&rows[i]);
@@ -646,10 +586,8 @@ static void results_clear(void) {
 		cat_scroll[i] = 0;
 	}
 	searched[0] = '\0';
-	lv_obj_set_height(body, 0);
-	lv_obj_set_hidden(pills, true);
-	lv_obj_set_hidden(results, true);
-	lv_obj_set_hidden(empty_label, true);
+	metrolist_set_height(results, body, 0); // or "searching" is up where the old rows were
+	results_set_hidden(true);
 }
 
 // Asks the library for all three lists. `keep_place` is for the same query
@@ -660,7 +598,6 @@ static void run_search(const char *query, bool keep_place) {
 	snprintf(wanted, sizeof(wanted), "%s", query ? query : "");
 	int scroll[CAT_COUNT];
 	memcpy(scroll, cat_scroll, sizeof(scroll));
-	category_t was = current_cat;
 
 	results_clear();
 	if (!wanted[0]) {
@@ -672,48 +609,24 @@ static void run_search(const char *query, bool keep_place) {
 	}
 
 	snprintf(searched, sizeof(searched), "%s", wanted);
-	int total = 0;
 	for (int i = 0; i < CAT_COUNT; i++) {
 		cat_ix[i] = library_index_open(CAT_KIND[i], LIBRARY_FILTER_SEARCH, wanted, LIBRARY_ORDER_DEFAULT, false);
 		cat_count[i] = library_index_count(cat_ix[i]);
-		total += cat_count[i];
 		if (keep_place) {
 			cat_scroll[i] = scroll[i];
 		}
-
-		char text[16];
-		snprintf(text, sizeof(text), "%d", cat_count[i]);
-		lv_label_set_text(pill_count[i], text);
-		// A category with nothing in it has no pill: there is nothing to see.
-		lv_obj_set_hidden(pill[i], cat_count[i] == 0);
-	}
-
-	if (total == 0) {
-		lv_obj_set_hidden(empty_label, false);
-		return;
 	}
 
 	// The category last looked at, while it has hits; else the first that has.
-	category_t cat = was;
-	if (cat_count[cat] == 0) {
-		for (int i = 0; i < CAT_COUNT; i++) {
-			if (cat_count[i] > 0) {
-				cat = (category_t)i;
-				break;
-			}
+	category_t cat = current_cat;
+	for (int i = 0; i < CAT_COUNT && !keep_place && cat_count[cat] == 0; i++) {
+		if (cat_count[i] > 0) {
+			cat = (category_t)i;
 		}
 	}
-	lv_obj_set_hidden(pills, false);
-	lv_obj_set_hidden(results, false);
-	show_category(cat);
+	results_set_hidden(false);
+	show_category(cat, false);
 }
-
-// The caret's own look: accent-coloured and a little thicker than LVGL's
-// hairline, drawn as the cursor part's left border. Applied to the focused
-// state too, because LVGL's built-in theme styles the cursor on
-// LV_PART_CURSOR|LV_STATE_FOCUSED, and would otherwise hand the caret back to
-// the default on the first tap in the field.
-static void caret_apply_style(void) { keyboard_style_caret(field); }
 
 // Shows the clear button only when there is something to clear.
 static void refresh_clear_button(void) {
@@ -749,31 +662,34 @@ static void field_changed_cb(lv_event_t *e) {
 }
 
 // The accent key on the keyboard: run the query and hand the page to the
-// results.
+// results. The library is asked right here, which can take a moment on a large
+// one, so the page says what it is doing first.
 static void kb_search_cb(lv_event_t *e) {
 	(void)e;
-	run_search(lv_textarea_get_text(field), false);
+	const char *text = lv_textarea_get_text(field);
+	results_clear();
 	search_keyboard_show(false); // the results get the whole page
+	if (text[0] && library_is_open()) {
+		pivothead_light(&head, CAT_LABEL, current_cat, false);
+		lv_obj_set_hidden(count_label, true);
+		lv_label_set_text(empty_label, tr("searching"));
+		lv_obj_set_hidden(empty_label, false);
+		results_set_hidden(false);
+		lv_refr_now(NULL);
+	}
+	run_search(text, false);
 }
 
 // The results area stops exactly where the keyboard starts, and grows into the
 // freed space when the keyboard goes away. Full height with a keyboard's worth
 // of bottom padding instead would let the list scroll far past its last row and
 // slide the hits under the keys.
-static void layout_results(void) {
-	bool kb_visible = keyboard_is_visible(keyboard);
-	int top = results_top + SEARCH_PILLS_H + SEARCH_PILLS_GAP;
-	int height = screen_h - top - (kb_visible ? keyboard_height : 0);
-	if (height < 60) {
-		height = 60;
-	}
-	lv_obj_set_height(results, height);
-	window_update();
-}
-
 static void search_keyboard_show(bool visible) {
 	keyboard_set_visible(keyboard, visible);
-	layout_results();
+	lv_obj_set_height(results, results_height - (visible ? SEARCH_KEYBOARD_H : 0));
+	lv_obj_update_layout(results);
+	settle_count();
+	window_update();
 }
 
 static void field_clicked_cb(lv_event_t *e) {
@@ -783,6 +699,7 @@ static void field_clicked_cb(lv_event_t *e) {
 
 static void screen_loaded_cb(lv_event_t *e) {
 	(void)e;
+	pivothead_set_heading(&head, "search_2"); // in the language of now
 	if (art_drop_timer) {
 		lv_timer_pause(art_drop_timer); // back before the wait ran out
 	}
@@ -800,21 +717,18 @@ static void screen_loaded_cb(lv_event_t *e) {
 			return;
 		}
 	}
+	pivothead_light(&head, CAT_LABEL, current_cat, false);
+	count_show();
 	window_update();
 	thumbs_update(); // whatever was dropped is asked for again
 }
 
 static void screen_unloaded_cb(lv_event_t *e) {
 	(void)e;
+	pivothead_slide(results, 0);
 	if (art_drop_timer) {
 		lv_timer_reset(art_drop_timer);
 		lv_timer_resume(art_drop_timer);
-	}
-}
-
-static void refresh_theme(void) {
-	if (pill[0]) {
-		pills_paint();
 	}
 }
 
@@ -824,119 +738,69 @@ void search_open(void) { switch_screen(search_screen); }
 
 void search_init(gui_config_t *cfg) {
 	search_screen = lv_obj_create(NULL);
+	lv_obj_set_scrollable(search_screen, false); // or a page swiped right takes its heading along
 	lv_obj_add_style(search_screen, &theme_style_screen, 0);
-	settingsrow_title(search_screen, cfg, "search_2");
+	pivothead_build(&head, search_screen, cfg, NULL, cfg->screen_width - cfg->padding);
+	pivothead_set_heading(&head, "search_2");
+	player_sheet_attach_drag(head.heading, true);
+	lv_obj_set_style_translate_y(head.strip, SEARCH_WORDS_DOWN, 0); // the field stands between them
+	for (int i = 0; i < CAT_COUNT; i++) {
+		pivothead_add_word(&head, word_clicked_cb, (void *)(intptr_t)i);
+	}
 
-	int top = settingsrow_content_top(cfg);
-	int keyboard_h = 316; // tall enough for honest fingertip-sized keys
-	screen_h = cfg->screen_height;
-	keyboard_height = keyboard_h;
-	results_top = top + 62 + 10;
+	int results_top = settingsrow_content_top(cfg) + PIVOTHEAD_HEIGHT + SEARCH_WORDS_DOWN;
+	results_height = cfg->screen_height - results_top;
+	row_width = cfg->screen_width - 2 * SETTINGSROW_LEFT;
 
 	field = lv_textarea_create(search_screen);
 	lv_textarea_set_one_line(field, true);
 	lv_textarea_set_placeholder_text(field, tr("search"));
-	// Tall enough for the 24 px line plus its padding: at 56 the text does not
-	// quite fit and the content bobs on every keystroke.
-	lv_obj_set_size(field, cfg->screen_width - 2 * cfg->padding, 62);
+	lv_obj_set_size(field, row_width, SEARCH_FIELD_H);
 	lv_obj_set_scrollbar_mode(field, LV_SCROLLBAR_MODE_OFF);
-	lv_obj_align(field, LV_ALIGN_TOP_LEFT, cfg->padding, top);
-	lv_obj_add_style(field, &theme_style_card, 0);
+	lv_obj_set_pos(field, SETTINGSROW_LEFT, SEARCH_FIELD_TOP);
 	lv_obj_set_style_radius(field, 0, 0);
-	lv_obj_set_style_border_width(field, 0, 0);
-	lv_obj_set_style_shadow_width(field, 0, 0);
-	lv_obj_set_style_pad_all(field, 14, 0);
-	lv_obj_set_style_text_font(field, &font_ui_24, 0);
+	keyboard_style_caret(field);
+	lv_obj_set_style_pad_ver(field, 8, 0); // lower than the other fields, for the same line of text
+	lv_obj_set_style_pad_right(field, 56, 0); // so a long query never runs underneath the x
 	lv_obj_add_event_cb(field, field_changed_cb, LV_EVENT_VALUE_CHANGED, NULL);
 	lv_obj_add_event_cb(field, field_clicked_cb, LV_EVENT_CLICKED, NULL);
-
-	caret_apply_style();
 
 	// The clear button, over the field's right edge: wipes the query and the
 	// results in one tap. Hidden while the field is empty.
 	clear_btn = lv_btn_create(search_screen);
-	lv_obj_set_size(clear_btn, 56, 56);
-	lv_obj_align(clear_btn, LV_ALIGN_TOP_RIGHT, -cfg->padding - 4, top + (62 - 56) / 2);
-	lv_obj_set_style_bg_opa(clear_btn, LV_OPA_TRANSP, 0);
-	lv_obj_set_style_shadow_width(clear_btn, 0, 0);
-	lv_obj_set_style_border_width(clear_btn, 0, 0);
-	lv_obj_set_style_pad_all(clear_btn, 0, 0);
+	lv_obj_remove_style_all(clear_btn);
+	lv_obj_set_size(clear_btn, SEARCH_FIELD_H, SEARCH_FIELD_H);
+	lv_obj_set_pos(clear_btn, SETTINGSROW_LEFT + row_width - SEARCH_FIELD_H, SEARCH_FIELD_TOP);
 	lv_obj_set_hidden(clear_btn, true);
 	lv_obj_add_event_cb(clear_btn, clear_clicked_cb, LV_EVENT_CLICKED, NULL);
 
 	lv_obj_t *clear_icon = lv_image_create(clear_btn);
 	lv_image_set_src(clear_icon, &icon_clear);
-	lv_obj_add_style(clear_icon, &theme_style_icon, 0);
-	lv_obj_set_style_image_opa(clear_icon, LV_OPA_70, 0);
+	lv_obj_set_style_image_recolor(clear_icon, lv_color_black(), 0);
+	lv_obj_set_style_image_recolor_opa(clear_icon, LV_OPA_COVER, 0);
 	lv_obj_center(clear_icon);
 
-	// Room for it, so a long query never runs underneath the x.
-	lv_obj_set_style_pad_right(field, 60, 0);
-
-	// The three categories, in a row under the field.
-	pills = lv_obj_create(search_screen);
-	lv_obj_set_size(pills, cfg->screen_width - 2 * cfg->padding, SEARCH_PILLS_H);
-	lv_obj_align(pills, LV_ALIGN_TOP_LEFT, cfg->padding, results_top);
-	lv_obj_set_style_bg_opa(pills, 0, 0);
-	lv_obj_set_style_border_width(pills, 0, 0);
-	lv_obj_set_style_pad_all(pills, 0, 0);
-	lv_obj_set_style_pad_column(pills, 10, 0);
-	lv_obj_set_scrollable(pills, false);
-	lv_obj_set_event_bubble(pills, true);
-	lv_obj_set_flex_flow(pills, LV_FLEX_FLOW_ROW);
-	for (int i = 0; i < CAT_COUNT; i++) {
-		pill[i] = pill_create((category_t)i);
-	}
-	pills_paint();
-	lv_obj_set_hidden(pills, true);
-
-	results = lv_obj_create(search_screen);
-	lv_obj_set_width(results, cfg->screen_width);
-	lv_obj_align(results, LV_ALIGN_TOP_LEFT, 0, results_top + SEARCH_PILLS_H + SEARCH_PILLS_GAP);
-	lv_obj_set_style_bg_opa(results, 0, 0);
-	lv_obj_set_style_border_width(results, 0, 0);
-	lv_obj_set_style_radius(results, 0, 0);
-	lv_obj_set_style_pad_hor(results, cfg->padding, 0);
-	lv_obj_set_style_pad_ver(results, 0, 0);
-	lv_obj_set_style_pad_bottom(results, 12, 0);
-	lv_obj_set_scroll_dir(results, LV_DIR_VER);
-	lv_obj_set_scrollbar_mode(results, LV_SCROLLBAR_MODE_AUTO);
-	lv_obj_set_event_bubble(results, true);
-	lv_obj_add_event_cb(results, scroll_cb, LV_EVENT_SCROLL, NULL);
-	lv_obj_set_hidden(results, true);
-
-	// The rows are placed by hand, at index * pitch, on a body as tall as the
-	// whole list: the scroll bar and the fling then cover every hit while only
-	// the pool exists.
-	body = lv_obj_create(results);
-	lv_obj_set_size(body, lv_pct(100), 0);
-	lv_obj_set_style_bg_opa(body, 0, 0);
-	lv_obj_set_style_border_width(body, 0, 0);
-	lv_obj_set_style_radius(body, 0, 0);
-	lv_obj_set_style_pad_all(body, 0, 0);
-	lv_obj_set_scrollable(body, false);
-	lv_obj_set_event_bubble(body, true);
+	// The rows are placed by hand on a body as tall as the whole list: the scroll
+	// bar and the fling then cover every hit while only the pool exists.
+	results = metrolist_create(search_screen, cfg, results_top, turn, scroll_cb, &body, &empty_label);
 	for (int i = 0; i < SEARCH_POOL; i++) {
 		row_create(&rows[i]);
 	}
+	count_label = lv_label_create(body);
+	lv_obj_add_style(count_label, &theme_style_text_dim, 0);
+	lv_obj_set_style_text_font(count_label, fonts_metro(false), 0);
+	lv_obj_set_y(count_label, 2);
+	results_set_hidden(true);
 
-	empty_label = lv_label_create(search_screen);
-	lv_label_set_text(empty_label, tr("no_results"));
-	lv_obj_add_style(empty_label, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(empty_label, &font_ui_24, 0);
-	lv_obj_align(empty_label, LV_ALIGN_TOP_LEFT, cfg->padding, results_top + 16);
-	lv_obj_set_hidden(empty_label, true);
-
-	keyboard = keyboard_create(search_screen, cfg->screen_width, keyboard_h, field, &icon_search, NULL, kb_search_cb,
+	keyboard = keyboard_create(search_screen, cfg->screen_width, SEARCH_KEYBOARD_H, field, &icon_search, NULL, kb_search_cb,
 							   NULL);
-	layout_results();
+	search_keyboard_show(true);
 
 	thumb_timer = lv_timer_create(thumb_timer_cb, SEARCH_THUMB_POLL_MS, NULL);
 	lv_timer_pause(thumb_timer);
 	art_drop_timer = lv_timer_create(art_drop_cb, ART_DROP_DELAY_MS, NULL);
 	lv_timer_pause(art_drop_timer);
 
-	theme_register_refresh(refresh_theme);
 	lv_obj_add_event_cb(search_screen, screen_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
 	lv_obj_add_event_cb(search_screen, screen_unloaded_cb, LV_EVENT_SCREEN_UNLOADED, NULL);
 	switcher_attach_back_gesture(search_screen);
