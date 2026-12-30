@@ -49,6 +49,10 @@ install -m 777 sonix_player "$W/root/usr/bin/sonix_player"
 install -m 755 sonix_launch "$W/root/usr/bin/sonix_launch"
 rm -rf "$W/root/usr/resource/sonix"
 cp -r "assets/$MODEL/usr/resource/sonix" "$W/root/usr/resource/sonix"
+# The logo's start script may mount the user data early, and S21mount_ubifs has to
+# wait for that: two mounts at once can erase the partition.
+grep -qs /tmp/.userdata_mounting "$W/root/etc/init.d/S21mount_ubifs" ||
+	{ echo "$SRC mounts the user data without waiting for the boot logo: refusing" >&2; exit 1; }
 rm -rf "$W/root/etc/boot-logo"
 cp -r "assets/$MODEL/etc/boot-logo" "$W/root/etc/boot-logo"
 chmod -R a+rX "$W/root/usr/resource/sonix" "$W/root/etc/boot-logo"
