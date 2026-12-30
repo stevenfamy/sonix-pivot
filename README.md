@@ -63,6 +63,7 @@ with Microsoft or HiBy.
   - **stats**: this week's listening time
   - **more**: its first apps, audiobooks among them. Which words stand on Home is
     set with the arrows button in More
+  - **wireless** and **settings**: the first things in them
 - The playing album's art sits in a strip on the left of Home; tap it to open
   Now Playing. A radio station has a small globe there, turned to where it is.
 - **The left side of Home**: pull Home to the right for what is playing, your

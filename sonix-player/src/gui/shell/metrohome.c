@@ -77,6 +77,17 @@ void metrohome_set_subtitle(lv_obj_t *view, const char *label_tag, const char *t
 	lv_obj_set_style_pad_bottom(row, -METRO_WORD_TAIL - (shown ? METRO_SUBTITLE_PULL : 0), 0);
 }
 
+// "WI-FI BLUETOOTH ...", for a page whose words are always the same.
+static void set_names_subtitle(const char *label_tag, const char *const tags[METRO_SUBTITLE_NAMES]) {
+	const char *names[METRO_SUBTITLE_NAMES];
+	for (int i = 0; i < METRO_SUBTITLE_NAMES; i++) {
+		names[i] = tr(tags[i]);
+	}
+	char text[256];
+	metro_join_upper(names, METRO_SUBTITLE_NAMES, text, sizeof text);
+	metrohome_set_subtitle(metro_view, label_tag, text);
+}
+
 // "ALL TRACKS ALBUMS ARTISTS ..." from the sections a page shows, in its order.
 static void set_section_subtitle(const char *label_tag, tile_order_t *order) {
 	const char *names[TILE_ORDER_MAX];
@@ -118,6 +129,8 @@ static void refresh_rows(void) {
 	}
 	set_section_subtitle("music", &music_tile_order);
 	set_section_subtitle("more", &app_tile_order);
+	set_names_subtitle("wireless", (const char *const[]){"wi_fi", "bluetooth", "airplay", "transfer"});
+	set_names_subtitle("settings", (const char *const[]){"appearance", "settings_screen", "language", "settings_keys"});
 }
 
 // This week's listening time under "stats". The read is a heavy query, so it
