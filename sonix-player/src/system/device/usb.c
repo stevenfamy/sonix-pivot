@@ -774,7 +774,11 @@ static void storage_export(void) {
 		device_state_note_storage_gone();
 		audio_stop();
 	}
-	wifitransfer_let_go();
+	if (!wifitransfer_let_go()) {
+		fprintf(stderr, "usb: the Wi-Fi transfer still writes to the card; trying again\n");
+		storage_active = false;
+		return;
+	}
 	podcaststate_set_root(NULL);
 	library_close();
 	cover_set_cache_dir(NULL);

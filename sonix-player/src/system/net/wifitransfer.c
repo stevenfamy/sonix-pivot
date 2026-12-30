@@ -703,7 +703,7 @@ static void stop_server(void) {
 
 	// After the programs that were reading through it, not before: they were only
 	// asked to end, and one in the middle of a write takes a moment.
-	for (int i = 0; i < 20 && wifitransfer_working(); i++) {
+	for (int i = 0; i < 20 && (process_running("thttpd") || wifitransfer_working()); i++) {
 		usleep(100 * 1000);
 	}
 	unbind_card();
@@ -883,13 +883,16 @@ void wifitransfer_watchdog(void) {
 
 // The bind mount is the reason this exists. Unmounting the card where the player
 // has it leaves it mounted under the programs' name, so the player would go on
-// writing to a card the computer is writing to as well.
-void wifitransfer_let_go(void) {
+// writing to a card the computer is writing to as well. A program that outlives
+// the server is still on the card, whatever became of the mount: that is a false.
+bool wifitransfer_let_go(void) {
 	pthread_mutex_lock(&lock);
 	if (g_card_bound || process_running("thttpd")) {
 		printf("wifitransfer: the card is going to a computer; stopping the server\n");
 		stop_server();
 		running_cache_generation++;
 	}
+	bool gone = !process_running("thttpd") && !wifitransfer_working();
 	pthread_mutex_unlock(&lock);
+	return gone;
 }

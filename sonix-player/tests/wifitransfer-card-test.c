@@ -72,10 +72,18 @@ int main(void) {
 	assert(start_server());
 	assert(mounts_of_card() == 2);
 	signal(SIGCHLD, SIG_DFL);
-	wifitransfer_let_go();
+	assert(wifitransfer_let_go());
 	assert(!process_running("thttpd") && !wifitransfer_working());
 	assert(mounts_of_card() == 1);
 	assert(umount(CARD) == 0 && mounts_of_card() == 0);
+
+	// a delete is not killed, and the card is not let go of while it runs
+	assert(system("ln -s upload.cgi /t/delete") == 0);
+	pid_t delete = start_program("/t/delete", "60");
+	assert(!wifitransfer_let_go());
+	kill(delete, SIGKILL);
+	waitpid(delete, NULL, 0);
+	assert(wifitransfer_let_go());
 
 	// nothing starts while the computer has the card
 	with_computer = true;

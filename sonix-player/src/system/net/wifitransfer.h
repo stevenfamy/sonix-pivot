@@ -87,6 +87,7 @@ bool wifitransfer_working(void);
 
 // Stops the server because the card is about to leave for a computer. The
 // switch stays as it is, and the watchdog starts it again once the card is back.
-void wifitransfer_let_go(void);
+// False when one of its programs is still at work: the card has to stay.
+bool wifitransfer_let_go(void);
 
 #endif /* WIFITRANSFER_H */
