@@ -213,6 +213,7 @@ typedef struct {
 	lv_obj_t *play_btn;	   // the circle-play corner button
 	lv_obj_t *play_menu;   // and the card it opens, one per screen
 	lv_obj_t *play_menu_random_album; // ...whose "albums in random order" row comes and goes
+	lv_obj_t *play_menu_mix; // ...the one that starts a mix from the artist
 	lv_obj_t *play_menu_pin; // ...and the one that pins the artist to Home
 	lv_obj_t *pin_btn;	   // the same for an album, which has no other menu
 	lv_obj_t *sort_btn;	   // A-Z / Z-A
@@ -3417,6 +3418,15 @@ static bool panel_of_artist(const panel_t *p) {
 	return !p->from_paths && (p->filter == LIBRARY_FILTER_ARTIST || p->filter == LIBRARY_FILTER_ALBUM_ARTIST);
 }
 
+static void play_menu_mix_cb(lv_event_t *e) {
+	(void)e;
+	panel_t *p = play_menu_panel;
+	play_menu_hide();
+	if (p && panel_of_artist(p)) {
+		player_start_mix(p->filter, p->filter_value, p->filter_value);
+	}
+}
+
 static void play_menu_pin_cb(lv_event_t *e) {
 	(void)e;
 	panel_t *p = play_menu_panel;
@@ -3426,10 +3436,18 @@ static void play_menu_pin_cb(lv_event_t *e) {
 	}
 }
 
+static void album_mix_action(void *user) {
+	const panel_t *p = user;
+	player_start_mix(LIBRARY_FILTER_ALBUM, p->filter_value, p->title);
+}
+
 static void pin_clicked_cb(lv_event_t *e) {
 	panel_t *p = lv_event_get_user_data(e);
-	popover_item_t item = homepanel_pin_item(LIBRARY_PIN_ALBUM, p->filter_value, p->title);
-	popover_show(lv_event_get_current_target(e), &item, 1);
+	const popover_item_t items[] = {
+		{"start_a_mix", album_mix_action, p},
+		homepanel_pin_item(LIBRARY_PIN_ALBUM, p->filter_value, p->title),
+	};
+	popover_show(lv_event_get_current_target(e), items, 2);
 }
 
 static void play_menu_dismiss_cb(lv_event_t *e) {
@@ -3452,6 +3470,7 @@ static void play_menu_build(panel_t *p) {
 	p->play_menu_random_album =
 		dialog_menu_row(card, "medialist_play_albums_in_random_order", false, play_menu_random_album_cb, NULL);
 	dialog_menu_row(card, "medialist_queue_random_track", false, play_menu_random_track_cb, NULL);
+	p->play_menu_mix = dialog_menu_row(card, "start_a_mix", false, play_menu_mix_cb, NULL);
 	p->play_menu_pin = dialog_menu_row(card, "pin_to_home", false, play_menu_pin_cb, NULL);
 }
 
@@ -3469,6 +3488,7 @@ static void play_menu_clicked_cb(lv_event_t *e) {
 	bool random_albums = p->kind == LIBRARY_LIST_ALBUMS && !p->from_paths && p->count >= 2 &&
 						 device_state_album_chaining();
 	lv_obj_set_hidden(p->play_menu_random_album, !random_albums);
+	lv_obj_set_hidden(p->play_menu_mix, !panel_of_artist(p));
 	lv_obj_set_hidden(p->play_menu_pin, !panel_of_artist(p));
 	settingsrow_set_name(lv_obj_get_child(p->play_menu_pin, 0),
 						 library_pinned(LIBRARY_PIN_ARTIST, p->filter_value) ? "unpin_from_home" : "pin_to_home");
@@ -3566,6 +3586,11 @@ static void menu_queue_action(void *user) {
 	}
 }
 
+static void menu_mix_action(void *user) {
+	(void)user;
+	player_start_mix(LIBRARY_FILTER_NONE, menu_path, menu_name);
+}
+
 static void menu_details_action(void *user) {
 	(void)user;
 	if (menu_path[0]) {
@@ -3621,7 +3646,7 @@ static void menu_btn_cb(lv_event_t *e) {
 		menu_album[0] = '\0';
 	}
 
-	popover_item_t items[6];
+	popover_item_t items[7];
 	int n = 0;
 	// The two "add to" lines stay next to each other: they are the same kind
 	// of thing, and reading past one to reach the other is friction with no
@@ -3640,6 +3665,11 @@ static void menu_btn_cb(lv_event_t *e) {
 		items[n++] = (popover_item_t){"add_to_playlist", menu_playlist_action, NULL};
 	}
 
+	// A list of files may name one the library does not know.
+	char title[256];
+	if (library_track_title(menu_path, title, sizeof(title))) {
+		items[n++] = (popover_item_t){"start_a_mix", menu_mix_action, NULL};
+	}
 	items[n++] = homepanel_pin_item(LIBRARY_PIN_SONG, menu_path, menu_name);
 
 	// Only when there is an album to show, and not when this list already IS

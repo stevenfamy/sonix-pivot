@@ -4,7 +4,7 @@
 
 #include "src/gui/shell/dialog.h"
 
-#define POPOVER_MAX_ITEMS 8
+#define POPOVER_MAX_ITEMS 10
 #define POPOVER_MARGIN 10 // gap between the anchor and the menu, and to screen edges
 
 static lv_obj_t *veil; // full-screen, catches the tap that dismisses

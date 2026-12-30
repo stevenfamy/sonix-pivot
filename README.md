@@ -84,6 +84,10 @@ with Microsoft or HiBy.
   how many songs match. One can also ask for a word in a folder's name, "in folders
   with *chinese*". They are up to date each time you open one. Four are there to
   start with, yours to change or delete.
+- **Start a mix**, in the menu of a song, an album, an artist and in Now Playing, makes a
+  queue of songs from the card that go with it, by genre, artist and year, and keeps
+  adding to it for as long as you listen. Songs heard lately come last. It works
+  offline, from the tags alone.
 - **search** has its results under three words, **tracks**, **albums** and
   **artists**, each with its count. Every text field looks the same, a white box, over
   a flat keyboard whose keys leave no gaps between them.
@@ -981,7 +985,7 @@ sonix-player/
 │   │   │   ├── library/             index, tag reading, cover art, playlists, audiobooks, lyrics and
 │   │   │   │                        LRCLIB, artist photos, downloading all that is missing, play counts
 │   │   │   ├── net/                 HTTP, TLS, HLS, mDNS, transfer page
-│   │   │   ├── playback/            queue, play history, device state, audiobooks, sleep timers
+│   │   │   ├── playback/            queue, mixes, play history, device state, audiobooks, sleep timers
 │   │   │   ├── remote/              AirPlay, DLNA, SonixLink
 │   │   │   └── streaming/           radio and podcast clients, downloads, OPML, caches
 │   │   │

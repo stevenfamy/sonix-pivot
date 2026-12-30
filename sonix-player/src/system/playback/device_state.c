@@ -12,6 +12,7 @@
 #include "src/system/library/metadata.h"
 #include "src/system/playback/audiobook.h"
 #include "src/system/playback/playhistory.h"
+#include "src/system/playback/mix.h"
 #include "src/system/playback/playlist.h"
 #include "src/system/remote/dlna.h"
 #include "src/system/streaming/podcast.h"
@@ -379,6 +380,7 @@ static void queue_persist(void) {
 	// large library the write alone would outlast the track.
 	library_index_spec_t spec;
 	if (playlist_library_spec(&spec)) {
+		library_queue_save_mix(NULL);
 		queue_save_query_form(&spec);
 		saved_queue_revision = revision;
 		queue_ever_saved = true;
@@ -404,7 +406,15 @@ static void queue_persist(void) {
 	}
 
 	if (filled > 0) {
+		// Cleared before and written after: a power cut between the two never
+		// leaves another queue called a mix.
+		if (!playlist_mix()) {
+			library_queue_save_mix(NULL);
+		}
 		library_queue_save((const char *const *)list, filled, current, playlist_is_custom());
+		if (playlist_mix()) {
+			library_queue_save_mix(playlist_mix());
+		}
 		saved_queue_revision = revision;
 		queue_ever_saved = true;
 	}
@@ -761,6 +771,10 @@ void device_state_restore_list(const char *const *list, int count, int start_ind
 	// folder queue before the reboot has to stay one, or it would never be
 	// refreshed from the disk again.
 	playlist_set_custom(custom);
+	library_mix_t mix;
+	if (library_queue_load_mix(&mix)) {
+		playlist_set_mix(&mix);
+	}
 
 	// Prefer the remembered track over the saved index: the two agree unless
 	// the position row was written after the list, and the track is what the
@@ -1393,6 +1407,8 @@ bool device_state_advance_auto(char *out_path, size_t out_size) {
 	char path[512];
 	playlist_resync_to_current();
 
+	mix_fill_now();
+
 	// The end of a record or of a folder, asked before the queue is advanced
 	// rather than after it fails to advance.
 	//
@@ -1505,6 +1521,8 @@ static void playlist_resync_to_current(void) {
 bool device_state_next(char *out_path, size_t out_size) {
 	char path[512];
 	playlist_resync_to_current();
+
+	mix_fill_now();
 
 	// The same step a track running out would take. Without this the two
 	// options only worked when the player was left alone: pressing next on the

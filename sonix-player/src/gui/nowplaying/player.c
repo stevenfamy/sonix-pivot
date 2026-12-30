@@ -41,6 +41,7 @@
 #include "src/system/audio/readahead.h"
 #include "src/system/playback/audiobook.h"
 #include "src/system/playback/device_state.h"
+#include "src/system/playback/mix.h"
 #include "src/system/remote/airplay.h"
 #include "src/system/remote/dlna.h"
 #include "src/system/bluetooth/btreceiver.h"
@@ -3557,6 +3558,9 @@ static void update_progress(void) {
 	if (state.status == AUDIO_STATUS_PLAYING && !state.live) {
 		device_state_read_ahead(state.progress_current_secs, state.progress_total_secs);
 	}
+	if (!trackmenu_queue_busy() && mix_poll()) {
+		trackmenu_notify_now_playing();
+	}
 	lyrics_request(&state);
 	lyrics_follow(state.progress_current_secs);
 	apply_playback_status(state.status);
@@ -3960,6 +3964,13 @@ void player_play_file(const char *filepath) {
 	device_state_play_file(filepath); // builds folder queue, loads metadata, starts playback
 
 	player_refresh_now_playing();
+}
+
+void player_start_mix(library_filter_t filter, const char *value, const char *name) {
+	if (mix_start(filter, value, name, false)) {
+		player_refresh_now_playing();
+		switch_screen(player_screen);
+	}
 }
 
 // audio_pause() rather than device_state_toggle_play_pause(): this is a pause,

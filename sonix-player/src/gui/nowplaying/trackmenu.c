@@ -8,6 +8,7 @@
 #include <time.h>
 
 #include "src/gui/fonts/fonts.h"
+#include "src/gui/shell/metrotext.h"
 #include "src/gui/shell/homepanel.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/library/medialist.h"
@@ -27,12 +28,14 @@
 #include "src/system/audio/replaygain.h"
 #include "src/system/decode/decode.h"
 #include "src/system/library/metadata.h"
+#include "src/system/playback/audiobook.h"
 #include "src/system/playback/device_state.h"
 #include "src/system/core/lang.h"
 #include "src/gui/streaming/podcastcard.h"
 #include "src/gui/streaming/podcastpage.h"
 #include "src/system/streaming/podcastcache.h"
 #include "src/system/library/library.h"
+#include "src/system/playback/mix.h"
 #include "src/system/playback/playlist.h"
 #include "src/system/core/utils.h"
 #include "src/system/device/system.h"
@@ -607,6 +610,15 @@ static void queue_layout(void) {
 
 	lv_obj_set_hidden(queue_history_header, queue_hist_count == 0);
 	lv_obj_set_hidden(queue_now_header, queue_total == 0);
+	const library_mix_t *mix = playlist_mix();
+	if (mix) {
+		char format[64], text[320];
+		metro_lower(tr("queue_mix"), format, sizeof(format)); // the name as it is written
+		snprintf(text, sizeof(text), format, mix->name);
+		lv_label_set_text(queue_now_header, text);
+	} else {
+		settingsrow_set_name(queue_now_header, "queue_now_playing");
+	}
 	lv_obj_set_y(queue_now_header, queue_now_top() + 10);
 	lv_obj_set_y(queue_empty, queue_now_top() + METROLIST_GAP);
 
@@ -755,6 +767,10 @@ static void queue_scroll_cb(lv_event_t *e) {
 // Called from the one place in the player that sees every change of track, the
 // same way the browser and the library lists are told.
 static void queue_drag_end(bool drop);
+
+bool trackmenu_queue_busy(void) {
+	return lv_screen_active() == queue_screen && (queue_mode != QUEUE_IDLE || queue_drag.active);
+}
 
 void trackmenu_notify_now_playing(void) {
 	if (!queue_list || lv_screen_active() != queue_screen) {
@@ -1194,6 +1210,9 @@ static lv_obj_t *queue_header(const char *tag, int y) {
 	lv_obj_add_style(label, &theme_style_text, 0);
 	lv_obj_set_style_text_font(label, fonts_metro_caption(), 0);
 	lv_obj_set_pos(label, 0, y + 10);
+	lv_obj_set_width(label, lv_pct(100));
+	lv_label_set_long_mode(label, LV_LABEL_LONG_DOT); // of a mix, a name of any length
+	lv_obj_set_height(label, lv_font_get_line_height(fonts_metro_caption()));
 	lv_obj_set_hidden(label, true);
 	return label;
 }
@@ -1709,6 +1728,17 @@ static void open_cassette_cb(void *user) {
 	cassette_open(g_cfg);
 }
 
+// The song that plays goes on, and what follows it is the mix.
+static void start_mix_cb(void *user) {
+	(void)user;
+	device_state_t state;
+	device_state_get(&state);
+	if (mix_start(LIBRARY_FILTER_NONE, state.current_file, state.metadata.title, true)) {
+		player_refresh_now_playing(); // shuffle and repeat are off now
+		toast_success("mix_started");
+	}
+}
+
 void trackmenu_open(lv_obj_t *anchor) {
 	// Two tables rather than one with the label patched at runtime, because of
 	// the string-extraction tool: it reads popover_item_t initialisers (see
@@ -1747,12 +1777,17 @@ void trackmenu_open(lv_obj_t *anchor) {
 	}
 	// Without the photo where there is nobody's to show: the setting is off, or
 	// the track names no artist.
-	popover_item_t items[sizeof(ITEMS) / sizeof(ITEMS[0]) + 1];
+	popover_item_t items[sizeof(ITEMS) / sizeof(ITEMS[0]) + 2];
 	int count = 0;
 	bool photo = player_photo_artist(&state)[0] != '\0';
+	char title[256];
 	for (size_t i = 0; i < sizeof(ITEMS) / sizeof(ITEMS[0]); i++) {
 		if (photo || ITEMS[i].action != open_photo_cb) {
 			items[count++] = ITEMS[i];
+		}
+		if (ITEMS[i].action == add_to_playlist_cb && !audiobook_is_playing() &&
+			library_track_title(state.current_file, title, sizeof(title))) {
+			items[count++] = (popover_item_t){"start_a_mix", start_mix_cb, NULL};
 		}
 		if (ITEMS[i].action == add_to_playlist_cb && state.current_file[0]) {
 			items[count++] = homepanel_pin_item(LIBRARY_PIN_SONG, state.current_file, state.metadata.title);

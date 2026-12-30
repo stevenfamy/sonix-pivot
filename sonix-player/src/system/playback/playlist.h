@@ -143,6 +143,12 @@ bool playlist_is_junk_name(const char *name);
 void playlist_set_album(const char *album);
 const char *playlist_album(void);
 
+// What the queue goes on from, when it is a mix (mix.h); NULL otherwise. Set and
+// cleared as the album above, and written down by whoever writes the queue. A
+// step back from the first song of a mix stays on it.
+void playlist_set_mix(const library_mix_t *mix);
+const library_mix_t *playlist_mix(void);
+
 // Called by the boot restore once the label has been put back, so that putting
 // it back is not itself written down again.
 void playlist_note_album_restored(void);

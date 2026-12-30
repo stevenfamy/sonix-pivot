@@ -53,8 +53,9 @@ This is everything Sonix Pivot can do today, on the **HiBy R1**.
 - **Play by folder** - when a folder ends, playback goes on with the next folder.
 - **Add to queue** - as the next track or at the end.
 - **Queue** - reorder it, select tracks in it, and see the **history** of what you played today, yesterday and before.
+- **Start a mix** - from the menu of a song, an album or an artist, or from Now Playing's own menu: a queue of songs from your card that go with it, by genre, artist and year, with your favourites and what you play most a little more often. Songs you heard lately come last, and no artist comes twice in a row while there are others. It adds songs by itself for as long as you listen, needs no internet, and pauses while you repeat. A mix started from the song that plays does not interrupt it, and **Remember track** brings it back after a restart.
 - **Gapless** - no silence between tracks of the same album, also over Bluetooth.
-- **Fade** - the end of a track fades into the next one, from 1 to 10 seconds. Tracks that follow each other on one album are left alone.
+- **Fade** - the end of a track fades out and the next one fades in, from 1 to 10 seconds. Tracks that follow each other on one album are left alone.
 - **ReplayGain** - off, by track, by album, or by track only when shuffled, read from the tags.
 - **Remember track** - the queue and the position are still there after a restart. You can also open Now Playing straight away at startup.
 - **Sleep timer** - set a time and the playback pauses by itself when it runs out. Music fades out over the last 20 seconds. There is one for music, one for audiobooks and one for podcasts.

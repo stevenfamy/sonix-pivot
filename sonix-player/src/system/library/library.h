@@ -895,6 +895,34 @@ void library_queue_save_index(int current_index);
 void library_queue_save_album(const char *album);
 bool library_queue_load_album(char *out, int size);
 
+// What a mix goes on from: a song (LIBRARY_FILTER_NONE and its path), an album or
+// an artist; and the name it was started under.
+typedef struct {
+	library_filter_t filter;
+	char value[512];
+	char name[256];
+} library_mix_t;
+
+typedef struct {
+	char path[512];
+	char artist[256];
+	bool heard; // among the last 200 played
+	int score;	// up to about a hundred
+} library_mix_song_t;
+
+// Songs that go with it, the best first but those heard lately after all others:
+// of the same genres, years and artists, with something added for a favourite,
+// for one played often, and for luck. Returns how many, fewer than `max` only
+// where the library has no more. Not on the interface thread.
+int library_mix_pool(const library_mix_t *mix, library_mix_song_t *out, int max);
+
+// The song itself, or one of the album or artist. False when there is none.
+bool library_mix_first(const library_mix_t *mix, char *out, size_t out_size);
+
+// The same beside the queue as the album above; NULL when it is no mix.
+void library_queue_save_mix(const library_mix_t *mix);
+bool library_queue_load_mix(library_mix_t *out);
+
 // The same job for a queue that is a library list: the query it was built from
 // and where playback had got to, instead of every row of its answer. Replaces
 // whichever of the two forms was stored before, so exactly one of them ever

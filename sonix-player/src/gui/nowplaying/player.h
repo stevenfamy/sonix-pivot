@@ -17,6 +17,9 @@ void player_init(gui_config_t *cfg);
 // Does not bring the player up; call player_sheet_open() separately.
 void player_play_file(const char *filepath);
 
+// Starts a mix (mix.h) with another song than the one playing, and goes to it.
+void player_start_mix(library_filter_t filter, const char *value, const char *name);
+
 // Re-reads the loaded track and repaints the now-playing UI. For callers
 // that set up playback through device_state directly (queue jumps, list
 // playback).

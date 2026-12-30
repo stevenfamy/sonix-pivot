@@ -147,6 +147,8 @@ static const char *const SCHEMA[] = {
 	// table because a new table needs no migration on a card that already holds
 	// the others.
 	"CREATE TABLE IF NOT EXISTS PLAYBACK_QUEUE_ALBUM(id INT PRIMARY KEY, album TEXT)",
+	// The same for a queue that is a mix: what it goes on from.
+	"CREATE TABLE IF NOT EXISTS PLAYBACK_QUEUE_MIX(id INT PRIMARY KEY, filter INT, value TEXT, name TEXT)",
 
 	// Local: how many tracks each playlist holds, so the playlists page does not
 	// have to walk every entry against the card to draw a subtitle. Keyed by
@@ -1776,7 +1778,7 @@ static bool playlist_table(const char *name, char *out, size_t out_size);
 static const char *const KEPT_TABLES[] = {
 	"FAVOURITES",			"PLAYBACK_STATE",		"PLAYBACK_QUEUE", "PLAYBACK_QUEUE_STATE",
 	"PLAYBACK_QUEUE_QUERY", "PLAYBACK_QUEUE_ALBUM", "PLAYLIST_MIGRATION",   "PLAY_COUNTS",
-	"PLAY_HISTORY", "LISTENING_DAYS", "SMART_LISTS", "PINS",
+	"PLAY_HISTORY", "LISTENING_DAYS", "SMART_LISTS", "PINS", "PLAYBACK_QUEUE_MIX",
 };
 
 // Copies one table from the attached damaged file. A table the damage reaches
@@ -3251,6 +3253,20 @@ static void smart_names(sqlite3_str *sql, const char *set) {
 	sqlite3_str_appendall(sql, ")");
 }
 
+// Of one of these genres (0) or artists (1), also by the names a tag splits into,
+// as in filter_where().
+static void names_match(sqlite3_str *sql, int by, const char *set) {
+	static const char *const columns[] = {"genre", "artist"}, *const links[] = {"GENRE_LINK", "ARTIST_LINK"};
+	sqlite3_str_appendf(sql, "(%s IN ", columns[by]);
+	smart_names(sql, set);
+	if (by ? artist_links : genre_links) {
+		sqlite3_str_appendf(sql, " OR MEDIA_TABLE.path IN (SELECT path FROM %s WHERE %s IN ", links[by], columns[by]);
+		smart_names(sql, set);
+		sqlite3_str_appendall(sql, ")");
+	}
+	sqlite3_str_appendall(sql, ")");
+}
+
 static char card_root[512];
 
 void library_set_card_root(const char *root) { snprintf(card_root, sizeof(card_root), "%s", root ? root : ""); }
@@ -3261,21 +3277,11 @@ static char *smart_sql(const library_smart_t *s, const char *select) {
 	sqlite3_str_appendf(
 		sql, "SELECT %s FROM MEDIA_TABLE LEFT JOIN PLAY_COUNTS c ON c.path = MEDIA_TABLE.path WHERE 1", select);
 
-	// Also by the names a tag splits into, as in filter_where().
-	static const char *const columns[] = {"genre", "artist"}, *const links[] = {"GENRE_LINK", "ARTIST_LINK"};
-	const bool linked[] = {genre_links, artist_links};
 	for (int i = 0; i < 2; i++) {
-		if (!s->sets[i][0]) {
-			continue;
+		if (s->sets[i][0]) {
+			sqlite3_str_appendall(sql, " AND ");
+			names_match(sql, i, s->sets[i]);
 		}
-		sqlite3_str_appendf(sql, " AND (%s IN ", columns[i]);
-		smart_names(sql, s->sets[i]);
-		if (linked[i]) {
-			sqlite3_str_appendf(sql, " OR MEDIA_TABLE.path IN (SELECT path FROM %s WHERE %s IN ", links[i], columns[i]);
-			smart_names(sql, s->sets[i]);
-			sqlite3_str_appendall(sql, ")");
-		}
-		sqlite3_str_appendall(sql, ")");
 	}
 	if (s->sets[LIBRARY_SMART_DECADE][0]) {
 		sqlite3_str_appendall(sql, " AND CAST(year / 10 * 10 AS TEXT) IN ");
@@ -8588,6 +8594,38 @@ bool library_queue_load_album(char *out, int size) {
 	return out[0] != '\0';
 }
 
+void library_queue_save_mix(const library_mix_t *mix) {
+	pthread_mutex_lock(&db_lock);
+	sqlite3_stmt *stmt = NULL;
+	if (db && !mix) {
+		exec("DELETE FROM PLAYBACK_QUEUE_MIX");
+	} else if (db && sqlite3_prepare_v2(db, "INSERT OR REPLACE INTO PLAYBACK_QUEUE_MIX VALUES(0,?1,?2,?3)", -1, &stmt,
+										NULL) == SQLITE_OK) {
+		sqlite3_bind_int(stmt, 1, mix->filter);
+		sqlite3_bind_text(stmt, 2, mix->value, -1, SQLITE_TRANSIENT);
+		sqlite3_bind_text(stmt, 3, mix->name, -1, SQLITE_TRANSIENT);
+		sqlite3_step(stmt);
+	}
+	sqlite3_finalize(stmt);
+	pthread_mutex_unlock(&db_lock);
+}
+
+bool library_queue_load_mix(library_mix_t *out) {
+	*out = (library_mix_t){0};
+	pthread_mutex_lock(&db_lock);
+	sqlite3_stmt *stmt = NULL;
+	if (db && sqlite3_prepare_v2(db, "SELECT filter, COALESCE(value,''), COALESCE(name,'') FROM PLAYBACK_QUEUE_MIX", -1,
+								 &stmt, NULL) == SQLITE_OK &&
+		sqlite3_step(stmt) == SQLITE_ROW) {
+		out->filter = (library_filter_t)sqlite3_column_int(stmt, 0);
+		snprintf(out->value, sizeof(out->value), "%s", sqlite3_column_text(stmt, 1));
+		snprintf(out->name, sizeof(out->name), "%s", sqlite3_column_text(stmt, 2));
+	}
+	sqlite3_finalize(stmt);
+	pthread_mutex_unlock(&db_lock);
+	return out->value[0] != '\0';
+}
+
 void library_queue_save_index(int current_index) {
 	pthread_mutex_lock(&db_lock);
 	sqlite3_stmt *stmt = NULL;
@@ -9262,6 +9300,181 @@ int library_recent_albums(library_pin_t *out, int max) {
 	}
 	sqlite3_finalize(played);
 	sqlite3_finalize(album);
+	pthread_mutex_unlock(&db_lock);
+	return count;
+}
+
+// ---------------------------------------------------------------------------
+// What a mix goes on with
+// ---------------------------------------------------------------------------
+
+#define MIX_IDS 320 // most candidates looked at closely
+
+// The tracks it is started from. With their one parameter.
+static const char *mix_where(const library_mix_t *mix) {
+	const char *where = filter_where(mix->filter);
+	return where ? where : "path=?1";
+}
+
+static sqlite3_stmt *mix_prepare_locked(char *sql, const library_mix_t *mix) {
+	sqlite3_stmt *stmt = NULL;
+	if (db && sql && sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) == SQLITE_OK && mix) {
+		sqlite3_bind_text(stmt, 1, mix->value, -1, SQLITE_TRANSIENT);
+	}
+	sqlite3_free(sql);
+	return stmt;
+}
+
+bool library_mix_first(const library_mix_t *mix, char *out, size_t out_size) {
+	bool found = false;
+	pthread_mutex_lock(&db_lock);
+	sqlite3_stmt *stmt = mix_prepare_locked(
+		sqlite3_mprintf("SELECT path FROM MEDIA_TABLE WHERE %s ORDER BY random() LIMIT 1", mix_where(mix)), mix);
+	if (stmt && sqlite3_step(stmt) == SQLITE_ROW) {
+		snprintf(out, out_size, "%s", sqlite3_column_text(stmt, 0));
+		found = true;
+	}
+	sqlite3_finalize(stmt);
+	pthread_mutex_unlock(&db_lock);
+	return found;
+}
+
+// The most common genres or artists of those tracks, as a set for names_match().
+// A tag that splits counts by its names and not as a whole.
+static void mix_names(const library_mix_t *mix, const char *column, const char *link, char *set, size_t size) {
+	set[0] = '\0';
+	pthread_mutex_lock(&db_lock);
+	sqlite3_stmt *stmt = mix_prepare_locked(
+		sqlite3_mprintf(
+			"SELECT n FROM (SELECT %s AS n FROM MEDIA_TABLE WHERE %s"
+			" AND NOT EXISTS(SELECT 1 FROM %s l WHERE l.path=MEDIA_TABLE.path)"
+			" UNION ALL SELECT %s FROM %s WHERE path IN (SELECT path FROM MEDIA_TABLE WHERE %s))"
+			" WHERE n <> '' AND lower(n) NOT IN ('unknown','other','unknown artist','various artists')"
+			" GROUP BY lower(n) ORDER BY COUNT(*) DESC LIMIT 3",
+			column, mix_where(mix), link, column, link, mix_where(mix)),
+		mix);
+	size_t at = 0;
+	while (stmt && sqlite3_step(stmt) == SQLITE_ROW) {
+		const char *name = (const char *)sqlite3_column_text(stmt, 0);
+		size_t length = strlen(name);
+		if (at + length + 2 <= size) {
+			if (at) {
+				set[at++] = LIBRARY_SMART_SEP;
+			}
+			memcpy(set + at, name, length + 1);
+			at += length;
+		}
+	}
+	sqlite3_finalize(stmt);
+	pthread_mutex_unlock(&db_lock);
+}
+
+typedef struct {
+	sqlite3_int64 ids[MIX_IDS];
+	int count;
+} mix_ids_t;
+
+// Up to `max` of what a condition finds, any of them. Takes `where`.
+static void mix_gather(mix_ids_t *pool, sqlite3_str *where, int max) {
+	char *condition = sqlite3_str_finish(where);
+	pthread_mutex_lock(&db_lock);
+	sqlite3_stmt *stmt = mix_prepare_locked(
+		sqlite3_mprintf("SELECT rowid FROM MEDIA_TABLE WHERE %s ORDER BY random() LIMIT %d", condition, max), NULL);
+	sqlite3_free(condition);
+	while (stmt && pool->count < MIX_IDS && sqlite3_step(stmt) == SQLITE_ROW) {
+		sqlite3_int64 id = sqlite3_column_int64(stmt, 0);
+		bool have = false;
+		for (int i = 0; i < pool->count && !have; i++) {
+			have = pool->ids[i] == id;
+		}
+		if (!have) {
+			pool->ids[pool->count++] = id;
+		}
+	}
+	sqlite3_finalize(stmt);
+	pthread_mutex_unlock(&db_lock);
+}
+
+int library_mix_pool(const library_mix_t *mix, library_mix_song_t *out, int max) {
+	char sets[2][1024];
+	int from = 0, to = 0;
+	mix_ids_t pool = {.count = 0};
+
+	// Let go of the library between one question and the next: a list may be
+	// waiting to scroll.
+	mix_names(mix, "genre", "GENRE_LINK", sets[0], sizeof(sets[0]));
+	mix_names(mix, "artist", "ARTIST_LINK", sets[1], sizeof(sets[1]));
+	pthread_mutex_lock(&db_lock);
+	sqlite3_stmt *stmt = mix_prepare_locked(
+		sqlite3_mprintf("SELECT MIN(year), MAX(year) FROM MEDIA_TABLE WHERE %s AND year > 0", mix_where(mix)), mix);
+	if (stmt && sqlite3_step(stmt) == SQLITE_ROW) {
+		from = sqlite3_column_int(stmt, 0);
+		to = sqlite3_column_int(stmt, 1);
+	}
+	sqlite3_finalize(stmt);
+	pthread_mutex_unlock(&db_lock);
+
+	// By what has an index first. The rest reads the whole library, and only
+	// where that has not found enough.
+	static const int most[] = {160, 40};
+	for (int i = 0; i < 2; i++) {
+		if (sets[i][0]) {
+			sqlite3_str *where = sqlite3_str_new(NULL);
+			names_match(where, i, sets[i]);
+			mix_gather(&pool, where, most[i]);
+		}
+	}
+	if (pool.count < max && from > 0) {
+		sqlite3_str *where = sqlite3_str_new(NULL);
+		sqlite3_str_appendf(where, "year BETWEEN %d AND %d", from - 5, to + 5);
+		mix_gather(&pool, where, max);
+	}
+	if (pool.count < max) {
+		sqlite3_str *where = sqlite3_str_new(NULL);
+		sqlite3_str_appendall(where, "1");
+		mix_gather(&pool, where, max);
+	}
+
+	sqlite3_str *sql = sqlite3_str_new(NULL);
+	sqlite3_str_appendall(sql, "SELECT MEDIA_TABLE.path, artist, MEDIA_TABLE.path IN"
+							   " (SELECT path FROM PLAY_HISTORY ORDER BY id DESC LIMIT 200) AS heard, abs(random() % 25)"
+							   " + 8 * EXISTS(SELECT 1 FROM FAVOURITES f WHERE f.path = MEDIA_TABLE.path)"
+							   " + min(COALESCE(c.plays, 0), 8)");
+	for (int i = 0; i < 2; i++) {
+		if (sets[i][0]) {
+			sqlite3_str_appendf(sql, " + %d * ", i ? 15 : 30);
+			names_match(sql, i, sets[i]);
+		}
+	}
+	if (from > 0) {
+		sqlite3_str_appendf(sql, " + CASE WHEN year > 0 THEN max(0, 20 - max(%d - year, year - %d, 0)) ELSE 0 END", from,
+							to);
+	}
+	sqlite3_str_appendall(sql, " AS score FROM MEDIA_TABLE LEFT JOIN PLAY_COUNTS c ON c.path = MEDIA_TABLE.path"
+							   " WHERE MEDIA_TABLE.rowid IN (");
+	for (int i = 0; i < pool.count; i++) {
+		sqlite3_str_appendf(sql, "%s%lld", i ? "," : "", pool.ids[i]);
+	}
+	sqlite3_str_appendall(sql, ") ORDER BY heard, score DESC");
+
+	int count = 0;
+	pthread_mutex_lock(&db_lock);
+	stmt = mix_prepare_locked(sqlite3_str_finish(sql), NULL);
+	while (stmt && count < max && sqlite3_step(stmt) == SQLITE_ROW) {
+		library_mix_song_t *song = &out[count];
+		const char *artist = (const char *)sqlite3_column_text(stmt, 1);
+		snprintf(song->path, sizeof(song->path), "%s", sqlite3_column_text(stmt, 0));
+		snprintf(song->artist, sizeof(song->artist), "%s", artist ? artist : "");
+		song->heard = sqlite3_column_int(stmt, 2) != 0;
+		song->score = sqlite3_column_int(stmt, 3);
+		// The library may not know yet that a file has gone.
+		char on_card[sizeof(song->path)];
+		cue_split_path(song->path, on_card, sizeof(on_card));
+		if (access(on_card, F_OK) == 0) {
+			count++;
+		}
+	}
+	sqlite3_finalize(stmt);
 	pthread_mutex_unlock(&db_lock);
 	return count;
 }

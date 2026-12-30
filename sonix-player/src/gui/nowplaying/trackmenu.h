@@ -29,4 +29,8 @@ void trackmenu_details_open(const char *path);
 // list -- so nothing here rebinds or re-reads anything.
 void trackmenu_notify_now_playing(void);
 
+// Songs of the queue are being chosen or moved, which a queue that grows by
+// itself waits for: a change of its length puts an end to either.
+bool trackmenu_queue_busy(void);
+
 #endif /* TRACKMENU_H */

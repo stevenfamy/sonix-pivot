@@ -195,6 +195,15 @@ void playlist_note_album_restored(void) {
 
 const char *playlist_album(void) { return queue_album; }
 
+static library_mix_t queue_mix; // no value: it is none
+
+void playlist_set_mix(const library_mix_t *mix) {
+	queue_mix = mix ? *mix : (library_mix_t){0};
+	revision++;
+}
+
+const library_mix_t *playlist_mix(void) { return queue_mix.value[0] ? &queue_mix : NULL; }
+
 bool playlist_is_junk_name(const char *name) {
 	if (!name || !name[0]) {
 		return true;
@@ -323,6 +332,7 @@ void playlist_clear(void) {
 	chain_valid = false;
 	queue_album[0] = '\0'; // a new queue is not an album until somebody says so
 	persist_album();
+	queue_mix.value[0] = '\0';
 	revision++;
 }
 
@@ -890,6 +900,7 @@ static bool rebuild_as_paths(uint8_t *gone) {
 	bool was_ordered = ordered_queue;
 	char album[sizeof(queue_album)];
 	snprintf(album, sizeof(album), "%s", queue_album);
+	library_mix_t mix = queue_mix;
 
 	playlist_clear();
 	size_t kept = 0;
@@ -920,7 +931,7 @@ static bool rebuild_as_paths(uint8_t *gone) {
 			order[at++] = kept_at[entry];
 		}
 	}
-	revision++;
+	playlist_set_mix(&mix);
 	playlist_set_album(album);
 
 	for (size_t i = 0; i < total; i++) {
@@ -1371,7 +1382,9 @@ bool playlist_next(char *out, size_t out_size) {
 bool playlist_prev(char *out, size_t out_size) {
 	if (entry_count == 0)
 		return false;
-	pos = (pos + entry_count - 1) % entry_count;
+	if (pos > 0 || !playlist_mix()) {
+		pos = (pos + entry_count - 1) % entry_count;
+	}
 	return playlist_current_path(out, out_size);
 }
 
