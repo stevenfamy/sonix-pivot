@@ -6,6 +6,7 @@
 
 #include "src/gui/library/browser.h"
 #include "src/gui/shell/animpark.h"
+#include "src/gui/shell/azindex.h"
 #include "src/gui/shell/gui.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/library/audiobooks.h"
@@ -208,7 +209,10 @@ static void back_underlay_build(void) {
 	lv_obj_set_clickable(back_underlay, false);
 
 	lv_obj_t *target = NULL;
-	if (lv_screen_active() == browser_screen && browser_can_go_up()) {
+	lv_obj_t *letters = azindex_grid();
+	if (letters) {
+		target = lv_screen_active(); // the same page without them
+	} else if (lv_screen_active() == browser_screen && browser_can_go_up()) {
 		target = NULL; // parent folder: no ready-made page to show
 	} else if (back_stays_in_page()) {
 		// The step back stays on this same page (a list's internal stack:
@@ -233,6 +237,9 @@ static void back_underlay_build(void) {
 	}
 
 	if (target) {
+		if (letters) {
+			lv_obj_set_hidden(letters, true);
+		}
 		bool was_hidden = lv_obj_is_hidden(target);
 		if (was_hidden) {
 			lv_obj_set_hidden(target, false);
@@ -244,6 +251,9 @@ static void back_underlay_build(void) {
 		back_snapshot = lv_snapshot_take(target, LV_COLOR_FORMAT_RGB565);
 		if (was_hidden) {
 			lv_obj_set_hidden(target, true);
+		}
+		if (letters) {
+			lv_obj_set_hidden(letters, false);
 		}
 		if (back_snapshot) {
 			lv_obj_t *img = lv_image_create(back_underlay);
@@ -627,6 +637,11 @@ void back_btn_cb(lv_event_t *e) {
 		if (!player_lyrics_close()) {
 			player_sheet_close(true);
 		}
+		return;
+	}
+
+	// The letters over a long list are a step in from it.
+	if (azindex_close()) {
 		return;
 	}
 

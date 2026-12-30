@@ -288,11 +288,6 @@ static void name_layer_show(const char *initial);
 // ---------------------------------------------------------------------------
 
 static void open_playlist(const char *name) {
-	if (playlists_count_tracks(name) <= 0) {
-		gui_notify_popup("playlist_empty_playlist");
-		return;
-	}
-
 	medialist_open(name, LIBRARY_LIST_PLAYLIST, LIBRARY_FILTER_NONE, name);
 }
 

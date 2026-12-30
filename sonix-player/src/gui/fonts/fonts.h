@@ -54,7 +54,6 @@ extern lv_font_t font_ui_48;
 extern lv_font_t font_ui_36_bold;
 // The letter shown in the middle of the screen while the A-Z list index is in
 // use: one letter at a time, and it has to read from a distance.
-extern lv_font_t font_ui_64_bold;
 extern lv_font_t font_ui_72; // behind the largest Metro faces, nothing else is this big
 
 // Caveat is opened only when the cassette visualiser is first built.

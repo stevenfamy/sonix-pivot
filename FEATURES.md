@@ -27,7 +27,7 @@ This is everything Sonix Pivot can do today, on the **HiBy R1**.
 - **Browse** - go through the folders of the card as they are.
 - **Search** across tracks, albums and artists.
 - **Sorting** - by name, date added or year. Albums can also be grouped by artist A-Z or Z-A, with album titles A-Z within each artist.
-- **A-Z bar** on the side when you scroll a long list.
+- **Letters** - a long list shows the letter you are at while it scrolls; tap it to jump to another one.
 - **Sorting works with every alphabet**, ignores upper and lower case and accents, and skips words like "The" at the start (you can turn that off).
 - **Albums with the same name stay apart** when they belong to different artists or folders.
 - **Split artists and genres** - a track with "A & B" or "A feat. B" shows up under both names. You choose the symbols that split them, and you can add names that must never be split.

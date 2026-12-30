@@ -115,8 +115,8 @@ static struct {
 //
 // Listed alphabetically, either way round, in the music library's own
 // collation: accents folded, a leading article skipped when the library skips
-// them. The letters of the A-Z strip come from the same collation, so each
-// points at the rows it names. All three are kept once they have been read.
+// them. The letters (azindex.h) come from the same collation, so each points at
+// the rows it names. All three are kept once they have been read.
 // ---------------------------------------------------------------------------
 
 typedef struct {
@@ -231,13 +231,19 @@ static void terms_scrolled_cb(lv_event_t *e) {
 	}
 	kept[browse].scroll = lv_obj_get_scroll_y(term_list);
 	terms_window();
-	azindex_flash(term_index);
+	azindex_flash(term_index, (LV_MAX(kept[browse].scroll, 0) + ROW_PITCH / 2) / ROW_PITCH);
+}
+
+static void terms_jump(void *user, int bucket) {
+	(void)user;
+	lv_obj_scroll_to_y(term_list, kept[browse].first[bucket] * ROW_PITCH, LV_ANIM_OFF);
 }
 
 // Draws the list of `browse`, where it was left.
 static void terms_draw(void) {
 	const terms_t *t = &kept[browse];
 	int scroll = t->scroll;
+	azindex_close(); // another list, or this one the other way round
 	lv_image_set_src(lv_obj_get_child(sort_btn, 0), terms_desc(browse) ? &icon_sort_za : &icon_sort_az);
 	set_message(term_message, t->count ? NULL : t->failed ? "radio_directory_unreachable" : "loading");
 	for (int i = 0; i < ROW_POOL; i++) {
@@ -248,7 +254,7 @@ static void terms_draw(void) {
 	lv_obj_scroll_to_y(term_list, scroll, LV_ANIM_OFF);
 	kept[browse].scroll = scroll;
 	terms_window();
-	azindex_set_rows(term_index, t->first, t->count, terms_desc(browse));
+	azindex_set_rows(term_index, t->first, t->count);
 }
 
 static void sort_clicked_cb(lv_event_t *e) {
@@ -664,7 +670,7 @@ static void build_lists(void) {
 		row->index = -1;
 	}
 	sort_btn = metrolist_button(radiopage_screen, g_cfg, 1, &icon_sort_az, sort_clicked_cb);
-	term_index = azindex_create(radiopage_screen, g_cfg, page_top, term_list, ROW_PITCH, terms_window);
+	term_index = azindex_create(term_list, terms_jump, NULL);
 
 	lv_obj_add_style(radiolist_screen, &theme_style_screen, 0);
 	list_title = settingsrow_title(radiolist_screen, g_cfg, "radio");
@@ -694,7 +700,7 @@ static void show_word(int word, bool slide) {
 	asked.what = ASKED_NOTHING; // whatever else was on its way
 
 	if (!terms) {
-		azindex_set_rows(term_index, NULL, 0, false);
+		azindex_set_rows(term_index, NULL, 0);
 		list_mode_t mode = (list_mode_t)word;
 		bool same = again && list_mode == mode;
 		list_mode = mode;
@@ -706,7 +712,7 @@ static void show_word(int word, bool slide) {
 	if (connected) {
 		terms_draw();
 	} else {
-		azindex_set_rows(term_index, NULL, 0, false);
+		azindex_set_rows(term_index, NULL, 0);
 	}
 }
 

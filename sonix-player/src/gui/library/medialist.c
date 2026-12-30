@@ -15,6 +15,7 @@
 
 #include "src/gui/nowplaying/coverloader.h"
 #include "src/gui/fonts/fonts.h"
+#include "src/gui/shell/azindex.h"
 #include "src/gui/shell/dialog.h"
 #include "src/gui/shell/gui.h"
 #include "src/gui/shell/icons.h"
@@ -22,6 +23,7 @@
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/library/playlistpage.h"
 #include "src/gui/shell/popover.h"
+#include "src/gui/shell/metrolist.h"
 #include "src/gui/shell/metrotext.h"
 #include "src/gui/shell/pageflip.h"
 #include "src/gui/shell/settingsrow.h"
@@ -126,33 +128,6 @@ lv_obj_t *medialist_albums_screen;
 // beneath it would only say it again.
 #define TRACKNO_WIDTH 44
 
-// ---------------------------------------------------------------------------
-// The A-Z strip
-//
-// A column of letters down the right edge of the long alphabetical lists, the
-// way a phone's contacts do it: it appears while the list is moving, a press
-// anywhere on it jumps to that letter, and sliding a finger down it walks the
-// alphabet. The letter under the finger is drawn large in the middle of the
-// screen, because a finger on the strip covers the strip.
-//
-// '#' comes first because that is where the list itself starts: digits and
-// punctuation sort above A (see library_index_letter).
-// ---------------------------------------------------------------------------
-// '#', A to Z, and one at the end for everything the collation files BELOW Z:
-// Cyrillic, Greek, kana, Hangul, CJK. Without it those rows sit under the strip
-// with no letter pointing at them, which on a card with Russian tags reads as
-// "the artist is not in the list at all".
-//
-// The names are library.c's: the handles count their rows into these same
-// buckets, and two spellings of the same number is how they would drift apart.
-#define INDEX_BUCKETS LIBRARY_INDEX_BUCKETS
-#define INDEX_PAST_Z_SLOT LIBRARY_INDEX_PAST_Z_SLOT
-#define INDEX_BAR_WIDTH 28
-#define INDEX_HIDE_MS 2500	// no scrolling and no touch for this long: it goes
-#define INDEX_HINT_MS 450	// the big letter outstays the finger by a moment
-#define INDEX_MIN_ROWS 30	// shorter lists are quicker to just scroll
-#define INDEX_ENGAGE_PX 6	// upward or downward movement that claims the press
-
 typedef struct {
 	char *name;
 	char *path; // the track's file; on album rows a representative track
@@ -255,7 +230,8 @@ typedef struct {
 	library_index_t *ix;
 	library_order_t list_order; // what the handle was opened with, to open it again
 	bool list_desc;
-	bool index_wanted; // whether this KIND of list has a strip at all
+	azindex_t *index;  // its letters; NULL on an artist's albums
+	bool index_wanted; // whether this KIND of list has them at all
 	winrow_t *window; // WINDOW_ROWS of them, allocated once with the panel
 	int window_first; // index of window[0]; -1 when nothing is cached
 	int window_count;
@@ -325,24 +301,6 @@ typedef struct {
 	lv_obj_t **disc_heads; // ...and the heading above it
 	int disc_count;
 	uint16_t *track_no;	  // each row's track number; NULL outside an album
-
-	// The A-Z strip down the right edge and the letter it shows in the middle
-	// of the screen while a finger is on it. index_row[] is the strip read from
-	// top to bottom -- already turned round on a Z-A list -- and holds the row
-	// each letter jumps to.
-	lv_obj_t *index_bar;
-	lv_obj_t *index_letters[INDEX_BUCKETS];
-	lv_obj_t *index_hint;
-	lv_obj_t *index_hint_label;
-	int index_row[INDEX_BUCKETS];
-	bool index_enabled; // this list is one the strip makes sense on
-	bool index_desc;	// the list runs Z-A, so the strip does too
-	uint32_t index_wanted_at;
-	uint32_t index_hint_at;
-	// Where a press on the strip started, and whether it has turned out to be
-	// the strip's rather than the page's. Until it has, nothing moves.
-	lv_point_t index_press;
-	bool index_engaged;
 
 	// Selection mode, on the lists panel_selectable() allows: a long press on
 	// a row starts it, taps then choose rows, and the corner holds the way out
@@ -601,7 +559,7 @@ static void model_clear(panel_t *p) {
 // on to one copy it first.
 // ---------------------------------------------------------------------------
 
-static void index_rebuild(panel_t *p, bool enabled, bool descending);
+static void index_rebuild(panel_t *p);
 static void album_grid_clear(void);
 static void row_drop_thumb(panel_t *p, row_t *row);
 static void album_places_load(panel_t *p);
@@ -634,11 +592,28 @@ static bool window_fill_cb(const char *name, const char *path, const char *artis
 	return true;
 }
 
+// What a list without rows says, under its head or its count.
+static void empty_update(panel_t *p) {
+	lv_obj_set_hidden(p->empty, p->count != 0);
+	if (p->count != 0) {
+		return;
+	}
+	lv_obj_set_y(p->empty, p->head_height + p->count_height + ROW_PAD);
+	bool playlist = p->kind == LIBRARY_LIST_PLAYLIST;
+	if (!playlist && p->kind != LIBRARY_LIST_FAVOURITES) {
+		lv_label_set_text(p->empty, tr(p->kind == LIBRARY_LIST_MOST_PLAYED ? "medialist_most_played_empty" : "nothing_to_show"));
+		return;
+	}
+	char entry[128]; // as it is written in the menu
+	metro_lower(tr(playlist ? "add_to_playlist" : "medialist_add_to_favourites"), entry, sizeof(entry));
+	lv_label_set_text_fmt(p->empty, tr(playlist ? "playlist_no_tracks" : "favourites_none"), entry);
+}
+
 static void panel_count_update(panel_t *p) {
 	// The head has the count among its facts.
 	p->count_height = p->head ? 0 : lv_font_get_line_height(&font_ui_18) + 12;
 	lv_obj_set_hidden(p->count_label, p->count_height == 0);
-	lv_obj_set_y(p->empty, p->head_height + 120);
+	empty_update(p);
 	if (!p->count_height) {
 		return;
 	}
@@ -695,13 +670,8 @@ static void panel_refresh_stale(panel_t *p) {
 	if (p->head) {
 		head_facts_load(p);
 	}
-	lv_obj_set_height(p->body, body_height(p));
-	if (p->count == 0) {
-		lv_obj_set_hidden(p->empty, false);
-	} else {
-		lv_obj_set_hidden(p->empty, true);
-	}
-	index_rebuild(p, p->index_wanted, p->index_desc);
+	metrolist_set_height(p->list, p->body, body_height(p));
+	index_rebuild(p);
 }
 
 // Brings `index` into the cached band, reading a windowful around it. The band
@@ -2426,335 +2396,38 @@ static void model_remove(panel_t *p, int index) {
 	}
 
 	lv_obj_set_height(p->body, body_height(p));
-	if (p->count == 0) {
-		lv_obj_set_hidden(p->empty, false);
-	}
 	window_update(p);
 }
 
 // ---------------------------------------------------------------------------
-// the A-Z strip
+// The letters (azindex.h)
 // ---------------------------------------------------------------------------
 
-static const char *const INDEX_TEXT[INDEX_BUCKETS] = {"#", "A", "B", "C", "D", "E", "F", "G", "H", "I",
-													  "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S",
-													  "T", "U", "V", "W", "X", "Y", "Z", "\xE2\x80\xA6"};
-
-
-// Takes the strip and the big letter away again (index_timer_cb). It runs only
-// while one of them is up: whatever shows them starts it.
-static lv_timer_t *index_timer;
-
-static void index_timer_start(void) {
-	if (index_timer) {
-		lv_timer_resume(index_timer);
-	}
+// Positions follow the actual order of the query, artist groups in Z-A order
+// whose albums remain A-Z included.
+static void index_rebuild(panel_t *p) {
+	int first[LIBRARY_INDEX_BUCKETS];
+	bool known = p->index_wanted && library_index_bucket_rows(p->ix, first);
+	azindex_set_rows(p->index, known ? first : NULL, p->count);
 }
 
-static void index_show_bar(panel_t *p, bool shown) {
-	if (!p->index_bar) {
-		return;
+static void index_jump(void *user, int bucket) {
+	panel_t *p = user;
+	int first[LIBRARY_INDEX_BUCKETS];
+	panel_refresh_stale(p); // the letters may be older than the rows
+	if (library_index_bucket_rows(p->ix, first) && first[bucket] >= 0) {
+		lv_obj_scroll_to_y(p->list, row_y(p, first[bucket]), LV_ANIM_OFF);
 	}
-	if (shown) {
-		lv_obj_set_hidden(p->index_bar, false);
-		lv_obj_move_foreground(p->index_bar);
-		index_timer_start();
-	} else {
-		lv_obj_set_hidden(p->index_bar, true);
-	}
+	window_update(p);
 }
 
-// The strip is wanted: it is scrolling, or a finger is on it. Called often, so
-// it only notes the moment; the timer takes it away again.
 static void index_flash(panel_t *p) {
-	if (!p->index_enabled) {
-		return;
+	int row = row_at_y(p, p->saved_scroll + ROW_PITCH / 2); // the first one that is mostly in view
+	// By artist, the records without one come after Z.
+	if (p->index_wanted && p->list_order == LIBRARY_ORDER_ARTIST && !row_artist_at(p, row)) {
+		row = -1;
 	}
-	p->index_wanted_at = lv_tick_get();
-	if (p->index_bar && lv_obj_is_hidden(p->index_bar)) {
-		index_show_bar(p, true);
-	}
-}
-
-static void index_hint_show(panel_t *p, int slot) {
-	if (!p->index_hint) {
-		return;
-	}
-	int bucket = p->index_desc ? INDEX_BUCKETS - 1 - slot : slot;
-	lv_label_set_text(p->index_hint_label, INDEX_TEXT[bucket]);
-	lv_obj_set_hidden(p->index_hint, false);
-	lv_obj_move_foreground(p->index_hint);
-	p->index_hint_at = lv_tick_get();
-	index_timer_start();
-}
-
-// Rebuilds the letter -> row map from the model, and decides whether this list
-// gets a strip at all.
-static void index_rebuild(panel_t *p, bool enabled, bool descending) {
-	p->index_enabled = enabled && p->count >= INDEX_MIN_ROWS;
-	p->index_desc = descending;
-
-	if (!p->index_bar) {
-		return;
-	}
-
-	index_show_bar(p, false);
-	if (p->index_hint) {
-		lv_obj_set_hidden(p->index_hint, true);
-	}
-
-	if (!p->index_enabled) {
-		return;
-	}
-
-	// Use positions recorded during the ordered query. In Artist Z-A the
-	// artist groups descend while each group's album titles still ascend.
-	// Path-backed lists have no query handle, so walk their own names.
-	int first[INDEX_BUCKETS];
-	for (int i = 0; i < INDEX_BUCKETS; i++) {
-		first[i] = -1;
-	}
-
-	if (!p->from_paths && library_index_bucket_rows(p->ix, first)) {
-		// Positions follow the actual query order, including artist groups in
-		// Z-A order whose albums remain A-Z and unnamed artists placed last.
-	} else if (p->from_paths) {
-		for (int i = 0; i < p->entries_count; i++) {
-			int bucket = library_index_slot(library_index_letter(p->entries[i].name));
-			if (first[bucket] < 0) {
-				first[bucket] = i;
-			}
-		}
-	} else {
-		// No trustworthy counts: better no strip than one that lands on the
-		// wrong rows.
-		p->index_enabled = false;
-		return;
-	}
-
-	// Top to bottom on screen, which is the alphabet turned round on a Z-A
-	// list. The label texts follow the same order, so the strip always reads
-	// the way the list under it runs.
-	for (int slot = 0; slot < INDEX_BUCKETS; slot++) {
-		int bucket = descending ? INDEX_BUCKETS - 1 - slot : slot;
-		p->index_row[slot] = first[bucket];
-		lv_label_set_text(p->index_letters[slot], INDEX_TEXT[bucket]);
-	}
-
-
-	// A letter nothing starts with still has to answer: it lands on the first
-	// row of the next letter that does, which is where those rows would be.
-	// The ones past the last letter in use fall back to the previous.
-	int next = -1;
-	for (int slot = INDEX_BUCKETS - 1; slot >= 0; slot--) {
-		if (p->index_row[slot] >= 0) {
-			next = p->index_row[slot];
-		} else {
-			p->index_row[slot] = next;
-		}
-	}
-	int previous = -1;
-	for (int slot = 0; slot < INDEX_BUCKETS; slot++) {
-		if (p->index_row[slot] >= 0) {
-			previous = p->index_row[slot];
-		} else {
-			p->index_row[slot] = previous;
-		}
-	}
-}
-
-static void index_go(panel_t *p, int slot) {
-	if (slot < 0) {
-		slot = 0;
-	}
-	if (slot >= INDEX_BUCKETS) {
-		slot = INDEX_BUCKETS - 1;
-	}
-
-	index_hint_show(p, slot); // the letter shows even where there are no rows
-
-	int row = p->index_row[slot];
-	if (row < 0) {
-		return;
-	}
-
-	lv_obj_scroll_to_y(p->list, row_y(p, row), LV_ANIM_OFF);
-	p->saved_scroll = lv_obj_get_scroll_y(p->list);
-	window_update(p);
-}
-
-// The slot the finger is over. Asked of the letters themselves rather than
-// worked out from the strip's height: the row of labels is laid out with even
-// gaps around it, so it does not quite fill the box, and arithmetic on the box
-// answers a press near either end with the neighbouring letter.
-static void index_go_at(panel_t *p, lv_point_t point) {
-	for (int slot = 0; slot < INDEX_BUCKETS; slot++) {
-		lv_area_t area;
-		lv_obj_get_coords(p->index_letters[slot], &area);
-		if (point.y <= area.y2) {
-			index_go(p, slot);
-			return;
-		}
-	}
-	index_go(p, INDEX_BUCKETS - 1); // past the last letter: the last letter
-}
-
-// The strip carries the page's own gestures as well -- the swipe back and the
-// pull that brings the player in -- so a press on it does not commit to the
-// alphabet until it is clear that is what it is. Sideways belongs to the page;
-// up and down, or a tap that does not move at all, belongs to the strip. Which
-// is why nothing jumps on the press itself: a swipe that begins over the strip
-// would have moved the list first and slid the page away over the result.
-static void index_bar_cb(lv_event_t *e) {
-	panel_t *p = lv_event_get_user_data(e);
-	lv_event_code_t code = lv_event_get_code(e);
-
-	// The page took the gesture: the strip is out of it until the next press.
-	if (switcher_back_drag_active() || player_sheet_drag_active()) {
-		p->index_engaged = false;
-		return;
-	}
-
-	if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
-		lv_indev_t *indev = lv_indev_active();
-		if (code == LV_EVENT_RELEASED && !p->index_engaged && indev) {
-			// It never moved: a tap on a letter, which is the other way the
-			// strip is meant to be used. Acted on at the lift.
-			lv_point_t point;
-			lv_indev_get_point(indev, &point);
-			index_go_at(p, point);
-		}
-		p->index_hint_at = lv_tick_get(); // from here the big letter fades out
-		p->index_engaged = false;
-		return;
-	}
-
-	lv_indev_t *indev = lv_indev_active();
-	if (!indev) {
-		return;
-	}
-	lv_point_t point;
-	lv_indev_get_point(indev, &point);
-
-	index_flash(p); // the strip stays up for as long as a finger is on it
-
-	if (code == LV_EVENT_PRESSED) {
-		p->index_press = point;
-		p->index_engaged = false;
-		return;
-	}
-	if (code != LV_EVENT_PRESSING) {
-		return;
-	}
-
-	if (!p->index_engaged) {
-		int dx = LV_ABS(point.x - p->index_press.x);
-		int dy = LV_ABS(point.y - p->index_press.y);
-		if (dx > dy) {
-			return; // going sideways: this is the page's, not the strip's
-		}
-		if (dy < INDEX_ENGAGE_PX) {
-			return; // not enough to tell yet
-		}
-		p->index_engaged = true;
-	}
-
-	index_go_at(p, point);
-}
-
-// ---------------------------------------------------------------------------
-// The sentinel
-//
-// The strip's two objects are built once and never deleted, so a bad pointer in
-// either can only mean something wrote over the panel -- and in panel_t they sit
-// immediately after a 600-byte char buffer. They are therefore written down when
-// they are built and checked before they are used: if the two disagree the log
-// says so and the strip switches itself off.
-//
-// The copy is kept outside panel_t on purpose. One stored next to what it guards
-// is overwritten by the same run of bytes that overwrote the original, and would
-// agree with it all the way into the fault.
-// ---------------------------------------------------------------------------
-
-static struct {
-	const panel_t *panel;
-	lv_obj_t *bar;
-	lv_obj_t *hint;
-	bool reported;
-} index_built[3];
-static int index_built_count;
-
-static void index_guard_note(panel_t *p) {
-	for (int i = 0; i < index_built_count; i++) {
-		if (index_built[i].panel == p) {
-			index_built[i].bar = p->index_bar;
-			index_built[i].hint = p->index_hint;
-			return;
-		}
-	}
-	if (index_built_count >= (int)(sizeof(index_built) / sizeof(index_built[0]))) {
-		return;
-	}
-	index_built[index_built_count].panel = p;
-	index_built[index_built_count].bar = p->index_bar;
-	index_built[index_built_count].hint = p->index_hint;
-	index_built_count++;
-}
-
-// False when the panel no longer holds the objects it was built with. Says so
-// once, then takes the strip out of service: a pointer that has changed by
-// itself is not one to hand to LVGL.
-static bool index_guard_ok(panel_t *p) {
-	for (int i = 0; i < index_built_count; i++) {
-		if (index_built[i].panel != p) {
-			continue;
-		}
-		if (p->index_bar == index_built[i].bar && p->index_hint == index_built[i].hint) {
-			return true;
-		}
-		if (!index_built[i].reported) {
-			index_built[i].reported = true;
-			fprintf(stderr,
-					"medialist: the A-Z strip was overwritten (bar %p, was %p; hint %p, was %p) -- "
-					"switching it off\n",
-					(void *)p->index_bar, (void *)index_built[i].bar, (void *)p->index_hint,
-					(void *)index_built[i].hint);
-			fflush(stderr);
-		}
-		p->index_bar = NULL;
-		p->index_hint = NULL;
-		p->index_enabled = false;
-		return false;
-	}
-	return true; // never recorded: there is nothing to compare against
-}
-
-// Takes the strip and the big letter away once nothing has asked for them for
-// a moment. One timer for all three panels; only the one on screen can be
-// showing anything.
-// True while the panel still shows the strip or the letter.
-static bool index_tick(panel_t *p) {
-	if (!index_guard_ok(p)) {
-		return false;
-	}
-	if (p->index_bar && !lv_obj_is_hidden(p->index_bar) && lv_tick_elaps(p->index_wanted_at) > INDEX_HIDE_MS) {
-		index_show_bar(p, false);
-	}
-	if (p->index_hint && !lv_obj_is_hidden(p->index_hint) && lv_tick_elaps(p->index_hint_at) > INDEX_HINT_MS) {
-		lv_obj_set_hidden(p->index_hint, true);
-	}
-	return (p->index_bar && !lv_obj_is_hidden(p->index_bar)) || (p->index_hint && !lv_obj_is_hidden(p->index_hint));
-}
-
-static void index_timer_cb(lv_timer_t *timer) {
-	// All three: the artist's albums has a strip of its own, and a panel left
-	// out here has nothing to hide its strip again once it has shown.
-	bool showing = index_tick(&panel_names);
-	showing = index_tick(&panel_tracks) || showing;
-	showing = index_tick(&panel_artist_albums) || showing;
-	if (!showing) {
-		lv_timer_pause(timer);
-	}
+	azindex_flash(p->index, row);
 }
 
 // The reorder button's glyph: the accent while the list is being reordered,
@@ -2800,94 +2473,18 @@ static void sort_icon_paint(panel_t *p) {
 	}
 }
 
-// The strip's own tint is a hand-set colour, so it needs telling when the
-// palette moves; the letters and the card behind the big letter follow their
-// shared styles on their own.
 static void rows_style(panel_t *p);
 static void pivot_refresh(panel_t *p);
 static void show_corner(lv_obj_t *btn, bool shown);
-
-static void index_theme_refresh(void) {
-	panel_t *panels[] = {&panel_names, &panel_tracks, &panel_artist_albums};
-	for (size_t i = 0; i < sizeof(panels) / sizeof(panels[0]); i++) {
-		if (panels[i]->index_bar) {
-			lv_obj_set_style_bg_color(panels[i]->index_bar, theme()->surface, 0);
-		}
-		if (panels[i]->index_hint) {
-			lv_obj_set_style_bg_color(panels[i]->index_hint, theme()->accent, 0);
-		}
-		reorder_icon_paint(panels[i]);
-	}
-}
 
 static void lists_theme_refresh(void) {
 	panel_t *panels[] = {&panel_names, &panel_tracks, &panel_artist_albums};
 	for (size_t i = 0; i < sizeof(panels) / sizeof(panels[0]); i++) {
 		panel_t *p = panels[i];
+		reorder_icon_paint(p);
 		rows_style(p);
 		title_fit(p, p->corner_slots);
 	}
-}
-
-// The strip and the big letter, built once with the panel and hidden.
-static void index_build(panel_t *p, gui_config_t *cfg) {
-	int content_top = settingsrow_content_top(cfg);
-
-	p->index_bar = lv_obj_create(p->screen);
-	lv_obj_remove_style_all(p->index_bar);
-	lv_obj_set_size(p->index_bar, INDEX_BAR_WIDTH, cfg->screen_height - content_top - 8);
-	lv_obj_align(p->index_bar, LV_ALIGN_TOP_RIGHT, -2, content_top + 4);
-	lv_obj_set_style_bg_color(p->index_bar, theme()->surface, 0);
-	lv_obj_set_style_bg_opa(p->index_bar, LV_OPA_60, 0);
-	lv_obj_set_style_radius(p->index_bar, INDEX_BAR_WIDTH / 2, 0);
-	lv_obj_set_scrollable(p->index_bar, false);
-	lv_obj_set_hidden(p->index_bar, true);
-	lv_obj_set_flex_flow(p->index_bar, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_flex_align(p->index_bar, LV_FLEX_ALIGN_SPACE_AROUND, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-
-	// The strip takes its own presses -- it must not scroll the list underneath
-	// -- but it is still part of the page, so the swipe back and the pull that
-	// brings the player in start on it as well. Which of the three a press is
-	// gets decided in index_bar_cb, from the direction it moves.
-	lv_obj_set_clickable(p->index_bar, true);
-	lv_obj_add_event_cb(p->index_bar, index_bar_cb, LV_EVENT_PRESSED, p);
-	lv_obj_add_event_cb(p->index_bar, index_bar_cb, LV_EVENT_PRESSING, p);
-	lv_obj_add_event_cb(p->index_bar, index_bar_cb, LV_EVENT_RELEASED, p);
-	lv_obj_add_event_cb(p->index_bar, index_bar_cb, LV_EVENT_PRESS_LOST, p);
-	switcher_attach_back_gesture(p->index_bar);
-	player_sheet_attach_drag(p->index_bar, true);
-
-	for (int i = 0; i < INDEX_BUCKETS; i++) {
-		p->index_letters[i] = lv_label_create(p->index_bar);
-		lv_label_set_text(p->index_letters[i], INDEX_TEXT[i]);
-		lv_obj_add_style(p->index_letters[i], &theme_style_text_dim, 0);
-		lv_obj_set_style_text_font(p->index_letters[i], &font_ui_14, 0);
-		// The presses belong to the strip as a whole: the letter under the
-		// finger comes from where it is, not from which label it landed on.
-		lv_obj_set_clickable(p->index_letters[i], false);
-	}
-
-	// The letter under the finger, in the middle of the screen where the hand
-	// is not. In the accent colour rather than the card one: it lands on top of
-	// a list of cards, and a card on cards is a card nobody sees.
-	p->index_hint = lv_obj_create(p->screen);
-	lv_obj_remove_style_all(p->index_hint);
-	lv_obj_set_size(p->index_hint, 132, 124);
-	lv_obj_align(p->index_hint, LV_ALIGN_CENTER, 0, 0);
-	lv_obj_set_style_bg_color(p->index_hint, theme()->accent, 0);
-	lv_obj_set_style_bg_opa(p->index_hint, LV_OPA_90, 0);
-	lv_obj_set_style_radius(p->index_hint, 26, 0);
-	lv_obj_set_scrollable(p->index_hint, false);
-	lv_obj_set_clickable(p->index_hint, false);
-	lv_obj_set_hidden(p->index_hint, true);
-
-	p->index_hint_label = lv_label_create(p->index_hint);
-	lv_label_set_text(p->index_hint_label, "");
-	lv_obj_set_style_text_font(p->index_hint_label, &font_ui_64_bold, 0);
-	lv_obj_set_style_text_color(p->index_hint_label, lv_color_white(), 0);
-	lv_obj_center(p->index_hint_label);
-
-	index_guard_note(p);
 }
 
 static void head_follow(panel_t *p);
@@ -3114,6 +2711,7 @@ static void album_layout_click(lv_event_t *e) {
 	if (p->selecting || player_sheet_drag_active() || switcher_back_drag_active()) {
 		return;
 	}
+	azindex_close();
 	int scroll = lv_obj_get_scroll_y(p->list);
 	int top_album = row_at_y(p, scroll);
 	p->grid = !p->grid;
@@ -4246,11 +3844,10 @@ static void build_panel(panel_t *p, gui_config_t *cfg, bool is_tracks, int slot_
 	lv_obj_set_hidden(p->sel_close_btn, true);
 
 	p->empty = lv_label_create(p->list);
-	lv_label_set_text(p->empty, tr("library_empty_note"));
-	lv_obj_set_style_text_align(p->empty, LV_TEXT_ALIGN_CENTER, 0);
 	lv_obj_add_style(p->empty, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(p->empty, &font_ui_24, 0);
-	lv_obj_align(p->empty, LV_ALIGN_TOP_MID, 0, 120);
+	lv_obj_set_style_text_font(p->empty, fonts_metro_line(), 0);
+	lv_obj_set_x(p->empty, ROW_PAD);
+	lv_obj_set_width(p->empty, width - 2 * ROW_PAD);
 	lv_obj_set_hidden(p->empty, true);
 
 	for (int i = 0; i < ROW_POOL; i++) {
@@ -4452,8 +4049,11 @@ static void build_panel(panel_t *p, gui_config_t *cfg, bool is_tracks, int slot_
 	player_sheet_attach_drag(p->list, true); // a page surface: swiping left pulls the player in
 	switcher_attach_back_gesture(p->list);
 
-	// Last, so both sit above the rows they cover.
-	index_build(p, cfg);
+	// Last, so that the letter is above the rows it covers. An artist's albums
+	// are too few for it.
+	if (p != &panel_artist_albums) {
+		p->index = azindex_create(p->list, index_jump, p);
+	}
 
 	rows_style(p);
 }
@@ -4716,7 +4316,7 @@ static void corner_place(panel_t *p) {
 }
 
 // Puts the section names over the list, or takes them away, and moves the list
-// and its A-Z strip to fit. With them there the lit word is the heading.
+// to fit. With them there the lit word is the heading.
 static void pivot_place(panel_t *p) {
 	// The section is the list of playlists (playlistpage.c), and not one of them.
 	bool want = !p->from_paths && p->filter == LIBRARY_FILTER_NONE && p->kind != LIBRARY_LIST_PLAYLIST &&
@@ -4724,9 +4324,6 @@ static void pivot_place(panel_t *p) {
 	if (want != p->pivot) {
 		p->pivot = want;
 		list_place(p);
-		int top = settingsrow_content_top(p->cfg) + (want ? PIVOTHEAD_HEIGHT : 0);
-		lv_obj_set_height(p->index_bar, p->cfg->screen_height - top - 8);
-		lv_obj_align(p->index_bar, LV_ALIGN_TOP_RIGHT, -2, top + 4);
 		corner_place(p);
 	}
 	if (want) {
@@ -5271,6 +4868,7 @@ static void medialist_open_list(const char *title, library_list_t kind, library_
 	snprintf(signature, sizeof(signature), "%d|%d|%s", (int)kind, (int)filter, filter_value ? filter_value : "");
 	panel_note_step(p, signature);
 
+	azindex_close();
 	if (p->grid) {
 		album_grid_clear();
 	}
@@ -5399,14 +4997,6 @@ static void medialist_open_list(const char *title, library_list_t kind, library_
 	// newest belongs on top.
 	bool desc = (sortable && sort_desc) || (kind == LIBRARY_LIST_FAVOURITES && fav_reversed);
 
-	// Most played starts out empty for a reason of its own: nothing has been
-	// listened to long enough yet, not a library still to scan. Its note is
-	// wrapped inside the page, since a translation can run wider than the
-	// screen; the usual one keeps the width of its own lines.
-	bool most_played = kind == LIBRARY_LIST_MOST_PLAYED;
-	lv_label_set_text(p->empty, tr(most_played ? "medialist_most_played_empty" : "library_empty_note"));
-	lv_obj_set_width(p->empty, most_played ? lv_pct(90) : LV_SIZE_CONTENT);
-
 	p->from_paths = false;
 	p->list_order = order;
 	p->list_desc = desc;
@@ -5423,18 +5013,14 @@ static void medialist_open_list(const char *title, library_list_t kind, library_
 		}
 	}
 	lv_obj_set_height(p->body, body_height(p));
-	lv_obj_set_hidden(p->empty, p->count != 0);
 
-	// The A-Z strip, on the two long flat lists: all the tracks and all the
-	// records. The others are either short (an artist's albums) or not filed by
-	// letter at all (an artist's tracks gathered by record, Favourites in the
-	// order they were starred), and a strip of letters on those would point at
-	// rows that are not where it says.
+	// The letters, on the long flat lists: all the tracks, all the records and
+	// the artists. The others are either short (an artist's albums) or not filed
+	// by letter at all (Favourites, in the order they were starred).
 	p->index_wanted = (by_name || (sort_can_artist(kind, filter) && albums_by_artist)) &&
 		((kind == LIBRARY_LIST_TRACKS && filter == LIBRARY_FILTER_NONE) ||
 		 (kind == LIBRARY_LIST_ALBUMS && !artist_albums) || kind == LIBRARY_LIST_ARTISTS ||
 		 kind == LIBRARY_LIST_ALBUM_ARTISTS);
-	index_rebuild(p, p->index_wanted, sortable && sort_is_desc(kind));
 
 	// The list's real height before anything is worked out from it. Until its
 	// screen has been shown once nothing has laid it out, and the height LVGL
@@ -5467,6 +5053,7 @@ static void medialist_open_list(const char *title, library_list_t kind, library_
 	p->saved_scroll = target_scroll;
 	head_follow(p);
 	window_update(p);
+	index_rebuild(p); // after the scroll: opening the list is not moving through it
 
 	if (open_replacing) {
 		switch_screen_no_history(p->screen);
@@ -5566,17 +5153,10 @@ void medialist_open_paths(const char *title, const char *const *paths, const cha
 
 	panel_count_update(p);
 	lv_obj_set_height(p->body, body_height(p));
-	lv_label_set_text(p->empty, tr("library_empty_note"));
-	lv_obj_set_width(p->empty, LV_SIZE_CONTENT);
-	if (p->count == 0) {
-		lv_obj_set_hidden(p->empty, false);
-	} else {
-		lv_obj_set_hidden(p->empty, true);
-	}
 
-	// No A-Z strip on a playlist: its order is the one the user put it in.
+	// No letters on a playlist: its order is the one the user put it in.
 	p->index_wanted = false;
-	index_rebuild(p, false, false);
+	index_rebuild(p);
 
 	lv_obj_scroll_to_y(p->list, 0, LV_ANIM_OFF);
 	p->saved_scroll = 0;
@@ -5645,15 +5225,6 @@ void medialist_init(gui_config_t *cfg) {
 	lv_timer_create(track_stats_tick, 1000, NULL);
 	lv_timer_pause(thumb_timer);
 
-	// The A-Z strip fades itself out; one timer serves all three panels.
-	//
-	// Registered for standby: with the screen dark there is no strip to take
-	// away and nobody to see it go, and five wake-ups a second all night is
-	// exactly the sort of thing power_screen_off() exists to stop.
-	index_timer = lv_timer_create(index_timer_cb, 200, NULL);
-	lv_timer_pause(index_timer); // nothing to take away until a strip is shown
-	power_pause_in_standby(index_timer);
-	theme_register_refresh(index_theme_refresh);
 	theme_register_refresh(lists_theme_refresh);
 }
 
