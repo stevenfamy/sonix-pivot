@@ -32,6 +32,12 @@
 
 #define SCROLL_DELAY_MS 2500
 
+// Then it rests, at its beginning again. Every step redraws the label over
+// what is behind it: scrolling for as long as the page was up took over a
+// tenth of the R1's processor. A new text, or the page coming back into sight,
+// starts the count again.
+#define SCROLL_PASSES 2
+
 // LVGL scrolls the text width plus this many spaces, so there is a visible gap
 // between the end of one pass and the start of the next
 // (LV_LABEL_WAIT_CHAR_COUNT in lv_conf_internal.h, which is not a public
@@ -55,9 +61,9 @@ static void build_template(void) {
 	// The same pause between passes, so it does not become a loop that never
 	// lets the beginning of the title be read.
 	lv_anim_set_repeat_delay(&scroll_template, SCROLL_DELAY_MS);
-	// The label copies the repeat count from the template too; without this it
-	// would scroll exactly once and stop.
-	lv_anim_set_repeat_count(&scroll_template, LV_ANIM_REPEAT_INFINITE);
+	// The label copies the repeat count from the template too. A pass ends with
+	// the text where it began, so there is nothing to put back after the last.
+	lv_anim_set_repeat_count(&scroll_template, SCROLL_PASSES);
 	template_ready = true;
 }
 

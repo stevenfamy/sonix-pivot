@@ -5,7 +5,8 @@
 
 // A label that scrolls its text sideways when it does not fit -- but only
 // after standing still long enough to be read first, and pausing again at the
-// end of every pass.
+// end of every pass. After two passes it stays still, until the text changes
+// or the label comes back into sight.
 //
 // LVGL's LV_LABEL_LONG_SCROLL_CIRCULAR starts moving the instant the text is
 // set, so a long track title slides away before it can be read. LVGL has no
