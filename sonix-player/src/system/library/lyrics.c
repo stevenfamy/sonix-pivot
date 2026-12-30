@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "src/system/library/metadata.h"
 
@@ -138,30 +139,33 @@ static char *read_text_file(const char *path) {
 // ---------------------------------------------------------------------------
 
 // "<dir>/<name>.<ext>", with a name that cannot hold a slash.
-static char *read_beside(const char *path, const char *name, size_t name_len, const char *ext) {
+static char *read_beside(const char *path, const char *name, size_t name_len, const char *ext, bool only_look) {
 	if (name_len == 0 || memchr(name, '/', name_len)) {
 		return NULL;
 	}
 	const char *slash = strrchr(path, '/');
 	size_t dir_len = slash ? (size_t)(slash - path) : 0;
-	char candidate[1024];
+	char candidate[1100]; // as long as lrclib_save() writes, which must not go over one unseen
 	int n = snprintf(candidate, sizeof(candidate), "%.*s%s%.*s.%s", (int)dir_len, path, slash ? "/" : "", (int)name_len,
 					 name, ext);
 	if (n <= 0 || (size_t)n >= sizeof(candidate)) {
 		return NULL;
 	}
+	if (only_look) {
+		return access(candidate, F_OK) == 0 ? strdup("") : NULL;
+	}
 	return read_text_file(candidate);
 }
 
-static char *read_by_names(const char *path, const char *title, const char *ext) {
+static char *read_by_names(const char *path, const char *title, const char *ext, bool only_look) {
 	const char *slash = strrchr(path, '/');
 	const char *base = slash ? slash + 1 : path;
 	const char *dot = strrchr(base, '.');
 	size_t base_len = dot && dot != base ? (size_t)(dot - base) : strlen(base);
 
-	char *text = read_beside(path, base, base_len, ext);
+	char *text = read_beside(path, base, base_len, ext, only_look);
 	if (!text && title && title[0]) {
-		text = read_beside(path, title, strlen(title), ext);
+		text = read_beside(path, title, strlen(title), ext, only_look);
 	}
 	return text;
 }
@@ -389,13 +393,22 @@ static bool parse(char *text, lyrics_t *out) {
 
 // ---------------------------------------------------------------------------
 
+bool lyrics_beside(const char *path, const char *title) {
+	char *found = read_by_names(path, title, "lrc", true);
+	if (!found) {
+		found = read_by_names(path, title, "txt", true);
+	}
+	free(found);
+	return found != NULL;
+}
+
 bool lyrics_load(const char *path, const char *title, lyrics_t *out) {
 	memset(out, 0, sizeof(*out));
 	if (!path || !path[0]) {
 		return false;
 	}
 
-	char *text = read_by_names(path, title, "lrc");
+	char *text = read_by_names(path, title, "lrc", false);
 	if (!text) {
 		text = metadata_read_lyrics(path);
 		if (text) {
@@ -406,7 +419,7 @@ bool lyrics_load(const char *path, const char *title, lyrics_t *out) {
 		}
 	}
 	if (!text) {
-		text = read_by_names(path, title, "txt");
+		text = read_by_names(path, title, "txt", false);
 	}
 	if (!text) {
 		return false;

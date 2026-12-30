@@ -196,6 +196,11 @@ void http_stream_wake(http_stream_t *st);
 // both use this file and must not overwrite each other's answer.
 const char *http_last_error(void);
 
+// How many seconds the last http_get_ex() or http_request() on this thread was
+// told to wait before asking again (Retry-After, with a 429 or a 503); 0 when it
+// was not told.
+int http_last_retry_after(void);
+
 // Percent-encodes `in` into `out` for use inside a URL path segment or query
 // value. Returns out.
 char *http_url_encode(const char *in, char *out, size_t out_size);

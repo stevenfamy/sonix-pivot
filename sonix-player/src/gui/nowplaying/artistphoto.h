@@ -31,6 +31,19 @@ void artistphoto_request(artistphoto_user_t user, const char *artist, const char
 void artistphoto_cancel(artistphoto_user_t user);
 
 // ---------------------------------------------------------------------------
+// For everyone in the library at once (fetchall.h). These two block as well.
+// ---------------------------------------------------------------------------
+
+// Whether Deezer is worth asking about `artist`: there is no photo, nothing was
+// chosen, and Deezer did not say lately that it has none. `track` is one of the
+// artist's, to look for the user's own picture from, or NULL not to look.
+bool artistphoto_missing(const char *artist, const char *track);
+
+// Fetches and keeps one. DEEZER_OK only when it is on the card; DEEZER_ASK_AGAIN
+// also for a picture that is none, or that could not be written.
+deezer_result_t artistphoto_download(const char *artist, deezer_wait_t wait, void *user);
+
+// ---------------------------------------------------------------------------
 // Choosing one, for the artist photo page. These block, on the network and the
 // card: never on the interface thread.
 // ---------------------------------------------------------------------------

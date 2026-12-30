@@ -34,6 +34,10 @@ typedef struct {
 // empty, when there are none. Reads the card: not on the interface thread.
 bool lyrics_load(const char *path, const char *title, lyrics_t *out);
 
+// Whether there is a file with them beside the track, 1 or 3 above, without
+// reading it.
+bool lyrics_beside(const char *path, const char *title);
+
 void lyrics_free(lyrics_t *lyrics);
 
 // The line being sung at `ms` into the track: the last one whose time has

@@ -114,6 +114,13 @@ with Microsoft or HiBy.
   and looks at the card before it says that something is done.
 - **Lyrics search** lists the lyrics with the song's length first, then the others;
   tap one to read it before applying it.
+- **downloads**, in more, fetches everything that is missing at once: the lyrics of
+  every song without any, from LRCLIB, and a photo of every artist without one, from
+  Deezer. One at a time, in the background, also while music plays and with the screen
+  off. It waits when Wi-Fi drops, stops on a low battery, and starts again where it
+  was. A song is asked about once, by its title, artist and length; one that is not
+  found is left alone for a month, and so are the songs that carry their own words.
+  Files already on the card are never replaced, and tracks of a CUE sheet are left out.
 - **stats** is built like the music page: **week**, **month**, **year** and
   **all** are the words across the top. Tap one, or swipe left and right between
   them. Each is one page to scroll: the listening time, a chart (a square for
@@ -961,7 +968,7 @@ sonix-player/
 │   │   │   ├── input/               key mapping, keyboard layouts, Japanese kana and kanji input
 │   │   │   ├── lastfm/              scrobbling
 │   │   │   ├── library/             index, tag reading, cover art, playlists, audiobooks, lyrics and
-│   │   │   │                        LRCLIB, artist photos, play counts
+│   │   │   │                        LRCLIB, artist photos, downloading all that is missing, play counts
 │   │   │   ├── net/                 HTTP, TLS, HLS, mDNS, transfer page
 │   │   │   ├── playback/            queue, play history, device state, audiobooks, sleep timers
 │   │   │   ├── remote/              AirPlay, DLNA, SonixLink

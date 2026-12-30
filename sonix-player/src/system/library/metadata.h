@@ -61,6 +61,9 @@ void metadata_read(const char *filepath, song_metadata_t *out);
 // the details show it -- and the album's artist only when the track has none.
 const char *metadata_shown_artist(const song_metadata_t *m);
 
+// Whether a name stands for several artists: "Various Artists" and the like.
+bool metadata_various_artists(const char *name);
+
 // "Use track artist", kept as [music] track_artist. Off by default.
 bool metadata_track_artist(void);
 void metadata_set_track_artist(bool on);

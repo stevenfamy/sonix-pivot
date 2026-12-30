@@ -36,6 +36,12 @@ typedef struct {
 // Free them with lrclib_free().
 lrclib_result_t lrclib_search(const char *title, const char *artist, const char *album, int duration_secs, lrclib_record_t **records, int *count);
 
+// The one record LRCLIB has of exactly this title and artist, at this length: for
+// asking after a whole library, a small answer where a search gives twenty
+// records. On LRCLIB_OK the caller frees record->text. After LRCLIB_NETWORK,
+// http_last_retry_after() has how long LRCLIB wants to be left alone, if it said.
+lrclib_result_t lrclib_get(const char *title, const char *artist, int duration_secs, lrclib_record_t *record);
+
 void lrclib_free(lrclib_record_t *records, int count);
 
 // Writes `text` as "<the track's file name>.lrc" beside `path`. False when the

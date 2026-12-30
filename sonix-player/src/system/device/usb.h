@@ -27,6 +27,12 @@ void usb_start(const char *sd_device, const char *sd_mount_point);
 // True while the gadget is exported to a host (the card is unmounted then).
 bool usb_storage_active(void);
 
+// Held for the moment a file is written to the card by a thread nothing else
+// here knows of: a computer that wants the card waits. False, with nothing held,
+// when there is no card to write to. Never held over a request to the network.
+bool usb_card_hold(void);
+void usb_card_release(void);
+
 // Hands the USB controller to DAC mode, and takes it back.
 //
 // While it is handed over, everything in usb.c stands down: no gadget is

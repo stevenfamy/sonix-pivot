@@ -4,6 +4,7 @@
 #include "src/system/device/ota.h"
 #include "src/system/device/power.h"
 #include "src/system/device/sysinfo.h"
+#include "src/system/device/system.h"
 
 #include <dirent.h>
 #include <limits.h>
@@ -123,6 +124,21 @@ static void usb_inquiry_string(char *out, size_t out_size) {
 #define STORAGE_GADGET "/sys/kernel/config/usb_gadget/android0"
 
 bool usb_storage_active(void) { return storage_active; }
+
+static int card_holds;
+
+bool usb_card_hold(void) {
+	// Raised before the look at the export, which raises its flag before it looks
+	// here: one of the two always gives way.
+	__sync_add_and_fetch(&card_holds, 1);
+	if (storage_sd_ready() && storage_sd_writable()) {
+		return true;
+	}
+	usb_card_release();
+	return false;
+}
+
+void usb_card_release(void) { __sync_sub_and_fetch(&card_holds, 1); }
 
 // ---------------------------------------------------------------------------
 // UI notifications: the worker thread must not touch LVGL, so everything the
@@ -696,10 +712,11 @@ static bool host_ejected(void) {
 
 // Whether the player is saving something the computer has to wait for: a job of
 // the file manager's, an episode or a firmware being downloaded, a file coming in
-// over the Wi-Fi transfer. The unmount below would only hide the card from it,
-// and it would write on beside the computer.
+// over the Wi-Fi transfer, or whatever has usb_card_hold(). The unmount below
+// would only hide the card from it, and it would write on beside the computer.
 static bool card_in_use(void) {
-	return filetree_busy() || podcastdl_busy() || ota_busy() || wifitransfer_working();
+	return filetree_busy() || podcastdl_busy() || ota_busy() || wifitransfer_working() ||
+		   __sync_add_and_fetch(&card_holds, 0) > 0;
 }
 
 // What only feeds playback is not waited for, since playback stops anyway: an

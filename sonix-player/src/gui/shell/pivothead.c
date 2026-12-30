@@ -20,8 +20,8 @@
 // music, More, audiobooks, radio, podcasts, Stats and its top 50, two of the
 // settings, six of Wireless, details, artist photo; books, files, the
 // lyrics found, the podcast import and its files, the DAC, Gearboy and its
-// settings, the metronome, the stopwatch, search, and one to spare.
-#define HEADS 29
+// settings, the metronome, the stopwatch, search, downloads, and one to spare.
+#define HEADS 30
 
 static pivothead_t *heads[HEADS];
 

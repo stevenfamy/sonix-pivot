@@ -33,6 +33,7 @@
 // putting on the screen, not a log line.
 
 static __thread char last_error[192];
+static __thread int retry_after;
 
 // URL of the last hop of this thread's last successful request; see
 // http_last_final_url() in http.h.
@@ -42,6 +43,7 @@ const char *http_last_final_url(void) { return last_final_url; }
 
 static void clear_last_error(void) {
 	last_error[0] = '\0';
+	retry_after = 0;
 }
 
 static void set_last_error(const char *fmt, ...) {
@@ -50,6 +52,8 @@ static void set_last_error(const char *fmt, ...) {
 	vsnprintf(last_error, sizeof(last_error), fmt, ap);
 	va_end(ap);
 }
+
+int http_last_retry_after(void) { return retry_after; }
 
 const char *http_last_error(void) {
 	return last_error[0] ? last_error : NULL;
@@ -695,6 +699,11 @@ static bool get_once(const url_t *u, const http_req_t *req, char **out, size_t *
 		header_value(headers, "Location", location, location_size);
 		conn_close(&conn);
 		return false; // the caller decides whether to follow
+	}
+	char wait_text[16];
+	if ((status == 429 || status == 503) && header_value(headers, "Retry-After", wait_text, sizeof(wait_text))) {
+		int secs = atoi(wait_text); // the other form, a date, reads as nothing
+		retry_after = secs < 0 ? 0 : secs > 3600 ? 3600 : secs;
 	}
 	// An API's 4xx is not silence: the body carries the reason, and that is
 	// what to show instead of "it did not work". Callers opt in.

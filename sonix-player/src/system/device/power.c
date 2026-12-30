@@ -19,6 +19,7 @@
 #include "src/system/audio/audio.h"
 #include "src/system/audio/headset.h"
 #include "src/system/library/audiobookdb.h"
+#include "src/system/library/fetchall.h"
 #include "src/system/library/filetree.h"
 #include "src/system/device/clock.h"
 #include "src/system/playback/device_state.h"
@@ -650,7 +651,7 @@ static bool wifi_in_use(void) {
 	return wifi_busy() || wifi_scan_running() || streaming_playback_active() || airplay_get_enabled() ||
 		   dlna_get_enabled() || sonixlink_get_enabled() ||
 		   wifitransfer_get_enabled() || podcastcache_downloading_id() > 0 || podcastcache_network_wanted() || podcastdl_busy() ||
-		   lastfm_network_wanted() || ota_busy();
+		   lastfm_network_wanted() || ota_busy() || fetchall_busy();
 }
 
 // Pushes the next suspend attempt out by the anti-hammer delay. A radio that has
@@ -708,6 +709,7 @@ static bool player_is_busy(bool playing, uint32_t input_idle) {
 		   sonixlink_is_connected() || // a phone driving the player, not a switch left on
 		   podcastcache_downloading_id() > 0 ||
 		   filetree_busy() || // the file manager, copying, moving or deleting
+		   fetchall_busy() || // all missing lyrics or photos being fetched
 		   ota_busy(); // a firmware update being fetched
 }
 

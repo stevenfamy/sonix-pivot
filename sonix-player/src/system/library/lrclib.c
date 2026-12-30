@@ -7,6 +7,7 @@
 #include <unistd.h>
 
 #include "src/system/core/json.h"
+#include "src/system/device/usb.h"
 #include "src/system/net/http.h"
 
 #ifndef LRCLIB_API
@@ -66,8 +67,28 @@ static char *record_text(const json_doc_t *doc, int record, const char *key) {
 	return text;
 }
 
+// A record of an answer into `r`. False when it has no words; `instrumental` is
+// set when it says that the track has none.
+static bool read_record(const json_doc_t *doc, int record, lrclib_record_t *r, bool *instrumental) {
+	memset(r, 0, sizeof(*r));
+	r->text = record_text(doc, record, "syncedLyrics");
+	r->synced = r->text != NULL;
+	if (!r->text) {
+		r->text = record_text(doc, record, "plainLyrics");
+	}
+	if (!r->text) {
+		*instrumental |= json_obj_bool(doc, record, "instrumental", false);
+		return false;
+	}
+	json_obj_str(doc, record, "trackName", r->track, sizeof(r->track));
+	json_obj_str(doc, record, "artistName", r->artist, sizeof(r->artist));
+	json_obj_str(doc, record, "albumName", r->album, sizeof(r->album));
+	r->duration = (int)(json_double(doc, json_get(doc, record, "duration"), 0.0) + 0.5);
+	return true;
+}
+
 // GET with the retries above. A 404 or another 4xx is an answer and is not
-// asked again.
+// asked again, and neither is one that names a longer wait than ours.
 static bool api_get(const char *url, int attempts, int timeout_secs, char **body, int *status) {
 	for (int attempt = 1; attempt <= attempts; attempt++) {
 		*status = 0;
@@ -77,10 +98,11 @@ static bool api_get(const char *url, int attempts, int timeout_secs, char **body
 		bool transient = *status <= 0 || *status == 429 || *status >= 500;
 		const char *why = http_last_error();
 		fprintf(stderr, "lrclib: attempt %d/%d failed (HTTP %d%s%s)\n", attempt, attempts, *status, why ? ": " : "", why ? why : "");
-		if (!transient || attempt == attempts) {
+		int pause = LRCLIB_RETRY_PAUSE_SECS * attempt;
+		if (!transient || attempt == attempts || http_last_retry_after() > pause) {
 			break;
 		}
-		sleep((unsigned)(LRCLIB_RETRY_PAUSE_SECS * attempt));
+		sleep((unsigned)pause);
 	}
 	return false;
 }
@@ -116,22 +138,9 @@ static lrclib_result_t search(const char *query, int attempts, int timeout_secs,
 				if (record < 0 || doc.toks[record].type != JSON_OBJECT) {
 					continue;
 				}
-				lrclib_record_t *r = &(*list)[*count];
-				memset(r, 0, sizeof(*r));
-				r->text = record_text(&doc, record, "syncedLyrics");
-				r->synced = r->text != NULL;
-				if (!r->text) {
-					r->text = record_text(&doc, record, "plainLyrics");
+				if (read_record(&doc, record, &(*list)[*count], instrumental)) {
+					(*count)++;
 				}
-				if (!r->text) {
-					*instrumental |= json_obj_bool(&doc, record, "instrumental", false);
-					continue;
-				}
-				json_obj_str(&doc, record, "trackName", r->track, sizeof(r->track));
-				json_obj_str(&doc, record, "artistName", r->artist, sizeof(r->artist));
-				json_obj_str(&doc, record, "albumName", r->album, sizeof(r->album));
-				r->duration = (int)(json_double(&doc, json_get(&doc, record, "duration"), 0.0) + 0.5);
-				(*count)++;
 			}
 		}
 		json_free(&doc);
@@ -213,6 +222,36 @@ lrclib_result_t lrclib_search(const char *title, const char *artist, const char 
 	return LRCLIB_OK;
 }
 
+lrclib_result_t lrclib_get(const char *title, const char *artist, int duration_secs, lrclib_record_t *record) {
+	char query[2400], url[3200];
+	memset(record, 0, sizeof(*record));
+	if (!title[0] || !artist[0] || !build_query(query, sizeof(query), title, artist)) {
+		return LRCLIB_NO_TAGS;
+	}
+	int n = snprintf(url, sizeof(url), LRCLIB_API "/get?%s", query);
+	if (duration_secs > 0 && duration_secs <= 3600) { // LRCLIB takes no other
+		snprintf(url + n, sizeof(url) - (size_t)n, "&duration=%d", duration_secs);
+	}
+	char *body = NULL;
+	int status = 0;
+	if (!api_get(url, LRCLIB_ATTEMPTS, LRCLIB_TIMEOUT_SECS, &body, &status)) {
+		// 400: a question it cannot read, now or the next time.
+		return status == 404 || status == 400 ? LRCLIB_NOT_FOUND : LRCLIB_NETWORK;
+	}
+	lrclib_result_t result = LRCLIB_NETWORK; // a hotspot's sign-in page is no answer
+	json_doc_t doc;
+	if (json_parse(body, &doc)) {
+		int root = json_root(&doc);
+		if (root >= 0 && doc.toks[root].type == JSON_OBJECT && json_get(&doc, root, "trackName") >= 0) {
+			bool instrumental = false;
+			result = read_record(&doc, root, record, &instrumental) ? LRCLIB_OK : instrumental ? LRCLIB_INSTRUMENTAL : LRCLIB_NOT_FOUND;
+		}
+		json_free(&doc);
+	}
+	free(body);
+	return result;
+}
+
 void lrclib_free(lrclib_record_t *records, int count) {
 	if (!records) {
 		return;
@@ -240,9 +279,13 @@ bool lrclib_save(const char *path, const char *text) {
 	if (!path || !text || !lrc_path_for(path, target, sizeof(target))) {
 		return false;
 	}
+	if (!usb_card_hold()) {
+		return false;
+	}
 	snprintf(temp, sizeof(temp), "%s.part", target);
 	FILE *f = fopen(temp, "wb");
 	if (!f) {
+		usb_card_release();
 		return false;
 	}
 	size_t len = strlen(text);
@@ -253,8 +296,12 @@ bool lrclib_save(const char *path, const char *text) {
 	ok = fflush(f) == 0 && ok;
 	ok = fsync(fileno(f)) == 0 && ok;
 	ok = fclose(f) == 0 && ok;
-	if (!ok || rename(temp, target) != 0) {
+	ok = ok && rename(temp, target) == 0;
+	if (!ok) {
 		unlink(temp);
+	}
+	usb_card_release();
+	if (!ok) {
 		fprintf(stderr, "lrclib: could not write %s\n", target);
 		return false;
 	}

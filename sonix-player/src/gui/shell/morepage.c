@@ -7,6 +7,7 @@
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/gearboy/gearboypage.h"
 #include "src/gui/library/audiobooks.h"
+#include "src/gui/library/downloadpage.h"
 #include "src/gui/library/filespage.h"
 #include "src/gui/library/music.h"
 #include "src/gui/library/statspage.h"
@@ -48,6 +49,7 @@ static const tile_choice_t tiles[] = {
 	{"gearboy", {"gearboy", NULL, NULL, gearboypage_open}},
 #endif
 	{"files", {"file_explorer", NULL, NULL, filespage_open}},
+	{"downloads", {"downloads", NULL, &downloadpage_screen, NULL}},
 	{"flappybird", {"flappy_bird", NULL, NULL, flappybird_open}},
 	{"metronome", {"metronome", NULL, &metronomepage_screen, NULL}},
 	{"stopwatch", {"stopwatch", NULL, &stopwatch_screen, NULL}},

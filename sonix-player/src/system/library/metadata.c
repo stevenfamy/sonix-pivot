@@ -327,7 +327,7 @@ static bool flag_is_set(const char *value, size_t len) {
 // The album artists a compilation is credited to when its tracks carry no
 // flag: still a compilation, and still a name that says nothing about who is
 // singing.
-static bool various_artists(const char *name) {
+bool metadata_various_artists(const char *name) {
 	return strcasecmp(name, "Various Artists") == 0 || strcasecmp(name, "Various") == 0 ||
 		   strcasecmp(name, "VA") == 0 || strcasecmp(name, "V.A.") == 0;
 }
@@ -355,7 +355,7 @@ const char *metadata_shown_artist(const song_metadata_t *m) {
 	if (metadata_track_artist()) {
 		return m->artist[0] ? m->artist : m->album_artist;
 	}
-	if (!m->album_artist[0] || (m->artist[0] && (m->compilation || various_artists(m->album_artist)))) {
+	if (!m->album_artist[0] || (m->artist[0] && (m->compilation || metadata_various_artists(m->album_artist)))) {
 		return m->artist;
 	}
 	return m->album_artist;

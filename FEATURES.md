@@ -63,6 +63,7 @@ This is everything Sonix Pivot can do today, on the **HiBy R1**.
 - The cover with the artist and album in capitals over it and the next songs under it, on a photo of the artist or the blurred cover. A tap brings up play, skip, volume and the menu.
 - Swipe the cover left for the next song, right for the previous one. Hold it for the menu. Tap the artist's name for everything by them.
 - **Artist photos** - from an `artist.jpg` beside the music, or downloaded once over Wi-Fi and kept on the card. **Artist photo** in the menu lets you pick another one, or none.
+- **All at once** - More > Downloads gets a photo of every artist that has none.
 - **HI-RES** shows with the controls on a lossless file of more than 16 bits or 48 kHz, and on DSD.
 - **Cassette** - the song as a tape, its reels turning while it plays.
 - **Cover colour** - the progress bar and the sung line take the main colour of the cover.
@@ -74,6 +75,7 @@ This is everything Sonix Pivot can do today, on the **HiBy R1**.
 - Tap the microphone beside the cover to show the lyrics, or swipe left next to the cover. The ring in the corner goes back to the cover. Synced lyrics follow the song line by line, tapping a line plays from there, and the screen stays on while you read them.
 - Lyrics are read from a `.lrc` or `.txt` file with the same name as the track, or from the tags of the file.
 - **Download from LRCLIB** - when a track has no lyrics, the player can look for them online: those with the song's length come first, and you can read one before applying it (synced or text only). If Wi-Fi is off, it asks to turn it on and starts the search by itself.
+- **All at once** - More > Downloads looks for the lyrics of every song that has none, and saves them beside the songs.
 
 ## Sound
 
@@ -152,6 +154,7 @@ This is everything Sonix Pivot can do today, on the **HiBy R1**.
 - **File manager** - browse the card, create folders, rename, move, copy and delete. It never writes over a file. Pictures and text files open right there.
 - **Metronome** - 30 to 250 BPM, up to 7 beats per bar, and tap tempo.
 - **Stopwatch** - with up to 99 laps.
+- **Downloads** - all the missing lyrics or artist photos in one go, in the background, while you listen or with the screen off.
 - **Game Boy** (Gearboy) - plays Game Boy and Game Boy Color games, with their real names, save states, five palettes, shaders and color correction.
   > ROMs go in `Games/GB` and `Games/GBC`. The boot ROMs (optional) go in `Games/Bios`: `dmg_boot.bin` and `cgb_boot.bin`.
 - **Flappy Bird**, with sounds.

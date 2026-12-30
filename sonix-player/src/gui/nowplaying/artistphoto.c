@@ -13,6 +13,7 @@
 #include "src/system/core/md5.h"
 #include "src/system/core/utils.h"
 #include "src/system/device/system.h"
+#include "src/system/device/usb.h"
 #include "src/system/library/theaudiodb.h"
 #include "src/system/net/http.h"
 #include "src/system/net/wifi.h"
@@ -175,6 +176,41 @@ static bool known_none(const char *path) {
 	return stat(path, &st) == 0 && labs((long)(time(NULL) - st.st_mtime)) < PHOTO_NONE_SECS;
 }
 
+// Downloads what Deezer answered with and keeps it, or the mark that there is
+// none. What came of it: DEEZER_OK for a photo on the card.
+static deezer_result_t keep(const char *root, const char *artist, const kept_t *kept, deezer_result_t result, const char *url) {
+	char *body = NULL;
+	size_t len = 0;
+	if (result == DEEZER_OK && !http_get(url, &body, &len, PHOTO_MAX_BYTES, PHOTO_TIMEOUT_SECS)) {
+		result = DEEZER_NETWORK;
+	}
+	bool jpeg = body && len > 3 && len < PHOTO_MAX_BYTES && memcmp(body, "\xFF\xD8\xFF", 3) == 0;
+	bool saved = false;
+	pthread_mutex_lock(&card);
+	// The card may have gone while Deezer answered, or the user have chosen.
+	if (usb_card_hold()) {
+		if (access(kept->choice, F_OK) != 0) {
+			make_dirs(root);
+			if (jpeg) {
+				saved = save(kept->photo, body, len);
+				unlink(kept->unknown);
+			} else if (result == DEEZER_NOT_FOUND) {
+				unlink(kept->unknown); // so that its date is today's
+				save(kept->unknown, "", 0);
+			}
+		}
+		usb_card_release();
+	}
+	pthread_mutex_unlock(&card);
+	free(body);
+	fprintf(stderr, "artistphoto: '%s': %s\n", artist,
+			saved						   ? "saved"
+			: result == DEEZER_NOT_FOUND ? "Deezer has none"
+			: result == DEEZER_ASK_AGAIN ? "MusicBrainz did not answer"
+										 : "not downloaded");
+	return result == DEEZER_OK && !saved ? DEEZER_ASK_AGAIN : result;
+}
+
 static bool fetch(job_t *job, const kept_t *kept) {
 	static time_t failed_at; // since boot; 0 for not lately
 	struct timespec now;
@@ -187,34 +223,9 @@ static bool fetch(job_t *job, const kept_t *kept) {
 	if (!still_wanted(job) && result != DEEZER_NOT_FOUND) {
 		return false;
 	}
-	char *body = NULL;
-	size_t len = 0;
-	if (result == DEEZER_OK && !http_get(url, &body, &len, PHOTO_MAX_BYTES, PHOTO_TIMEOUT_SECS)) {
-		result = DEEZER_NETWORK;
-	}
+	result = keep(job->root, job->artist, kept, result, url);
 	failed_at = result == DEEZER_NETWORK ? now.tv_sec : 0;
-	bool jpeg = body && len > 3 && len < PHOTO_MAX_BYTES && memcmp(body, "\xFF\xD8\xFF", 3) == 0;
-	bool saved = false;
-	pthread_mutex_lock(&card);
-	// The card may have gone while Deezer answered, or the user have chosen.
-	if (storage_sd_ready() && storage_sd_writable() && access(kept->choice, F_OK) != 0) {
-		make_dirs(job->root);
-		if (jpeg) {
-			saved = save(kept->photo, body, len);
-			unlink(kept->unknown);
-		} else if (result == DEEZER_NOT_FOUND) {
-			unlink(kept->unknown); // so that its date is today's
-			save(kept->unknown, "", 0);
-		}
-	}
-	pthread_mutex_unlock(&card);
-	free(body);
-	fprintf(stderr, "artistphoto: '%s': %s\n", job->artist,
-			saved						   ? "saved"
-			: result == DEEZER_NOT_FOUND ? "Deezer has none"
-			: result == DEEZER_ASK_AGAIN ? "MusicBrainz did not answer"
-										 : "not downloaded");
-	return saved;
+	return result == DEEZER_OK;
 }
 
 static bool find(job_t *job) {
@@ -322,6 +333,43 @@ void artistphoto_cancel(artistphoto_user_t user) {
 }
 
 // ---------------------------------------------------------------------------
+// everyone at once
+// ---------------------------------------------------------------------------
+
+static bool is_there(void *unused, const char *path) { return (void)unused, access(path, R_OK) == 0; }
+
+bool artistphoto_missing(const char *artist, const char *track) {
+	kept_t kept;
+	char choice[sizeof(((artist_picture_t *)0)->url)];
+	kept_paths(storage_sd_root(), artist, &kept);
+	if (access(kept.photo, F_OK) == 0 || known_none(kept.unknown)) {
+		return false;
+	}
+	if (read_choice(&kept, choice, sizeof(choice)) && strcmp(choice, CHOICE_NONE) == 0) {
+		return false;
+	}
+	return !track || !find_own(storage_sd_root(), track, is_there, NULL);
+}
+
+deezer_result_t artistphoto_download(const char *artist, deezer_wait_t wait, void *user) {
+	char root[256], url[512];
+	kept_t kept;
+	snprintf(root, sizeof(root), "%s", storage_sd_root());
+	kept_paths(root, artist, &kept);
+	pthread_mutex_lock(&card);
+	if (access(kept.photo, F_OK) != 0 && usb_card_hold()) {
+		char choice[sizeof(((artist_picture_t *)0)->url)];
+		if (read_choice(&kept, choice, sizeof(choice)) && strcmp(choice, CHOICE_NONE) != 0) {
+			unlink(kept.choice); // of a photo that has been deleted: any will do again
+		}
+		usb_card_release();
+	}
+	pthread_mutex_unlock(&card);
+	deezer_result_t result = deezer_artist_picture(artist, url, sizeof(url), wait, user);
+	return result == DEEZER_OK || result == DEEZER_NOT_FOUND ? keep(root, artist, &kept, result, url) : result;
+}
+
+// ---------------------------------------------------------------------------
 // choosing one
 // ---------------------------------------------------------------------------
 
@@ -404,7 +452,7 @@ bool artistphoto_choose(const char *artist, const artistphoto_options_t *options
 	}
 	bool ok = false;
 	pthread_mutex_lock(&card);
-	if (storage_sd_ready() && storage_sd_writable()) {
+	if (usb_card_hold()) {
 		kept_t kept;
 		kept_paths(storage_sd_root(), artist, &kept);
 		make_dirs(storage_sd_root());
@@ -419,6 +467,7 @@ bool artistphoto_choose(const char *artist, const artistphoto_options_t *options
 				ok = save(kept.choice, choice, strlen(choice));
 			}
 		}
+		usb_card_release();
 	}
 	pthread_mutex_unlock(&card);
 	free(body);
