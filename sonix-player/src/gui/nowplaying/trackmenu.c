@@ -14,6 +14,7 @@
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/nowplaying/cassette.h"
 #include "src/gui/library/playlistpage.h"
+#include "src/gui/shell/metrolist.h"
 #include "src/gui/shell/pivothead.h"
 #include "src/gui/shell/popover.h"
 #include "src/gui/settings/musicsettings.h"
@@ -21,7 +22,6 @@
 #include "src/gui/shell/switcher.h"
 #include "src/gui/shell/theme.h"
 #include "src/gui/shell/toast.h"
-#include "src/gui/nowplaying/cover.h"
 #include "src/system/audio/audio.h"
 #include "src/system/audio/replaygain.h"
 #include "src/system/decode/decode.h"
@@ -44,10 +44,7 @@ lv_obj_t *details_screen;
 // widgets rides the scroll position, and each row looks up its title (one
 // indexed database lookup) at the moment it binds. Opening the page costs a
 // dozen binds, not hundreds, which is what makes it instant.
-#define QUEUE_THUMB_SIZE 56
-#define QUEUE_ROW_HEIGHT 72
-#define QUEUE_ROW_GAP 8
-#define QUEUE_ROW_PITCH (QUEUE_ROW_HEIGHT + QUEUE_ROW_GAP)
+#define QUEUE_ROW_PITCH 88
 #define QUEUE_ROW_POOL 12
 #define QUEUE_GRIP_SIZE 56
 
@@ -78,15 +75,13 @@ lv_obj_t *details_screen;
 
 typedef struct {
 	lv_obj_t *button;
-	lv_obj_t *icon;
 	lv_obj_t *label;
+	lv_obj_t *artist;
 	lv_obj_t *check; // the tick on a chosen row while choosing
 	lv_obj_t *grip;	 // the handle on a row that can be moved, while reordering
 	int vindex;		 // the row of the page it shows (see queue_vrow_y), or -1
 	int index;		 // its position in the queue, or -1 on a row of the history
 	int hist;		 // its entry of queue_hist, or -1 on a row of the queue
-	bool has_thumb;
-	cover_image_t thumb;
 } queue_row_t;
 
 static lv_obj_t *queue_list; // the scrollable viewport
@@ -354,38 +349,30 @@ static queue_row_t *queue_row_of(lv_obj_t *button) {
 	return NULL;
 }
 
-static void queue_row_drop_thumb(queue_row_t *row) {
-	if (row->has_thumb) {
-		// The widget must stop pointing at the pixels before they go.
-		lv_image_set_src(row->icon, &icon_music2);
-		lv_obj_add_style(row->icon, &theme_style_icon, 0);
-		lv_obj_set_style_image_recolor_opa(row->icon, LV_OPA_COVER, 0);
-		cover_free(&row->thumb);
-		row->has_thumb = false;
+// Two lines and no artwork: a queue is a list of what is coming, and a column of
+// covers is slower to read and slower to build. The track playing has its name
+// in the accent colour.
+static void queue_accent(lv_obj_t *label, bool playing) {
+	if (playing) {
+		lv_obj_set_style_text_color(label, theme()->accent, 0);
+	} else {
+		lv_obj_remove_local_style_prop(label, LV_STYLE_TEXT_COLOR, 0);
 	}
 }
 
-// No artwork on these rows: a queue is a list of what is coming, and a column
-// of covers is slower to read and slower to build. The playing track gets the
-// now-playing mark in the accent colour instead; everything else gets the plain
-// note.
-//
+static void queue_row_name(queue_row_t *row, const char *title, const char *artist) {
+	lv_label_set_text(row->label, title);
+	lv_label_set_text(row->artist, artist);
+	lv_obj_set_hidden(row->artist, !artist[0]);
+}
+
 // Its own function because the mark changes without the row changing: painting
 // it only where a row is bound would leave the mark on a finished track until
 // the list scrolled far enough to rebind that row.
 static void queue_row_paint_mark(queue_row_t *row) {
-	if (!row->icon || row->vindex < 0) {
-		return;
+	if (row->vindex >= 0) {
+		queue_accent(row->label, row->index >= 0 && row->index == playlist_current_index());
 	}
-	bool is_playing_row = row->index >= 0 && row->index == playlist_current_index();
-	lv_image_set_src(row->icon, is_playing_row ? &icon_now_playing : &icon_music2);
-	lv_obj_add_style(row->icon, &theme_style_icon, 0);
-	if (is_playing_row) {
-		lv_obj_set_style_image_recolor(row->icon, theme()->accent, 0);
-	} else {
-		lv_obj_remove_local_style_prop(row->icon, LV_STYLE_IMAGE_RECOLOR, 0);
-	}
-	lv_obj_set_style_image_recolor_opa(row->icon, LV_OPA_COVER, 0);
 }
 
 // A title for a file with none: its name, without the extension.
@@ -405,7 +392,6 @@ static void queue_row_bind(queue_row_t *row, int vindex) {
 		return;
 	}
 
-	queue_row_drop_thumb(row);
 	row->vindex = vindex;
 	row->index = -1;
 	row->hist = -1;
@@ -418,6 +404,7 @@ static void queue_row_bind(queue_row_t *row, int vindex) {
 
 	char path[512];
 	char title[256];
+	char artist[256] = "";
 	if (vindex < queue_hist_count) {
 		// The title was written down with the entry.
 		row->hist = vindex;
@@ -429,9 +416,11 @@ static void queue_row_bind(queue_row_t *row, int vindex) {
 		if (!title[0]) {
 			queue_file_title(path, title, sizeof(title));
 		}
+		char now[256]; // the title is the one written down
+		library_track_names(path, now, sizeof(now), artist, sizeof(artist));
 		lv_obj_set_hidden(row->button, false);
 		lv_obj_set_y(row->button, queue_vrow_y(vindex));
-		lv_label_set_text(row->label, title);
+		queue_row_name(row, title, artist);
 		queue_row_paint_mark(row);
 		queue_row_paint_tools(row);
 		return;
@@ -446,13 +435,14 @@ static void queue_row_bind(queue_row_t *row, int vindex) {
 		return;
 	}
 
-	if (!library_track_title(path, title, sizeof(title))) {
+	if (!library_track_names(path, title, sizeof(title), artist, sizeof(artist)) || !title[0]) {
 		// Not in the library: it may be a podcast episode, which is kept out of
 		// the library on purpose. The title is still there, in the sidecar file next
 		// to the track. Without this the queue showed a column of numbers, which
 		// were the file names.
 		song_metadata_t meta;
 		metadata_read(path, &meta);
+		snprintf(artist, sizeof(artist), "%.250s", meta.artist);
 		if (meta.title[0]) {
 			snprintf(title, sizeof(title), "%.250s", meta.title);
 		} else {
@@ -462,7 +452,7 @@ static void queue_row_bind(queue_row_t *row, int vindex) {
 
 	lv_obj_set_hidden(row->button, false);
 	lv_obj_set_y(row->button, queue_row_y(index));
-	lv_label_set_text(row->label, title);
+	queue_row_name(row, title, artist);
 
 	queue_row_paint_mark(row);
 	queue_row_paint_tools(row);
@@ -617,7 +607,7 @@ static void queue_layout(void) {
 	lv_obj_set_hidden(queue_history_header, queue_hist_count == 0);
 	lv_obj_set_hidden(queue_now_header, queue_total == 0);
 	lv_obj_set_y(queue_now_header, queue_now_top() + 10);
-	lv_obj_align(queue_empty, LV_ALIGN_TOP_MID, 0, queue_now_top() + 72);
+	lv_obj_set_y(queue_empty, queue_now_top() + METROLIST_GAP);
 
 	// Tall enough for Now playing to reach the top of the page however little
 	// comes after it.
@@ -813,10 +803,10 @@ static void queue_drop_line_show(int before) {
 		lv_obj_set_style_shadow_width(queue_drop_line, 0, 0);
 		lv_obj_set_style_pad_all(queue_drop_line, 0, 0);
 		lv_obj_add_style(queue_drop_line, &theme_style_accent_bg, 0);
-		lv_obj_set_style_radius(queue_drop_line, 2, 0);
+		lv_obj_set_style_radius(queue_drop_line, 0, 0);
 		lv_obj_set_size(queue_drop_line, lv_obj_get_width(queue_body), 4);
 	}
-	lv_obj_set_pos(queue_drop_line, 0, queue_row_y(before) - QUEUE_ROW_GAP / 2 - 2);
+	lv_obj_set_pos(queue_drop_line, 0, queue_row_y(before) - 2);
 	lv_obj_set_hidden(queue_drop_line, false);
 	lv_obj_move_foreground(queue_drop_line);
 }
@@ -856,42 +846,20 @@ static void queue_drag_start(queue_row_t *row, lv_obj_t *held, lv_point_t point)
 	// A copy on the layer above the list, because the row lives on a canvas
 	// that clips it.
 	queue_ghost = lv_obj_create(queue_drag_layer);
-	lv_obj_set_size(queue_ghost, lv_area_get_width(&area), QUEUE_ROW_HEIGHT);
-	lv_obj_add_style(queue_ghost, &theme_style_card, 0);
-	lv_obj_set_style_radius(queue_ghost, 12, 0);
-	lv_obj_set_style_border_width(queue_ghost, 2, 0);
-	lv_obj_set_style_border_color(queue_ghost, theme()->accent, 0);
-	lv_obj_set_style_shadow_width(queue_ghost, 0, 0);
-	lv_obj_set_style_pad_all(queue_ghost, 8, 0);
-	lv_obj_set_style_pad_column(queue_ghost, 14, 0);
+	lv_obj_remove_style_all(queue_ghost);
+	lv_obj_set_size(queue_ghost, lv_area_get_width(&area), QUEUE_ROW_PITCH);
+	lv_obj_add_style(queue_ghost, &theme_style_tile, 0);
+	lv_obj_set_style_pad_hor(queue_ghost, METROLIST_GAP, 0);
 	lv_obj_set_scrollable(queue_ghost, false);
 	lv_obj_set_clickable(queue_ghost, false);
-	lv_obj_set_flex_flow(queue_ghost, LV_FLEX_FLOW_ROW);
-	lv_obj_set_flex_align(queue_ghost, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-
-	lv_obj_t *icon = lv_image_create(queue_ghost);
-	lv_obj_set_size(icon, QUEUE_THUMB_SIZE, QUEUE_THUMB_SIZE);
-	lv_image_set_inner_align(icon, LV_IMAGE_ALIGN_CENTER);
-	lv_image_set_src(icon, &icon_music2);
-	lv_obj_add_style(icon, &theme_style_icon, 0);
-	lv_obj_set_style_image_recolor_opa(icon, LV_OPA_COVER, 0);
 
 	lv_obj_t *label = lv_label_create(queue_ghost);
 	lv_label_set_text(label, lv_label_get_text(row->label));
 	lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
-	lv_obj_set_flex_grow(label, 1);
-	lv_obj_set_height(label, 32);
+	lv_obj_set_size(label, lv_pct(100), lv_font_get_line_height(fonts_metro_row()));
 	lv_obj_add_style(label, &theme_style_text, 0);
-	lv_obj_set_style_text_font(label, &font_ui_24, 0);
-
-	if (!queue_drag.by_row) {
-		lv_obj_t *grip = lv_image_create(queue_ghost);
-		lv_obj_set_size(grip, QUEUE_GRIP_SIZE, QUEUE_GRIP_SIZE);
-		lv_image_set_inner_align(grip, LV_IMAGE_ALIGN_CENTER);
-		lv_image_set_src(grip, &icon_grip);
-		lv_obj_add_style(grip, &theme_style_icon, 0);
-		lv_obj_set_style_image_recolor_opa(grip, LV_OPA_COVER, 0);
-	}
+	lv_obj_set_style_text_font(label, fonts_metro_row(), 0);
+	lv_obj_align(label, LV_ALIGN_LEFT_MID, 0, 0);
 
 	queue_ghost_follow(point);
 	queue_paint_rows();
@@ -1221,10 +1189,10 @@ static lv_obj_t *queue_corner_button(gui_config_t *cfg, int slot, const lv_image
 
 static lv_obj_t *queue_header(const char *tag, int y) {
 	lv_obj_t *label = lv_label_create(queue_body);
-	lv_label_set_text(label, tr(tag));
+	settingsrow_set_name(label, tag);
 	lv_obj_add_style(label, &theme_style_text, 0);
-	lv_obj_set_style_text_font(label, &font_ui_22_bold, 0);
-	lv_obj_set_pos(label, 4, y + 10);
+	lv_obj_set_style_text_font(label, fonts_metro_caption(), 0);
+	lv_obj_set_pos(label, 0, y + 10);
 	lv_obj_set_hidden(label, true);
 	return label;
 }
@@ -1239,7 +1207,6 @@ static void build_queue_page(gui_config_t *cfg) {
 	queue_remove_btn = queue_corner_button(cfg, 1, &icon_trash, queue_remove_cb);
 
 	int content_top = settingsrow_content_top(cfg);
-	int width = cfg->screen_width - 2 * cfg->padding;
 	queue_view_h = cfg->screen_height - content_top;
 
 	queue_list = lv_obj_create(queue_screen);
@@ -1248,7 +1215,7 @@ static void build_queue_page(gui_config_t *cfg) {
 	lv_obj_set_style_bg_opa(queue_list, 0, 0);
 	lv_obj_set_style_border_width(queue_list, 0, 0);
 	lv_obj_set_style_radius(queue_list, 0, 0);
-	lv_obj_set_style_pad_hor(queue_list, cfg->padding, 0);
+	lv_obj_set_style_pad_hor(queue_list, SETTINGSROW_LEFT, 0);
 	lv_obj_set_style_pad_ver(queue_list, 0, 0);
 	lv_obj_set_scroll_dir(queue_list, LV_DIR_VER);
 	lv_obj_set_scrollbar_mode(queue_list, LV_SCROLLBAR_MODE_AUTO);
@@ -1258,7 +1225,7 @@ static void build_queue_page(gui_config_t *cfg) {
 	lv_obj_add_event_cb(queue_list, queue_scroll_cb, LV_EVENT_RELEASED, NULL);
 
 	queue_body = lv_obj_create(queue_list);
-	lv_obj_set_width(queue_body, width);
+	lv_obj_set_width(queue_body, lv_pct(100));
 	lv_obj_set_height(queue_body, QUEUE_ROW_PITCH);
 	lv_obj_set_pos(queue_body, 0, 0);
 	lv_obj_set_style_bg_opa(queue_body, 0, 0);
@@ -1272,54 +1239,29 @@ static void build_queue_page(gui_config_t *cfg) {
 	for (int i = 0; i < QUEUE_SEP_POOL; i++) {
 		queue_sep_labels[i] = lv_label_create(queue_body);
 		lv_obj_add_style(queue_sep_labels[i], &theme_style_text_dim, 0);
-		lv_obj_set_style_text_font(queue_sep_labels[i], &font_ui_18, 0);
-		lv_obj_set_x(queue_sep_labels[i], 4);
+		lv_obj_set_style_text_font(queue_sep_labels[i], fonts_metro_line(), 0);
 		lv_obj_set_hidden(queue_sep_labels[i], true);
 		queue_sep_bound[i] = -1;
 	}
 
 	queue_empty = lv_label_create(queue_list);
 	lv_label_set_text(queue_empty, tr("trackmenu_queue_empty"));
-	lv_obj_set_style_text_align(queue_empty, LV_TEXT_ALIGN_CENTER, 0);
 	lv_obj_add_style(queue_empty, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(queue_empty, &font_ui_24, 0);
-	lv_obj_align(queue_empty, LV_ALIGN_TOP_MID, 0, 72);
+	lv_obj_set_style_text_font(queue_empty, fonts_metro_line(), 0);
 	lv_obj_set_hidden(queue_empty, true);
 
 	for (int i = 0; i < QUEUE_ROW_POOL; i++) {
 		queue_row_t *row = &queue_rows[i];
 
-		row->button = lv_btn_create(queue_body);
-		lv_obj_set_size(row->button, width, QUEUE_ROW_HEIGHT);
-		lv_obj_set_x(row->button, 0);
-		lv_obj_add_style(row->button, &theme_style_card, 0);
-		lv_obj_add_style(row->button, &theme_style_card_pressed, LV_STATE_PRESSED);
-		lv_obj_set_style_radius(row->button, 12, 0);
-		lv_obj_set_style_border_width(row->button, 0, 0);
-		lv_obj_set_style_shadow_width(row->button, 0, 0);
-		lv_obj_set_style_pad_all(row->button, 8, 0);
-		lv_obj_set_style_pad_column(row->button, 14, 0);
-		lv_obj_set_hidden(row->button, true);
-		lv_obj_set_event_bubble(row->button, true);
+		row->button = metrolist_row(queue_body, QUEUE_ROW_PITCH, queue_row_clicked_cb, NULL);
 		lv_obj_add_event_cb(row->button, queue_row_pressed_cb, LV_EVENT_PRESSED, NULL);
-		lv_obj_add_event_cb(row->button, queue_row_clicked_cb, LV_EVENT_CLICKED, NULL);
 		lv_obj_add_event_cb(row->button, queue_row_long_cb, LV_EVENT_LONG_PRESSED, NULL);
 		lv_obj_add_event_cb(row->button, queue_drag_cb, LV_EVENT_PRESSING, NULL);
 		lv_obj_add_event_cb(row->button, queue_drag_cb, LV_EVENT_RELEASED, NULL);
 		lv_obj_add_event_cb(row->button, queue_drag_cb, LV_EVENT_PRESS_LOST, NULL);
-		lv_obj_set_flex_flow(row->button, LV_FLEX_FLOW_ROW);
-		lv_obj_set_flex_align(row->button, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-
-		row->icon = lv_image_create(row->button);
-		lv_obj_set_size(row->icon, QUEUE_THUMB_SIZE, QUEUE_THUMB_SIZE);
-		lv_image_set_inner_align(row->icon, LV_IMAGE_ALIGN_CENTER);
-
-		row->label = lv_label_create(row->button);
-		lv_label_set_long_mode(row->label, LV_LABEL_LONG_DOT);
-		lv_obj_set_flex_grow(row->label, 1);
-		lv_obj_set_height(row->label, 32);
-		lv_obj_add_style(row->label, &theme_style_text, 0);
-		lv_obj_set_style_text_font(row->label, &font_ui_24, 0);
+		metrolist_row_text(row->button, &row->label, &row->artist);
+		lv_obj_set_height(row->label, lv_font_get_line_height(fonts_metro_row()));
+		lv_obj_set_style_text_font(row->label, fonts_metro_row(), 0);
 
 		row->check = lv_image_create(row->button);
 		lv_image_set_src(row->check, &icon_check);
@@ -1354,7 +1296,6 @@ static void build_queue_page(gui_config_t *cfg) {
 		row->vindex = -1;
 		row->index = -1;
 		row->hist = -1;
-		row->has_thumb = false;
 	}
 
 	// Over everything, and transparent to the finger: only the copy of a
