@@ -192,6 +192,31 @@ static void check_limit(void) {
 	library_index_close(ix);
 }
 
+// One track off each record, in the order of the list. The table is what
+// check_rules() filled, where the album has the name of the artist.
+static void check_sleeves(void) {
+	assert(exec("DELETE FROM MEDIA_TABLE") && exec("DELETE FROM PLAY_COUNTS"));
+	char paths[9][512];
+	library_smart_t s = made(NULL, NULL, NULL);
+	assert(library_smart_sleeves(&s, paths, 9) == 0);
+	assert(exec("WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i<59)"
+				" INSERT INTO MEDIA_TABLE(id,cue_id,path,name,album,ctime)"
+				" SELECT i,0,'/n/'||i,printf('%02d',i),'Record '||(i/5),i FROM n")); // twelve of five
+	assert(library_smart_sleeves(&s, paths, 9) == 9);
+	assert(!strcmp(paths[0], "/n/0") && !strcmp(paths[1], "/n/5") && !strcmp(paths[8], "/n/40"));
+	assert(library_smart_sleeves(&s, paths, 4) == 4);
+	s.picks[LIBRARY_SMART_ORDER] = LIBRARY_SMART_NEWEST;
+	assert(library_smart_sleeves(&s, paths, 9) == 9 && !strcmp(paths[0], "/n/59") && !strcmp(paths[1], "/n/54"));
+	s.picks[LIBRARY_SMART_LIMIT] = 1; // 25 of them: five records
+	assert(library_smart_sleeves(&s, paths, 9) == 5);
+	// In random order it would be another picture every time.
+	s = picked(LIBRARY_SMART_ORDER, LIBRARY_SMART_RANDOM);
+	for (int i = 0; i < 5; i++) assert(library_smart_sleeves(&s, paths, 9) == 9 && !strcmp(paths[1], "/n/5"));
+	// Tracks of no record are one each.
+	assert(exec("UPDATE MEDIA_TABLE SET album=NULL"));
+	assert(library_smart_sleeves(&s, paths, 9) == 9 && !strcmp(paths[1], "/n/1"));
+}
+
 static void check_storage(void) {
 	int ids[LIBRARY_SMART_MAX];
 	assert(library_smart_ids(ids, LIBRARY_SMART_MAX) == 4); // the ones it comes with
@@ -295,7 +320,8 @@ int main(int argc, char **argv) {
 	check_rules();
 	check_folders();
 	check_limit();
+	check_sleeves();
 	closed();
-	puts("PASS: smart playlists: rules, order, limit, split tags, storage, starters once, rescue");
+	puts("PASS: smart playlists: rules, order, limit, sleeves, split tags, storage, starters once, rescue");
 	return 0;
 }

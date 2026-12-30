@@ -73,6 +73,9 @@ typedef struct {
 	library_pin_t items[TILES]; // the pins, then the albums
 	int pins, count;
 	unsigned revision;
+	char *sleeves[LIBRARY_PINS_MAX]; // of a playlist, for its mosaic (mosaic_give())
+	unsigned lists; // library_lists_revision() of those
+	bool same_lists; // they are still those of the content before, and not read
 } content_t;
 
 typedef struct {
@@ -81,6 +84,13 @@ typedef struct {
 	cover_image_t art;
 	bool waiting;
 } tile_t;
+
+static void content_free(content_t *content) {
+	for (int i = 0; content && i < LIBRARY_PINS_MAX; i++) {
+		free(content->sleeves[i]);
+	}
+	free(content);
+}
 
 static bool drag_tracking, drag_committed, drag_clicks_off;
 
@@ -95,15 +105,48 @@ static void content_read(void *user) {
 	content_t *next = user;
 	reading = false;
 	if (drag_tracking) {
-		free(next); // read again after the drag: the finger may be on a square
+		content_free(next); // read again after the drag: the finger may be on a square
 		return;
 	}
 	show_content(next);
 }
 
+// Its picture is a mosaic. A list that is gone has only its name.
+static bool has_mosaic(const library_pin_t *pin) {
+	return !pin->missing && (pin->kind == LIBRARY_PIN_PLAYLIST || pin->kind == LIBRARY_PIN_SMART);
+}
+
+static char *read_sleeves(const library_pin_t *pin) {
+	char paths[MOSAIC_MAX][512];
+	int count = 0;
+	library_smart_t smart;
+	if (pin->kind == LIBRARY_PIN_PLAYLIST) {
+		count = library_playlist_sleeves(pin->value, paths, MOSAIC_MAX);
+	} else if (library_smart_get(atoi(pin->value), &smart)) {
+		count = library_smart_sleeves(&smart, paths, MOSAIC_MAX);
+	}
+	size_t size = 1;
+	for (int i = 0; i < count; i++) {
+		size += strlen(paths[i]) + 1;
+	}
+	char *all = count > 0 ? malloc(size) : NULL, *at = all;
+	for (int i = 0; all && i < count; i++) {
+		at = stpcpy(at, paths[i]) + 1;
+	}
+	if (all) {
+		*at = '\0';
+	}
+	return all;
+}
+
 static void *reader(void *arg) {
 	content_t *next = arg;
 	thread_be_low_priority("home panel");
+	// Not again with every half minute that plays: a smart playlist may have the
+	// whole library to sort.
+	unsigned lists = library_lists_revision();
+	next->same_lists = next->lists == lists;
+	next->lists = lists;
 	next->pins = library_pins(next->items);
 	next->count = next->pins + library_recent_albums(next->items + next->pins, RECENT);
 	for (int i = 0; i < next->pins; i++) {
@@ -112,6 +155,8 @@ static void *reader(void *arg) {
 		if (pin->kind == LIBRARY_PIN_ARTIST) {
 			bool has = !pin->missing && artistphoto_on_card(pin->value, pin->path, photo, sizeof(photo));
 			snprintf(pin->path, sizeof(pin->path), "%s", has ? photo : "");
+		} else if (has_mosaic(pin) && !next->same_lists) {
+			next->sleeves[i] = read_sleeves(pin);
 		}
 	}
 	while (!gui_post(content_read, next)) {
@@ -126,6 +171,7 @@ static void read_content(unsigned revision) {
 		return;
 	}
 	next->revision = revision;
+	next->lists = shown ? shown->lists : 0;
 	pthread_t thread;
 	if (pthread_create(&thread, NULL, reader, next) != 0) {
 		free(next);
@@ -141,6 +187,8 @@ static void read_content(unsigned revision) {
 
 static bool swiped(void) { return player_sheet_drag_active() || switcher_back_drag_active(); }
 
+static void put_away_under_player(void);
+
 static void open_pin(const library_pin_t *pin) {
 	if (pin->missing) {
 		gui_notify_popup("pin_missing");
@@ -150,6 +198,7 @@ static void open_pin(const library_pin_t *pin) {
 	case LIBRARY_PIN_SONG:
 		player_play_file(pin->value);
 		switch_screen(player_screen);
+		put_away_under_player();
 		break;
 	case LIBRARY_PIN_ALBUM:
 		medialist_open_album(pin->name, pin->value, NULL);
@@ -187,8 +236,6 @@ static void unpin(void *user) {
 	library_pin_remove(held.kind, held.value);
 }
 
-static void put_away_under_player(void);
-
 static const char *pin_name(const library_pin_t *pin) {
 	return pin->name[0] == LIBRARY_SMART_GIVEN ? tr(pin->name + 1) : pin->name;
 }
@@ -198,7 +245,6 @@ static void tile_held_cb(lv_event_t *e) {
 	if (swiped() || !shown || i >= shown->pins) {
 		return;
 	}
-		put_away_under_player();
 	lv_indev_wait_release(lv_indev_active()); // which the drag does not hear of
 	drag_tracking = false;
 	held = shown->items[i];
@@ -253,13 +299,12 @@ static void tile_build(int i) {
 	lv_label_set_long_mode(name, LV_LABEL_LONG_DOT);
 	lv_label_set_text(name, pin_name(pin));
 
-	if (pin->kind == LIBRARY_PIN_PLAYLIST && !pin->missing) {
-		tile->image = mosaic_create(tile->box, TILE, pin->value, COVERLOADER_MOSAIC_HOME);
+	if (has_mosaic(pin)) {
+		tile->image = mosaic_create(tile->box, TILE, "", COVERLOADER_MOSAIC_HOME);
 		if (tile->image) {
 			// The sleeves alone: without any, the name stays in sight.
 			lv_image_set_src(tile->image, NULL);
 			lv_obj_set_style_bg_opa(tile->image, LV_OPA_TRANSP, 0);
-			tile->waiting = true;
 		}
 		return;
 	}
@@ -276,55 +321,73 @@ static void tile_build(int i) {
 	}
 }
 
-static void free_tiles(void) {
-	mosaic_loading = NULL;
-	lv_obj_clean(pins_grid);
+// From `first` on: 0, or the first of the albums.
+static void clear_tiles(int first) {
+	if (first == 0) {
+		mosaic_loading = NULL;
+		lv_obj_clean(pins_grid);
+	}
 	lv_obj_clean(recent_grid);
-	for (int i = 0; i < TILES; i++) {
+	for (int i = first; i < TILES; i++) {
 		coverloader_release(COVERLOADER_HOME_BASE + i);
 		cover_free(&tiles[i].art);
+		memset(&tiles[i], 0, sizeof(tiles[i]));
 	}
-	memset(tiles, 0, sizeof(tiles));
-	free(shown);
+}
+
+static void free_tiles(void) {
+	clear_tiles(0);
+	content_free(shown);
 	shown = NULL;
 }
 
 static void show_content(content_t *next) {
-	if (shown && shown->pins == next->pins && shown->count == next->count &&
-		!memcmp(shown->items, next->items, sizeof(next->items))) {
-		shown->revision = next->revision;
-		free(next);
-		for (int i = 0; i < shown->pins; i++) {
-			if (shown->items[i].kind == LIBRARY_PIN_PLAYLIST && tiles[i].image) {
-				mosaic_refresh(tiles[i].image, shown->items[i].value); // it may hold other records now
-				tiles[i].waiting = true;
-			}
-		}
-		return;
-	}
-	// What stays keeps its picture, or every square would blink.
 	content_t *before = shown;
-	cover_image_t art[TILES];
-	shown = NULL;
-	for (int i = 0; i < TILES; i++) {
-		art[i] = tiles[i].art;
-		memset(&tiles[i].art, 0, sizeof(tiles[i].art));
+	if (next->same_lists) {
+		if (!before) {
+			content_free(next); // freed meanwhile: read again
+			return;
+		}
+		memcpy(next->sleeves, before->sleeves, sizeof(next->sleeves));
+		memset(before->sleeves, 0, sizeof(before->sleeves));
 	}
-	free_tiles();
-	shown = next;
-	for (int i = 0; i < shown->count; i++) {
-		for (int j = 0; before && j < before->count && !tiles[i].art.pixels; j++) {
-			if (art[j].pixels && !memcmp(&before->items[j], &shown->items[i], sizeof(shown->items[i]))) {
-				tiles[i].art = art[j];
-				art[j].pixels = NULL;
+	bool same_pins =
+		before && before->pins == next->pins && !memcmp(before->items, next->items, next->pins * sizeof(next->items[0]));
+	if (!same_pins || before->count != next->count || memcmp(before->items, next->items, sizeof(next->items))) {
+		// What stays keeps its picture, or every square would blink.
+		int first = same_pins ? next->pins : 0;
+		cover_image_t art[TILES];
+		for (int i = 0; i < TILES; i++) {
+			art[i] = (cover_image_t){0};
+			if (i >= first) {
+				art[i] = tiles[i].art;
+				memset(&tiles[i].art, 0, sizeof(tiles[i].art));
 			}
 		}
-		tile_build(i);
+		clear_tiles(first);
+		shown = next;
+		for (int i = first; i < shown->count; i++) {
+			for (int j = first; before && j < before->count && !tiles[i].art.pixels; j++) {
+				if (art[j].pixels && !memcmp(&before->items[j], &shown->items[i], sizeof(shown->items[i]))) {
+					tiles[i].art = art[j];
+					art[j].pixels = NULL;
+				}
+			}
+			tile_build(i);
+		}
+		for (int i = first; i < TILES; i++) {
+			cover_free(&art[i]);
+		}
 	}
-	for (int i = 0; i < TILES; i++) {
-		cover_free(&art[i]);
+	shown = next;
+	// The playlists may hold other records now.
+	for (int i = 0; i < shown->pins; i++) {
+		if (has_mosaic(&shown->items[i]) && tiles[i].image) {
+			mosaic_give(tiles[i].image, shown->sleeves[i]);
+			tiles[i].waiting = true;
+		}
 	}
-	free(before);
+	content_free(before);
 	lv_obj_set_hidden(pins_hint, shown->pins > 0);
 	lv_obj_set_hidden(pins_grid, shown->pins == 0);
 	lv_obj_set_hidden(recent_heading, shown->count == shown->pins);
@@ -335,7 +398,7 @@ static void show_content(content_t *next) {
 static void take_pictures(void) {
 	for (int i = 0; shown && i < shown->count; i++) {
 		tile_t *tile = &tiles[i];
-		if (!tile->waiting || shown->items[i].kind == LIBRARY_PIN_PLAYLIST) {
+		if (!tile->waiting || has_mosaic(&shown->items[i])) {
 			continue;
 		}
 		bool finished = false;
@@ -354,7 +417,7 @@ static void take_pictures(void) {
 	}
 	mosaic_loading = NULL;
 	for (int i = 0; shown && i < shown->pins; i++) {
-		if (tiles[i].waiting && shown->items[i].kind == LIBRARY_PIN_PLAYLIST) {
+		if (tiles[i].waiting && has_mosaic(&shown->items[i])) {
 			tiles[i].waiting = false;
 			if (mosaic_poll(tiles[i].image)) {
 				mosaic_loading = tiles[i].image;
@@ -457,6 +520,7 @@ static void now_clicked_cb(lv_event_t *e) {
 	(void)e;
 	if (!swiped()) {
 		player_sheet_open(true);
+		put_away_under_player();
 	}
 }
 
@@ -480,6 +544,15 @@ static void slide_done(void) {
 	if (page_picture) {
 		lv_draw_buf_destroy(page_picture);
 		page_picture = NULL;
+	}
+}
+
+// The way back from the player is to Home and not to the panel. Out of sight:
+// the turn to the player begins with what is still on the glass.
+static void put_away_under_player(void) {
+	if (is_open && player_sheet_is_open()) {
+		is_open = false;
+		slide_done();
 	}
 }
 
@@ -520,7 +593,6 @@ static bool back_closes(void) {
 	go(false);
 	return true;
 }
-		put_away_under_player();
 
 static void clicks_on(void *unused) {
 	(void)unused;
@@ -547,15 +619,6 @@ static void drag_cb(lv_event_t *e) {
 	if (code != LV_EVENT_PRESSING && drag_clicks_off) {
 		lv_async_call(clicks_on, NULL); // after the click this ends with
 	}
-// The way back from the player is to Home and not to the panel. Out of sight:
-// the turn to the player begins with what is still on the glass.
-static void put_away_under_player(void) {
-	if (is_open && player_sheet_is_open()) {
-		is_open = false;
-		slide_done();
-	}
-}
-
 	if (!drag_tracking) {
 		return;
 	}

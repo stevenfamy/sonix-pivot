@@ -82,7 +82,7 @@ static const char *recent(int max) {
 
 static void check_kinds(void) {
 	IS(shown(), "");
-	unsigned before = library_home_revision();
+	unsigned before = library_home_revision(), before_lists = library_lists_revision();
 	assert(library_playlist_create("Night's \"drive\""));
 	library_smart_t smart = {.name = "Smart"};
 	assert(library_smart_save(&smart));
@@ -94,7 +94,11 @@ static void check_kinds(void) {
 	assert(library_pin_add(LIBRARY_PIN_ARTIST, "Anna", "Anna"));
 	assert(library_pin_add(LIBRARY_PIN_PLAYLIST, "Night's \"drive\"", "Night's \"drive\""));
 	assert(library_pin_add(LIBRARY_PIN_SMART, id, "Q"));
-	assert(library_home_revision() != before);
+	assert(library_home_revision() != before && library_lists_revision() != before_lists);
+	// Listening alone changes what was played lately, and no list.
+	before = library_home_revision(), before_lists = library_lists_revision();
+	stats_revision++;
+	assert(library_home_revision() != before && library_lists_revision() == before_lists);
 	IS(shown(), "XBANS"); // in the order they came, under the names of now
 	assert(pins[0].kind == LIBRARY_PIN_SONG && !strcmp(pins[0].path, track("Xray")));
 	assert(pins[1].kind == LIBRARY_PIN_ALBUM && !strcmp(pins[1].path, track("Zebra")));

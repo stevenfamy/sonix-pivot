@@ -3329,6 +3329,38 @@ int library_smart_count(const library_smart_t *list) {
 	return count;
 }
 
+int library_smart_sleeves(const library_smart_t *list, char (*paths)[512], int max) {
+	library_smart_t in_order = *list;
+	if (in_order.picks[LIBRARY_SMART_ORDER] == LIBRARY_SMART_RANDOM) {
+		in_order.picks[LIBRARY_SMART_ORDER] = LIBRARY_SMART_BY_TITLE; // the same sleeves every time
+	}
+	char *rows = smart_sql(&in_order, "MEDIA_TABLE.path AS path, album || char(31) || COALESCE(album_key,'') AS record");
+	char *sql = rows ? sqlite3_mprintf("SELECT path, record FROM (%s) LIMIT 100", rows) : NULL;
+	char records[16][512];
+	int got = 0;
+	pthread_mutex_lock(&db_lock);
+	sqlite3_stmt *stmt = NULL;
+	if (db && sql && sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) == SQLITE_OK) {
+		while (got < max && got < 16 && sqlite3_step(stmt) == SQLITE_ROW) {
+			const char *path = (const char *)sqlite3_column_text(stmt, 0);
+			const char *record = (const char *)sqlite3_column_text(stmt, 1);
+			snprintf(records[got], sizeof(records[0]), "%s", record ? record : path);
+			bool seen = false;
+			for (int i = 0; i < got && !seen; i++) {
+				seen = !strcasecmp(records[i], records[got]);
+			}
+			if (!seen) {
+				snprintf(paths[got++], sizeof(paths[0]), "%s", path);
+			}
+		}
+	}
+	sqlite3_finalize(stmt);
+	pthread_mutex_unlock(&db_lock);
+	sqlite3_free(sql);
+	sqlite3_free(rows);
+	return got;
+}
+
 // The numbers a query answers with, one a row.
 static int read_numbers(const char *sql, int *out, int max) {
 	int count = 0;
@@ -9051,10 +9083,20 @@ void library_stats_read(stats_period_t period, time_t now, listening_stats_t *ou
 
 static unsigned pins_revision = 1;
 
+static unsigned lists_revision_locked(void) {
+	return pins_revision + smart_revision + stats_session + generation[GEN_MEDIA] + generation[GEN_PLAYLISTS];
+}
+
+unsigned library_lists_revision(void) {
+	pthread_mutex_lock(&db_lock);
+	unsigned value = lists_revision_locked();
+	pthread_mutex_unlock(&db_lock);
+	return value;
+}
+
 unsigned library_home_revision(void) {
 	pthread_mutex_lock(&db_lock);
-	unsigned value = pins_revision + smart_revision + stats_revision + stats_session + generation[GEN_MEDIA] +
-					 generation[GEN_PLAYLISTS];
+	unsigned value = lists_revision_locked() + stats_revision;
 	pthread_mutex_unlock(&db_lock);
 	return value;
 }

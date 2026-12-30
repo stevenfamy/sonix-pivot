@@ -668,6 +668,8 @@ bool library_smart_delete(int id);
 unsigned library_smart_revision(void); // bumped by both
 // How many tracks these rules let through now.
 int library_smart_count(const library_smart_t *list);
+// As library_playlist_sleeves(). Reads through the library: not on the interface thread.
+int library_smart_sleeves(const library_smart_t *list, char (*paths)[512], int max);
 
 // ---------------------------------------------------------------------------
 // What is pinned to Home. On the card, with the favourites: a pin outlives a
@@ -706,6 +708,8 @@ int library_recent_albums(library_pin_t *out, int max);
 
 // Changes with any of the above, and with what they are made of.
 unsigned library_home_revision(void);
+// The same without what has been listened to, which counts on as it plays.
+unsigned library_lists_revision(void);
 
 // Where the card is mounted, which the folder rule leaves out. Before any list is opened.
 void library_set_card_root(const char *root);
