@@ -601,7 +601,9 @@ static void empty_update(panel_t *p) {
 	lv_obj_set_y(p->empty, p->head_height + p->count_height + ROW_PAD);
 	bool playlist = p->kind == LIBRARY_LIST_PLAYLIST;
 	if (!playlist && p->kind != LIBRARY_LIST_FAVOURITES) {
-		lv_label_set_text(p->empty, tr(p->kind == LIBRARY_LIST_MOST_PLAYED ? "medialist_most_played_empty" : "nothing_to_show"));
+		lv_label_set_text(p->empty, tr(p->kind == LIBRARY_LIST_MOST_PLAYED	   ? "medialist_most_played_empty"
+									   : p->filter == LIBRARY_FILTER_SMART ? "smart_empty"
+																			   : "nothing_to_show"));
 		return;
 	}
 	char entry[128]; // as it is written in the menu
@@ -1148,7 +1150,7 @@ static bool panel_shows_artist(const panel_t *p) {
 	if (p->kind == LIBRARY_LIST_FAVOURITES) {
 		return (artist_lists & MEDIALIST_ARTIST_FAVOURITES) != 0;
 	}
-	if (p->kind == LIBRARY_LIST_PLAYLIST) {
+	if (p->kind == LIBRARY_LIST_PLAYLIST || p->filter == LIBRARY_FILTER_SMART) {
 		return (artist_lists & MEDIALIST_ARTIST_PLAYLISTS) != 0;
 	}
 	return false;
@@ -4927,7 +4929,7 @@ static void medialist_open_list(const char *title, library_list_t kind, library_
 					 kind == LIBRARY_LIST_FAVOURITES || kind == LIBRARY_LIST_MOST_PLAYED ||
 					 (kind == LIBRARY_LIST_TRACKS &&
 					  (filter == LIBRARY_FILTER_NONE || filter == LIBRARY_FILTER_ARTIST ||
-					   filter == LIBRARY_FILTER_ALBUM_ARTIST));
+					   filter == LIBRARY_FILTER_ALBUM_ARTIST || filter == LIBRARY_FILTER_SMART));
 
 	bool want_sort = sortable;
 	bool want_reverse = kind == LIBRARY_LIST_FAVOURITES;

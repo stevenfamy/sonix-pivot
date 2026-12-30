@@ -269,6 +269,9 @@ typedef enum {
 	// those albums: an album whose tracks carry different years is filed under
 	// the latest of them, here as in LIBRARY_ORDER_YEAR. For the handles only.
 	LIBRARY_FILTER_YEAR,
+	// The tracks the rules of a smart playlist let through, in its own order.
+	// The value is its number (library_smart_t.id). For the handles only.
+	LIBRARY_FILTER_SMART,
 } library_filter_t;
 
 // Streams the whole result set, sorted by the collation, one row per call:
@@ -603,6 +606,70 @@ int library_index_find_path(const library_index_t *ix, const char *path);
 // name a row of it carries. An album value with its key finds that record; a
 // name alone finds the first album of that name. -1 when it is not in the list.
 int library_index_find_name(const library_index_t *ix, const char *name);
+
+// ---------------------------------------------------------------------------
+// Smart playlists: rules instead of tracks. What is in one is asked for each
+// time it is opened (LIBRARY_FILTER_SMART).
+// ---------------------------------------------------------------------------
+
+// The rules that name things, any of which will do. Decades by their first year.
+typedef enum {
+	LIBRARY_SMART_GENRE,
+	LIBRARY_SMART_ARTIST,
+	LIBRARY_SMART_DECADE,
+	LIBRARY_SMART_SETS,
+} library_smart_set_t;
+
+// The rules that are one of a few options. The options are stored by number, so
+// a new one goes at the end; 0 is always "any".
+typedef enum {
+	LIBRARY_SMART_FAVOURITE, // 1 favourites, 2 no favourites
+	LIBRARY_SMART_QUALITY,	 // 1 more than a CD, 2 lossless, 3 lossy
+	LIBRARY_SMART_PLAYED,	 // 1 never, 2 more than five times, 3 in the last week,
+							 // 4 not for a month, 5 not for half a year
+	LIBRARY_SMART_ADDED,	 // in the last 1 week, 2 month, 3 three months, 4 year
+	LIBRARY_SMART_ORDER,	 // see below
+	LIBRARY_SMART_LIMIT,	 // into library_smart_limits
+	LIBRARY_SMART_PICKS,
+} library_smart_pick_t;
+
+enum {
+	LIBRARY_SMART_BY_TITLE,
+	LIBRARY_SMART_BY_ALBUM,
+	LIBRARY_SMART_NEWEST,
+	LIBRARY_SMART_MOST_PLAYED,
+	LIBRARY_SMART_LEAST_PLAYED,
+	LIBRARY_SMART_LONGEST_AGO,
+	LIBRARY_SMART_RANDOM,
+};
+
+#define LIBRARY_SMART_LIMITS 6
+extern const int library_smart_limits[LIBRARY_SMART_LIMITS]; // the most tracks, 0 for all
+
+#define LIBRARY_SMART_GIVEN '\x01'
+#define LIBRARY_SMART_SEP '\x1f' // between the names of a set
+#define LIBRARY_SMART_MAX 64	 // no more are made than the page shows
+
+typedef struct {
+	int id;			  // 0 for one that is not saved yet
+	unsigned session; // the card it was read from (library_stats_session)
+	char name[208];	  // a language tag after LIBRARY_SMART_GIVEN for one the player came with
+	char sets[LIBRARY_SMART_SETS][512];
+	int picks[LIBRARY_SMART_PICKS];
+} library_smart_t;
+
+// Their numbers, oldest first. Returns how many.
+int library_smart_ids(int *ids, int max);
+bool library_smart_get(int id, library_smart_t *out);
+// Writes one down, and gives a new one its number. Not one of another card.
+bool library_smart_save(library_smart_t *list);
+bool library_smart_delete(int id);
+unsigned library_smart_revision(void); // bumped by both
+// How many tracks these rules let through now.
+int library_smart_count(const library_smart_t *list);
+
+// The decades the library has tracks of, latest first.
+int library_decades(int *out, int max);
 
 // Bumped whenever the row ids of the tables behind `kind` may have moved.
 // Favourites count separately from the index: starring a track rewrites one row

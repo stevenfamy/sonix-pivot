@@ -44,6 +44,7 @@ This is everything Sonix Pivot can do today, on the **HiBy R1**.
 - **Selection** - long press a track, album or artist to select more, then add them all to the queue, to the favourites or to a playlist, or remove them from a playlist.
 - **Delete tracks** from the card, after asking (turn it on in the settings first).
 - **Playlists** - one of the words of the Music page, each with the covers of its first four albums. Create, rename, reorder and delete. An empty one says how to fill it. You can back them up to the card as `.m3u` files that other players can read, and import `.m3u` playlists back, even when some files were moved.
+- **Smart playlists** - playlists made of rules instead of songs, above your own. The rules read as a sentence: tap the blue words to choose genres, artists, years, favourites, sound quality, when a song was last played or added, the order and the most songs, and see how many match. They are up to date every time you open one. Four come with the player: recently added, never played, not played lately and forgotten favourites. Change or delete them as you like. What was played is what this player has counted.
 
 ## Playback
 

@@ -53,6 +53,12 @@
 #define FORMAT_WAVPACK 7
 #define FORMAT_ALAC 8
 #define FORMAT_APE 9
+#define FORMATS_LOSSLESS "(0,2,7,8,9)" // the same, for a query
+#define FORMATS_LOSSY "(1,3,5,6)"
+
+#define SMART_TABLE                                                                                            \
+	"CREATE TABLE IF NOT EXISTS SMART_LISTS(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, genres TEXT,"     \
+	" artists TEXT, decades TEXT, favourite INT, quality INT, played INT, added INT, ord INT, max INT)"
 
 static const char *const SCHEMA[] = {
 	"CREATE TABLE IF NOT EXISTS MEDIA_TABLE(id INT,path TEXT COLLATE NOCASE,name TEXT COLLATE NOCASE,"
@@ -174,6 +180,10 @@ static const char *const SCHEMA[] = {
 	"CREATE TABLE IF NOT EXISTS ARTIST_LINK(path TEXT COLLATE NOCASE, artist TEXT COLLATE NOCASE)",
 	"CREATE TABLE IF NOT EXISTS ALBUM_ARTIST_LINK(path TEXT COLLATE NOCASE, album_artist TEXT COLLATE NOCASE)",
 	"CREATE TABLE IF NOT EXISTS GENRE_LINK(path TEXT COLLATE NOCASE, genre TEXT COLLATE NOCASE)",
+
+	// Local: the smart playlists. A number is never used twice: a queue that was
+	// saved, or the way back, may still ask for one that has been deleted.
+	SMART_TABLE,
 
 	// Local: the settings the index was last filed under (rules_signature()),
 	// one row. A database without it was filed with nothing split or joined.
@@ -1536,10 +1546,17 @@ static bool db_open_file(const char *db_path) {
 	exec("PRAGMA journal_mode=TRUNCATE");
 	exec("PRAGMA cache_size=-256"); // 256 KB, not the 2 MB default
 
+	bool smart_new = count_rows("SELECT 1 FROM sqlite_master WHERE name='SMART_LISTS'") != 1;
 	for (size_t i = 0; i < sizeof(SCHEMA) / sizeof(SCHEMA[0]); i++) {
 		if (!exec(SCHEMA[i])) {
 			fprintf(stderr, "library: schema step %zu failed\n", i);
 		}
+	}
+	// With the table and never again: one that is deleted stays away.
+	if (smart_new) {
+		exec("INSERT INTO SMART_LISTS(name,favourite,played,ord,max) VALUES"
+			 "('\x01smart_new_songs',0,0,2,3),('\x01smart_never_played',0,1,6,3),"
+			 "('\x01smart_not_lately',0,4,5,3),('\x01smart_old_favourites',1,4,5,3)");
 	}
 	// Quietly: on every database but the first one opened after the upgrade,
 	// each of these is "duplicate column name", which is the answer that says
@@ -1754,7 +1771,7 @@ static bool playlist_table(const char *name, char *out, size_t out_size);
 static const char *const KEPT_TABLES[] = {
 	"FAVOURITES",			"PLAYBACK_STATE",		"PLAYBACK_QUEUE", "PLAYBACK_QUEUE_STATE",
 	"PLAYBACK_QUEUE_QUERY", "PLAYBACK_QUEUE_ALBUM", "PLAYLIST_MIGRATION",   "PLAY_COUNTS",
-	"PLAY_HISTORY", "LISTENING_DAYS",
+	"PLAY_HISTORY", "LISTENING_DAYS", "SMART_LISTS",
 };
 
 // Copies one table from the attached damaged file. A table the damage reaches
@@ -1769,7 +1786,8 @@ static void rescue_table(const char *quoted, const char *create) {
 	if (!exec("SAVEPOINT rescue")) {
 		return;
 	}
-	if (!exec(sql)) {
+	// The smart playlists a new file comes with make way for the user's.
+	if ((!strcmp(quoted, "SMART_LISTS") && !exec("DELETE FROM main.SMART_LISTS")) || !exec(sql)) {
 		exec("ROLLBACK TO rescue");
 	}
 	exec("RELEASE rescue");
@@ -3178,6 +3196,219 @@ static const char *name_column(library_list_t kind) {
 	}
 }
 
+// ---------------------------------------------------------------------------
+// Smart playlists
+// ---------------------------------------------------------------------------
+
+const int library_smart_limits[LIBRARY_SMART_LIMITS] = {0, 25, 50, 100, 200, 500};
+
+static const char *const SMART_SET_COLUMNS[LIBRARY_SMART_SETS] = {"genres", "artists", "decades"};
+static const char *const SMART_PICK_COLUMNS[LIBRARY_SMART_PICKS] = {"favourite", "quality", "played",
+																	"added",	 "ord",		"max"};
+
+#define SMART_STARRED "EXISTS(SELECT 1 FROM FAVOURITES f WHERE f.path = MEDIA_TABLE.path)"
+#define SMART_DAYS_AGO(days) "strftime('%s','now') - " days " * 86400"
+#define SMART_OPTIONS 6
+
+// What each option asks of a track. `c` is its row in PLAY_COUNTS, if any.
+static const char *const SMART_WHERE[LIBRARY_SMART_ORDER][SMART_OPTIONS] = {
+	[LIBRARY_SMART_FAVOURITE] = {NULL, SMART_STARRED, "NOT " SMART_STARRED},
+	// More than a CD holds as the badge in the player has it (is_hires).
+	[LIBRARY_SMART_QUALITY] = {NULL,
+							   "(format = 4 OR (format IN " FORMATS_LOSSLESS " AND (bit > 16 OR sample_rate > 48000)))",
+							   "(format = 4 OR format IN " FORMATS_LOSSLESS ")", "format IN " FORMATS_LOSSY},
+	// "Not for a month" is of a track that was played before that.
+	[LIBRARY_SMART_PLAYED] = {NULL, "COALESCE(c.plays, 0) = 0", "c.plays > 5", "c.last_played >= " SMART_DAYS_AGO("7"),
+							  "c.last_played < " SMART_DAYS_AGO("30"), "c.last_played < " SMART_DAYS_AGO("182")},
+	[LIBRARY_SMART_ADDED] = {NULL, "ctime >= " SMART_DAYS_AGO("7"), "ctime >= " SMART_DAYS_AGO("30"),
+							 "ctime >= " SMART_DAYS_AGO("91"), "ctime >= " SMART_DAYS_AGO("365")},
+};
+
+// The names of a set as a list in brackets.
+static void smart_names(sqlite3_str *sql, const char *set) {
+	sqlite3_str_appendall(sql, "(");
+	for (const char *at = set; *at;) {
+		int length = (int)strcspn(at, (char[]){LIBRARY_SMART_SEP, 0});
+		sqlite3_str_appendf(sql, "%s'%.*q'", at == set ? "" : ",", length, at);
+		at += length + (at[length] ? 1 : 0);
+	}
+	sqlite3_str_appendall(sql, ")");
+}
+
+// The query behind one, for sqlite3_free(). NULL when out of memory.
+static char *smart_sql(const library_smart_t *s, const char *select) {
+	sqlite3_str *sql = sqlite3_str_new(NULL);
+	sqlite3_str_appendf(
+		sql, "SELECT %s FROM MEDIA_TABLE LEFT JOIN PLAY_COUNTS c ON c.path = MEDIA_TABLE.path WHERE 1", select);
+
+	// Also by the names a tag splits into, as in filter_where().
+	static const char *const columns[] = {"genre", "artist"}, *const links[] = {"GENRE_LINK", "ARTIST_LINK"};
+	const bool linked[] = {genre_links, artist_links};
+	for (int i = 0; i < 2; i++) {
+		if (!s->sets[i][0]) {
+			continue;
+		}
+		sqlite3_str_appendf(sql, " AND (%s IN ", columns[i]);
+		smart_names(sql, s->sets[i]);
+		if (linked[i]) {
+			sqlite3_str_appendf(sql, " OR MEDIA_TABLE.path IN (SELECT path FROM %s WHERE %s IN ", links[i], columns[i]);
+			smart_names(sql, s->sets[i]);
+			sqlite3_str_appendall(sql, ")");
+		}
+		sqlite3_str_appendall(sql, ")");
+	}
+	if (s->sets[LIBRARY_SMART_DECADE][0]) {
+		sqlite3_str_appendall(sql, " AND CAST(year / 10 * 10 AS TEXT) IN ");
+		smart_names(sql, s->sets[LIBRARY_SMART_DECADE]);
+	}
+	for (int i = 0; i < LIBRARY_SMART_ORDER; i++) {
+		int option = s->picks[i];
+		if (option > 0 && option < SMART_OPTIONS && SMART_WHERE[i][option]) {
+			sqlite3_str_appendf(sql, " AND %s", SMART_WHERE[i][option]);
+		}
+	}
+
+	const char *by_name = list_uses_sortkey(LIBRARY_LIST_TRACKS) ? "sortkey" : "name COLLATE listorder";
+	const char *first = "";
+	switch (s->picks[LIBRARY_SMART_ORDER]) {
+	case LIBRARY_SMART_BY_ALBUM: first = ALBUM_ORDER_KEY ", " TRACK_ORDER_IN_ALBUM ", "; break;
+	case LIBRARY_SMART_NEWEST: first = TRACK_ORDER_ADDED " DESC, "; break;
+	case LIBRARY_SMART_MOST_PLAYED: first = "c.plays DESC, c.last_played DESC, "; break;
+	case LIBRARY_SMART_LEAST_PLAYED: first = "COALESCE(c.plays, 0), c.last_played, "; break;
+	case LIBRARY_SMART_LONGEST_AGO: first = "c.last_played, "; break;
+	case LIBRARY_SMART_RANDOM: first = "random(), "; break;
+	default: break;
+	}
+	sqlite3_str_appendf(sql, " ORDER BY %s%s", first, by_name);
+	int limit = s->picks[LIBRARY_SMART_LIMIT];
+	if (limit > 0 && limit < LIBRARY_SMART_LIMITS) {
+		sqlite3_str_appendf(sql, " LIMIT %d", library_smart_limits[limit]);
+	}
+	return sqlite3_str_finish(sql);
+}
+
+int library_smart_count(const library_smart_t *list) {
+	char *rows = smart_sql(list, "1");
+	char *sql = rows ? sqlite3_mprintf("SELECT COUNT(*) FROM (%s)", rows) : NULL;
+	int count = 0;
+	pthread_mutex_lock(&db_lock);
+	sqlite3_stmt *stmt = NULL;
+	if (db && sql && sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) == SQLITE_OK && sqlite3_step(stmt) == SQLITE_ROW) {
+		count = sqlite3_column_int(stmt, 0);
+	}
+	sqlite3_finalize(stmt);
+	pthread_mutex_unlock(&db_lock);
+	sqlite3_free(sql);
+	sqlite3_free(rows);
+	return count;
+}
+
+// The numbers a query answers with, one a row.
+static int read_numbers(const char *sql, int *out, int max) {
+	int count = 0;
+	pthread_mutex_lock(&db_lock);
+	sqlite3_stmt *stmt = NULL;
+	if (db && sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) == SQLITE_OK) {
+		while (count < max && sqlite3_step(stmt) == SQLITE_ROW) {
+			out[count++] = sqlite3_column_int(stmt, 0);
+		}
+	}
+	sqlite3_finalize(stmt);
+	pthread_mutex_unlock(&db_lock);
+	return count;
+}
+
+// Not a generation: no handle is older for a change of the rules, and a queue
+// that thinks its playlist changed deals what is left of it again.
+static unsigned smart_revision = 1;
+
+unsigned library_smart_revision(void) {
+	pthread_mutex_lock(&db_lock);
+	unsigned value = smart_revision;
+	pthread_mutex_unlock(&db_lock);
+	return value;
+}
+
+int library_smart_ids(int *ids, int max) { return read_numbers("SELECT id FROM SMART_LISTS ORDER BY id", ids, max); }
+
+int library_decades(int *out, int max) {
+	return read_numbers("SELECT DISTINCT year / 10 * 10 AS d FROM MEDIA_TABLE WHERE year > 0 ORDER BY d DESC", out, max);
+}
+
+bool library_smart_get(int id, library_smart_t *out) {
+	memset(out, 0, sizeof(*out));
+	pthread_mutex_lock(&db_lock);
+	sqlite3_stmt *stmt = NULL;
+	if (db && sqlite3_prepare_v2(db, "SELECT * FROM SMART_LISTS WHERE id = ?", -1, &stmt, NULL) == SQLITE_OK) {
+		sqlite3_bind_int(stmt, 1, id);
+		if (sqlite3_step(stmt) == SQLITE_ROW) {
+			out->id = id;
+			out->session = stats_session;
+			for (int c = 0; c < sqlite3_column_count(stmt); c++) {
+				const char *column = sqlite3_column_name(stmt, c), *text = (const char *)sqlite3_column_text(stmt, c);
+				if (!strcmp(column, "name")) {
+					snprintf(out->name, sizeof(out->name), "%s", text ? text : "");
+				}
+				for (int i = 0; i < LIBRARY_SMART_SETS; i++) {
+					if (!strcmp(column, SMART_SET_COLUMNS[i])) {
+						snprintf(out->sets[i], sizeof(out->sets[i]), "%s", text ? text : "");
+					}
+				}
+				for (int i = 0; i < LIBRARY_SMART_PICKS; i++) {
+					if (!strcmp(column, SMART_PICK_COLUMNS[i])) {
+						out->picks[i] = sqlite3_column_int(stmt, c);
+					}
+				}
+			}
+		}
+	}
+	sqlite3_finalize(stmt);
+	pthread_mutex_unlock(&db_lock);
+	return out->id != 0;
+}
+
+bool library_smart_save(library_smart_t *list) {
+	bool saved = false;
+	pthread_mutex_lock(&db_lock);
+	sqlite3_stmt *stmt = NULL;
+	if (db && (!list->id || list->session == stats_session) &&
+		sqlite3_prepare_v2(db,
+								 "INSERT OR REPLACE INTO SMART_LISTS(id,name,genres,artists,decades,favourite,quality,"
+								 "played,added,ord,max) VALUES(NULLIF(?,0),?,?,?,?,?,?,?,?,?,?)",
+								 -1, &stmt, NULL) == SQLITE_OK) {
+		int at = 1;
+		sqlite3_bind_int(stmt, at++, list->id);
+		sqlite3_bind_text(stmt, at++, list->name, -1, SQLITE_STATIC);
+		for (int i = 0; i < LIBRARY_SMART_SETS; i++) {
+			sqlite3_bind_text(stmt, at++, list->sets[i], -1, SQLITE_STATIC);
+		}
+		for (int i = 0; i < LIBRARY_SMART_PICKS; i++) {
+			sqlite3_bind_int(stmt, at++, list->picks[i]);
+		}
+		saved = sqlite3_step(stmt) == SQLITE_DONE;
+	}
+	sqlite3_finalize(stmt);
+	if (saved) {
+		list->id = (int)sqlite3_last_insert_rowid(db);
+		list->session = stats_session;
+		smart_revision++;
+	}
+	pthread_mutex_unlock(&db_lock);
+	return saved;
+}
+
+bool library_smart_delete(int id) {
+	char sql[64];
+	snprintf(sql, sizeof(sql), "DELETE FROM SMART_LISTS WHERE id = %d", id);
+	pthread_mutex_lock(&db_lock);
+	bool gone = db && exec(sql);
+	if (gone) {
+		smart_revision++;
+	}
+	pthread_mutex_unlock(&db_lock);
+	return gone;
+}
+
 library_index_t *library_index_open(library_list_t kind, library_filter_t filter, const char *value,
 									library_order_t order, bool desc) {
 	struct library_index *ix = calloc(1, sizeof(*ix));
@@ -3189,6 +3420,19 @@ library_index_t *library_index_open(library_list_t kind, library_filter_t filter
 	ix->order = order;
 	ix->desc = desc;
 	snprintf(ix->value, sizeof(ix->value), "%s", value ? value : "");
+
+	// A smart playlist is its rules, by their number, and runs in the order they
+	// say whatever the page asks for. One that is gone is empty.
+	char *smart = NULL;
+	if (filter == LIBRARY_FILTER_SMART) {
+		ix->desc = false;
+		library_smart_t list;
+		smart = library_smart_get(atoi(ix->value), &list) ? smart_sql(&list, "MEDIA_TABLE.rowid, ''") : NULL;
+		if (!smart) {
+			free(ix);
+			return NULL;
+		}
+	}
 
 	const char *col = filter_column(filter);
 	// The filtered lists take a bound value: a track list narrowed to one
@@ -3226,7 +3470,7 @@ library_index_t *library_index_open(library_list_t kind, library_filter_t filter
 	// would land on the wrong rows, with the totals still adding up.
 	bool by_artist = kind == LIBRARY_LIST_ALBUMS &&
 		(order == LIBRARY_ORDER_ARTIST || order == LIBRARY_ORDER_ARTIST_DESC);
-	bool keyed = !by_artist && list_uses_sortkey(kind);
+	bool keyed = !by_artist && !smart && list_uses_sortkey(kind);
 	snprintf(rows_select, sizeof(rows_select), "rowid, %s", by_artist ? "artist" : keyed ? "sortkey" : name_column(kind));
 	library_order_t count_order = order == LIBRARY_ORDER_ARTIST || order == LIBRARY_ORDER_ARTIST_DESC
 									 ? LIBRARY_ORDER_DEFAULT : order;
@@ -3255,6 +3499,7 @@ library_index_t *library_index_open(library_list_t kind, library_filter_t filter
 	// without a handle.
 	if (!db) {
 		pthread_mutex_unlock(&db_lock);
+		sqlite3_free(smart);
 		free(ix);
 		return NULL;
 	}
@@ -3280,7 +3525,7 @@ library_index_t *library_index_open(library_list_t kind, library_filter_t filter
 	// the same lock, so nothing can change between them.
 	int expected = browse_total(kind, filter);
 	sqlite3_stmt *stmt = NULL;
-	if (expected < 0 && sqlite3_prepare_v2(db, count_sql, -1, &stmt, NULL) == SQLITE_OK) {
+	if (expected < 0 && !smart && sqlite3_prepare_v2(db, count_sql, -1, &stmt, NULL) == SQLITE_OK) {
 		if (bound) {
 			sqlite3_bind_text(stmt, 1, value, -1, SQLITE_TRANSIENT);
 		}
@@ -3306,7 +3551,9 @@ library_index_t *library_index_open(library_list_t kind, library_filter_t filter
 		ix->bucket_rows[i] = last_bucket_row[i] = -1;
 	}
 	stmt = NULL;
-	if (sqlite3_prepare_v2(db, rows_sql, -1, &stmt, NULL) == SQLITE_OK) {
+	int prepared = sqlite3_prepare_v2(db, smart ? smart : rows_sql, -1, &stmt, NULL);
+	sqlite3_free(smart);
+	if (prepared == SQLITE_OK) {
 		if (bound) {
 			sqlite3_bind_text(stmt, 1, value, -1, SQLITE_TRANSIENT);
 		}
@@ -3338,7 +3585,7 @@ library_index_t *library_index_open(library_list_t kind, library_filter_t filter
 		// Favourites run by when they were starred, an
 		// album by disc position, an artist's records by album -- three lists
 		// whose order has nothing to do with the alphabet.
-		bool by_name = kind != LIBRARY_LIST_FAVOURITES && kind != LIBRARY_LIST_PLAYLIST && kind != LIBRARY_LIST_YEARS &&
+		bool by_name = filter != LIBRARY_FILTER_SMART && kind != LIBRARY_LIST_FAVOURITES && kind != LIBRARY_LIST_PLAYLIST && kind != LIBRARY_LIST_YEARS &&
 					   kind != LIBRARY_LIST_MOST_PLAYED &&
 					   order != LIBRARY_ORDER_ALBUM && order != LIBRARY_ORDER_ADDED && order != LIBRARY_ORDER_YEAR &&
 					   order != LIBRARY_ORDER_YEAR_DESC &&

@@ -60,6 +60,7 @@
 #include "src/gui/nowplaying/photopage.h"
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/library/playlistpage.h"
+#include "src/gui/library/smartpage.h"
 #include "src/gui/settings/powersettings.h"
 #include "src/gui/shell/powermenu.h"
 #include "src/gui/shell/quickpanel.h"
@@ -674,6 +675,7 @@ void gui_init(gui_config_t *cfg) {
 	search_init(cfg);
 	medialist_init(cfg);
 	playlistpage_init(cfg);
+	smartpage_init(cfg);
 	audiobookextras_init(cfg); // the bookmarks and summary pages
 	audiobooks_init(cfg);
 	chapters_init(cfg);

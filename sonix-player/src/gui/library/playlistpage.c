@@ -14,6 +14,7 @@
 #include "src/gui/library/medialist.h"
 #include "src/gui/library/mosaic.h"
 #include "src/gui/library/musicpivot.h"
+#include "src/gui/library/smartpage.h"
 #include "src/gui/nowplaying/coverloader.h"
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/shell/metrolist.h"
@@ -418,6 +419,18 @@ static void row_name(lv_obj_t *row, lv_obj_t *name, const char *text, int beside
 	metrolist_name(name, text, (int)config->screen_width - 2 * SETTINGSROW_LEFT - beside, 2);
 }
 
+// A picture where the others have their sleeves.
+static lv_obj_t *row_tile(lv_obj_t *row, const lv_image_dsc_t *picture) {
+	lv_obj_t *icon = lv_image_create(row);
+	lv_obj_set_size(icon, SLEEVES_SIZE, SLEEVES_SIZE);
+	lv_image_set_inner_align(icon, LV_IMAGE_ALIGN_CENTER);
+	lv_image_set_src(icon, picture);
+	lv_obj_add_style(icon, &theme_style_tile, 0);
+	lv_obj_add_style(icon, &theme_style_icon, 0);
+	lv_obj_set_style_image_recolor_opa(icon, LV_OPA_COVER, 0);
+	return icon;
+}
+
 static void add_row(const char *name, const char *subtitle) {
 	char *owned = strdup(name);
 	if (!owned) {
@@ -432,6 +445,85 @@ static void add_row(const char *name, const char *subtitle) {
 	lv_obj_t *menu = metrolist_row_menu(row, menu_btn_cb, owned);
 	row_name(row, name_label, name, SLEEVES_SIZE + lv_obj_get_style_width(menu, 0) + 2 * METROLIST_GAP);
 	lv_label_set_text(line, subtitle);
+}
+
+// ---------------------------------------------------------------------------
+// The smart ones, above the rest
+// ---------------------------------------------------------------------------
+
+static library_smart_t menu_smart; // the one the menu, or the naming dialog, is for
+static bool naming_smart;
+
+static void smart_clicked_cb(lv_event_t *e) {
+	library_smart_t smart;
+	if (metrolist_dragged() || !library_smart_get((int)(intptr_t)lv_event_get_user_data(e), &smart)) {
+		return;
+	}
+	char value[16];
+	snprintf(value, sizeof(value), "%d", smart.id);
+	medialist_open(smartpage_name(&smart), LIBRARY_LIST_TRACKS, LIBRARY_FILTER_SMART, value);
+}
+
+static void smart_rules_action(void *user) {
+	(void)user;
+	smartpage_open(&menu_smart);
+}
+
+static void smart_rename_action(void *user) {
+	(void)user;
+	renaming[0] = '\0';
+	naming_smart = true;
+	name_layer_show(smartpage_name(&menu_smart));
+}
+
+static void smart_do_delete(void *user) {
+	(void)user;
+	if (library_smart_delete(menu_smart.id)) {
+		rebuild_rows();
+	} else {
+		gui_notify_popup("playlist_cannot_delete_the_playlist");
+	}
+}
+
+static void smart_delete_action(void *user) {
+	(void)user;
+	confirm_show("delete_the_playlist", smartpage_name(&menu_smart), "delete", smart_do_delete, NULL);
+}
+
+static void smart_menu_cb(lv_event_t *e) {
+	lv_event_stop_bubbling(e);
+	if (metrolist_dragged() || !library_smart_get((int)(intptr_t)lv_event_get_user_data(e), &menu_smart)) {
+		return;
+	}
+	const popover_item_t items[] = {
+		{"smart_rules", smart_rules_action, NULL},
+		{"rename", smart_rename_action, NULL},
+		{"delete", smart_delete_action, NULL},
+	};
+	popover_show(lv_event_get_current_target(e), items, 3);
+}
+
+static void add_smart_rows(void) {
+	int ids[LIBRARY_SMART_MAX];
+	int count = library_smart_ids(ids, LIBRARY_SMART_MAX);
+	for (int i = 0; i < count; i++) {
+		library_smart_t smart;
+		if (!library_smart_get(ids[i], &smart)) {
+			continue;
+		}
+		void *id = (void *)(intptr_t)ids[i];
+		lv_obj_t *row = metrolist_row(body, ROW_HEIGHT, smart_clicked_cb, id);
+		lv_obj_t *icon = row_tile(row, &icon_list_music);
+		lv_obj_set_style_bg_color(icon, theme()->accent, 0);
+		lv_obj_set_style_image_recolor(icon, lv_color_white(), 0);
+
+		lv_obj_t *name, *line;
+		metrolist_row_text(row, &name, &line);
+		lv_obj_t *menu = metrolist_row_menu(row, smart_menu_cb, id);
+		row_name(row, name, smartpage_name(&smart),
+				 SLEEVES_SIZE + lv_obj_get_style_width(menu, 0) + 2 * METROLIST_GAP);
+		lv_label_set_text(line, tr("smart_playlist"));
+	}
 }
 
 // The sleeves of the rows on screen, one row after the other: they share their
@@ -913,6 +1005,7 @@ static void name_layer_hide(void) {
 	// page: either way there is no longer a playlist waiting to be renamed, and
 	// leaving one here would turn the next "New playlist" into a rename.
 	renaming[0] = '\0';
+	naming_smart = false;
 }
 
 static void name_cancel_cb(lv_event_t *e) {
@@ -934,6 +1027,23 @@ static void name_accept_cb(lv_event_t *e) {
 	}
 	if (len == 0) {
 		gui_notify_popup("name_required");
+		return;
+	}
+
+	// A smart one: a new name on it, or on to the rules of a new one.
+	if (naming_smart) {
+		bool saved = menu_smart.id != 0;
+		snprintf(menu_smart.name, sizeof(menu_smart.name), "%s", name);
+		if (saved && !library_smart_save(&menu_smart)) {
+			gui_notify_popup("playlist_cannot_rename_the_playlist");
+			return;
+		}
+		name_layer_hide();
+		if (saved) {
+			rebuild_rows();
+		} else {
+			smartpage_open(&menu_smart);
+		}
 		return;
 	}
 
@@ -1004,13 +1114,37 @@ static void name_layer_show(const char *initial) {
 	back_btn_hide_on_screen(playlistpage_screen, true); // it has a close button
 }
 
+static void new_playlist_action(void *user) {
+	(void)user;
+	renaming[0] = '\0';
+	name_layer_show(NULL);
+}
+
+static void new_smart_action(void *user) {
+	(void)user;
+	int ids[LIBRARY_SMART_MAX];
+	if (library_smart_ids(ids, LIBRARY_SMART_MAX) == LIBRARY_SMART_MAX) {
+		gui_notify_popup("smart_full");
+		return;
+	}
+	menu_smart = (library_smart_t){0};
+	naming_smart = true;
+	name_layer_show(NULL);
+}
+
 static void new_playlist_cb(lv_event_t *e) {
 	if (player_sheet_drag_active() || switcher_back_drag_active()) {
 		return;
 	}
-	(void)e;
-	renaming[0] = '\0';
-	name_layer_show(NULL);
+	if (picking) { // tracks can only be put into the other kind
+		new_playlist_action(NULL);
+		return;
+	}
+	const popover_item_t items[] = {
+		{"playlist_new_playlist", new_playlist_action, NULL},
+		{"smart_new", new_smart_action, NULL},
+	};
+	popover_show(lv_event_get_current_target(e), items, 2);
 }
 
 // ---------------------------------------------------------------------------
@@ -1027,13 +1161,7 @@ static unsigned rows_revision;
 static void add_new_row(void) {
 	lv_obj_t *row = metrolist_row(body, ROW_HEIGHT, new_playlist_cb, NULL);
 	lv_obj_move_to_index(row, 0);
-	lv_obj_t *icon = lv_image_create(row);
-	lv_obj_set_size(icon, SLEEVES_SIZE, SLEEVES_SIZE);
-	lv_image_set_inner_align(icon, LV_IMAGE_ALIGN_CENTER);
-	lv_image_set_src(icon, &icon_plus);
-	lv_obj_add_style(icon, &theme_style_tile, 0);
-	lv_obj_add_style(icon, &theme_style_icon, 0);
-	lv_obj_set_style_image_recolor_opa(icon, LV_OPA_COVER, 0);
+	row_tile(row, &icon_plus);
 
 	lv_obj_t *name, *line;
 	metrolist_row_text(row, &name, &line);
@@ -1044,17 +1172,21 @@ static void add_new_row(void) {
 }
 
 static void rebuild_rows(void) {
-	rows_revision = library_revision(LIBRARY_LIST_PLAYLIST);
+	rows_revision = library_revision(LIBRARY_LIST_PLAYLIST) + library_smart_revision();
 	sleeves_loading = NULL;
 	lv_obj_clean(body);
 
 	int count = 0;
+	if (!picking) {
+		add_smart_rows();
+	}
 	playlists_for_each(collect_row_cb, &count);
 	if (!section || count == 0) {
 		add_new_row();
 	}
 	lv_obj_set_hidden(empty_label, count != 0);
 	lv_obj_update_layout(body); // sleeves_cb() asks where the rows are
+	lv_obj_set_y(empty_label, lv_obj_get_height(body) + METROLIST_GAP);
 	lv_timer_resume(sleeves_timer);
 }
 
@@ -1163,7 +1295,7 @@ static void screen_loaded_cb(lv_event_t *e) {
 		// Its words may have been moved, and its own taken away.
 		dress(musicpivot_has(LIBRARY_LIST_PLAYLIST), "playlists");
 	}
-	if (rows_revision != library_revision(LIBRARY_LIST_PLAYLIST) || was != section) {
+	if (rows_revision != library_revision(LIBRARY_LIST_PLAYLIST) + library_smart_revision() || was != section) {
 		rebuild_rows();
 	}
 	lv_timer_resume(sleeves_timer);
@@ -1182,7 +1314,6 @@ void playlistpage_init(gui_config_t *cfg) {
 	lv_obj_set_height(body, LV_SIZE_CONTENT);
 	lv_obj_set_flex_flow(body, LV_FLEX_FLOW_COLUMN);
 	lv_label_set_text(empty_label, tr("playlist_empty_note"));
-	lv_obj_set_y(empty_label, ROW_HEIGHT + METROLIST_GAP); // under the row for a new one
 	sleeves_timer = lv_timer_create(sleeves_cb, SLEEVES_POLL_MS, NULL);
 	lv_timer_pause(sleeves_timer);
 

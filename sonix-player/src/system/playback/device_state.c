@@ -842,7 +842,50 @@ void device_state_play_file(const char *filepath) {
 
 // Starts playback from an explicit list of paths: the queue becomes exactly
 // that list, so next/prev walk it. What the library index pages call.
+typedef struct {
+	char **paths;
+	int count;
+} queue_paths_t;
+
+static bool queue_path_cb(const char *name, const char *path, const char *artist, void *user) {
+	(void)name;
+	(void)artist;
+	queue_paths_t *q = user;
+	q->paths[q->count] = strdup(path ? path : "");
+	return q->paths[q->count++] != NULL;
+}
+
+// A smart playlist answers differently once its tracks have been played, so as
+// a query it would come back from a restart as another list. Up to its longest
+// limit it is queued as the tracks it is now. False: not done, and `ix` is
+// still the caller's.
+static bool play_smart(library_index_t *ix, int start_index) {
+	library_index_spec_t spec;
+	int count = library_index_count(ix);
+	library_index_describe(ix, &spec);
+	if (spec.filter != LIBRARY_FILTER_SMART || count <= 0 || count > library_smart_limits[LIBRARY_SMART_LIMITS - 1]) {
+		return false;
+	}
+	queue_paths_t q = {calloc((size_t)count, sizeof(char *)), 0};
+	if (q.paths) {
+		library_index_window(ix, 0, count, queue_path_cb, &q);
+	}
+	bool whole = q.count == count && q.paths[count - 1];
+	if (whole) {
+		library_index_close(ix);
+		device_state_play_list((const char *const *)q.paths, count, start_index);
+	}
+	for (int i = 0; i < q.count; i++) {
+		free(q.paths[i]);
+	}
+	free(q.paths);
+	return whole;
+}
+
 bool device_state_play_index(library_index_t *ix, int start_index) {
+	if (play_smart(ix, start_index)) {
+		return true;
+	}
 	if (!playlist_load_index(ix, start_index)) {
 		return false;
 	}
