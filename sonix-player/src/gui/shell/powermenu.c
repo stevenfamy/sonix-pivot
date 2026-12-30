@@ -193,9 +193,7 @@ void powermenu_init(gui_config_t *cfg) {
 	lv_timer_pause(close_timer);
 
 	int y = (cfg->screen_height - WORD_COUNT * WORD_ROW_HEIGHT) / 2;
-	add_word(0, y, &theme_style_text, action_cb, (void *)do_power_off);
+	add_word(0, y, &theme_style_accent_text, action_cb, (void *)do_power_off);
 	add_word(1, y + WORD_ROW_HEIGHT, &theme_style_text, action_cb, (void *)do_reboot);
 	add_word(2, y + 2 * WORD_ROW_HEIGHT, &theme_style_text_dim, cancel_cb, NULL);
-	// The red of the other warnings, a little lighter: these strokes are thin.
-	lv_obj_set_style_text_color(words[0], lv_color_make(240, 60, 60), 0);
 }
