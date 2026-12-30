@@ -351,6 +351,27 @@ bool artistphoto_missing(const char *artist, const char *track) {
 	return !track || !find_own(storage_sd_root(), track, is_there, NULL);
 }
 
+static bool note_own(void *own, const char *path) {
+	if (access(path, R_OK) != 0) {
+		return false;
+	}
+	snprintf(own, sizeof(((artistphoto_options_t *)0)->own), "%s", path);
+	return true;
+}
+
+bool artistphoto_on_card(const char *artist, const char *track, char *out, size_t size) {
+	kept_t kept;
+	char choice[sizeof(((artist_picture_t *)0)->url)], own[sizeof(((artistphoto_options_t *)0)->own)];
+	kept_paths(storage_sd_root(), artist, &kept);
+	bool chosen = read_choice(&kept, choice, sizeof(choice));
+	bool photo = access(kept.photo, R_OK) == 0;
+	if (chosen && strcmp(choice, CHOICE_NONE) == 0) {
+		return false;
+	}
+	bool users = !(chosen && photo) && find_own(storage_sd_root(), track, note_own, own);
+	return (users || photo) && snprintf(out, size, "%s", users ? own : kept.photo) < (int)size;
+}
+
 deezer_result_t artistphoto_download(const char *artist, deezer_wait_t wait, void *user) {
 	char root[256], url[512];
 	kept_t kept;
@@ -373,18 +394,9 @@ deezer_result_t artistphoto_download(const char *artist, deezer_wait_t wait, voi
 // choosing one
 // ---------------------------------------------------------------------------
 
-static bool note_own(void *options, const char *path) {
-	artistphoto_options_t *out = options;
-	if (access(path, R_OK) != 0) {
-		return false;
-	}
-	snprintf(out->own, sizeof(out->own), "%s", path);
-	return true;
-}
-
 void artistphoto_options(const char *artist, const char *track, artistphoto_options_t *out, deezer_wait_t wait, void *user) {
 	memset(out, 0, sizeof(*out));
-	if (find_own(storage_sd_root(), track, note_own, out)) {
+	if (find_own(storage_sd_root(), track, note_own, out->own)) {
 		out->count = 1;
 	}
 	int first = out->count; // what is shown without a choice, unless it is the user's own

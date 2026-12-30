@@ -9,6 +9,7 @@
 
 #include "src/gui/shell/gui.h"
 #include "src/gui/fonts/fonts.h"
+#include "src/gui/shell/homepanel.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/shell/keyboard.h"
 #include "src/gui/library/medialist.h"
@@ -396,12 +397,13 @@ static void menu_btn_cb(lv_event_t *e) {
 	}
 	snprintf(menu_name, sizeof(menu_name), "%s", name);
 
-	popover_item_t items[3] = {
+	popover_item_t items[] = {
 		{"rename", menu_rename_action, NULL},
 		{"delete", menu_delete_action, NULL},
 		{"playlist_backup", menu_backup_action, NULL},
+		homepanel_pin_item(LIBRARY_PIN_PLAYLIST, name, name),
 	};
-	popover_show(lv_event_get_current_target(e), items, 3);
+	popover_show(lv_event_get_current_target(e), items, 4);
 }
 
 // ---------------------------------------------------------------------------
@@ -495,12 +497,15 @@ static void smart_menu_cb(lv_event_t *e) {
 	if (metrolist_dragged() || !library_smart_get((int)(intptr_t)lv_event_get_user_data(e), &menu_smart)) {
 		return;
 	}
+	char id[16];
+	snprintf(id, sizeof(id), "%d", menu_smart.id);
 	const popover_item_t items[] = {
 		{"smart_rules", smart_rules_action, NULL},
 		{"rename", smart_rename_action, NULL},
 		{"delete", smart_delete_action, NULL},
+		homepanel_pin_item(LIBRARY_PIN_SMART, id, menu_smart.name),
 	};
-	popover_show(lv_event_get_current_target(e), items, 3);
+	popover_show(lv_event_get_current_target(e), items, 4);
 }
 
 static void add_smart_rows(void) {

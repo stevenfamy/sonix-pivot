@@ -52,4 +52,11 @@ bool pageflip_fade(lv_obj_t *panel, bool opening, lv_draw_buf_t *page, void (*do
 void pageflip_fade_to(int level); // 0 is the page, PAGEFLIP_FADE_FULL the panel
 void pageflip_fade_run(bool in);
 
+// The same for a panel that comes in from the left, `travel` px of it, and
+// pushes the page `push` px aside into the dark. The level is then in px, up to
+// `travel`. The page is to be in its own place, and the caller moves it aside
+// once the panel is in.
+bool pageflip_slide(lv_obj_t *panel, int travel, int push, bool opening, lv_draw_buf_t *page, void (*done)(void));
+#define PAGEFLIP_SLIDE_DARK LV_OPA_50 // how dark it gets
+
 #endif

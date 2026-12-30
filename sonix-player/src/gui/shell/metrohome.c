@@ -9,6 +9,7 @@
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/library/music.h"
 #include "src/gui/nowplaying/player.h"
+#include "src/gui/shell/homepanel.h"
 #include "src/gui/shell/metrotext.h"
 #include "src/gui/shell/morepage.h"
 #include "src/gui/shell/switcher.h"
@@ -263,6 +264,7 @@ static void screen_loaded_cb(lv_event_t *e) {
 	(void)e;
 	refresh_rows();
 	refresh_cover();
+	homepanel_shown();
 	request_week_total();
 }
 
@@ -277,7 +279,7 @@ static bool read_word(lv_obj_t *row, pageflip_word_t *word) {
 
 bool metrohome_word(const char *label_tag, pageflip_word_t *word) {
 	lv_obj_t *row = find_row(label_tag);
-	return row && read_word(row, word);
+	return row && !homepanel_is_open() && read_word(row, word);
 }
 
 // Round the row's own handler: the page it opens grows out of its word.
@@ -391,6 +393,7 @@ lv_obj_t *metrohome_build(lv_obj_t *screen, gui_config_t *cfg) {
 	metro_cover = cover;
 	lv_timer_create(cover_timer_cb, 500, NULL);
 
+	homepanel_build(screen, view, cfg);
 	player_sheet_attach_drag(view, true);
 	switcher_attach_back_gesture(view);
 	lv_obj_add_event_cb(screen, screen_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);

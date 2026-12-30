@@ -185,6 +185,10 @@ static const char *const SCHEMA[] = {
 	// saved, or the way back, may still ask for one that has been deleted.
 	SMART_TABLE,
 
+	// Local: what is pinned to Home, in the order of the numbers. Apart from
+	// MEDIA_TABLE like the favourites.
+	"CREATE TABLE IF NOT EXISTS PINS(id INTEGER PRIMARY KEY, kind INT, value TEXT, name TEXT, UNIQUE(kind, value))",
+
 	// Local: the settings the index was last filed under (rules_signature()),
 	// one row. A database without it was filed with nothing split or joined.
 	"CREATE TABLE IF NOT EXISTS ORGANIZE_STATE(id INT PRIMARY KEY, rules TEXT)",
@@ -1772,7 +1776,7 @@ static bool playlist_table(const char *name, char *out, size_t out_size);
 static const char *const KEPT_TABLES[] = {
 	"FAVOURITES",			"PLAYBACK_STATE",		"PLAYBACK_QUEUE", "PLAYBACK_QUEUE_STATE",
 	"PLAYBACK_QUEUE_QUERY", "PLAYBACK_QUEUE_ALBUM", "PLAYLIST_MIGRATION",   "PLAY_COUNTS",
-	"PLAY_HISTORY", "LISTENING_DAYS", "SMART_LISTS",
+	"PLAY_HISTORY", "LISTENING_DAYS", "SMART_LISTS", "PINS",
 };
 
 // Copies one table from the attached damaged file. A table the damage reaches
@@ -3428,6 +3432,11 @@ bool library_smart_delete(int id) {
 		smart_revision++;
 	}
 	pthread_mutex_unlock(&db_lock);
+	if (gone) {
+		char value[16];
+		snprintf(value, sizeof(value), "%d", id);
+		library_pin_remove(LIBRARY_PIN_SMART, value);
+	}
 	return gone;
 }
 
@@ -7787,6 +7796,8 @@ bool library_playlist_drop(const char *name) {
 	return ok;
 }
 
+static bool pin_exec_locked(const char *sql, library_pin_kind_t kind, const char *value, const char *name);
+
 bool library_playlist_rename(const char *name, const char *new_name) {
 	char from[PLAYLIST_TABLE_MAX], to[PLAYLIST_TABLE_MAX];
 	if (!playlist_table(name, from, sizeof(from)) || !playlist_table(new_name, to, sizeof(to))) {
@@ -7803,6 +7814,8 @@ bool library_playlist_rename(const char *name, const char *new_name) {
 		ok = exec(sql);
 	}
 	if (ok) {
+		pin_exec_locked("UPDATE OR REPLACE PINS SET value=?3, name=?3 WHERE kind=?1 AND value=?2", LIBRARY_PIN_PLAYLIST,
+						name, new_name);
 		bump_generation(GEN_PLAYLISTS);
 	}
 	pthread_mutex_unlock(&db_lock);
@@ -9030,4 +9043,183 @@ void library_stats_read(stats_period_t period, time_t now, listening_stats_t *ou
 		s = NULL;
 	}
 	pthread_mutex_unlock(&db_lock);
+}
+
+// ---------------------------------------------------------------------------
+// Home: what is pinned to it, and the albums played last
+// ---------------------------------------------------------------------------
+
+static unsigned pins_revision = 1;
+
+unsigned library_home_revision(void) {
+	pthread_mutex_lock(&db_lock);
+	unsigned value = pins_revision + smart_revision + stats_revision + stats_session + generation[GEN_MEDIA] +
+					 generation[GEN_PLAYLISTS];
+	pthread_mutex_unlock(&db_lock);
+	return value;
+}
+
+// The first track of an album or an artist, in the order of its list. False
+// when there is none. With db_lock held.
+static bool first_track_locked(library_filter_t filter, const char *value, char *out, size_t size) {
+	char sql[384];
+	snprintf(sql, sizeof(sql), "SELECT path FROM MEDIA_TABLE WHERE %s ORDER BY COALESCE(disc,1), dis_id LIMIT 1",
+			 filter_where(filter));
+	sqlite3_stmt *stmt = NULL;
+	bool found = false;
+	if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) == SQLITE_OK) {
+		sqlite3_bind_text(stmt, 1, value, -1, SQLITE_STATIC);
+		if (sqlite3_step(stmt) == SQLITE_ROW) {
+			snprintf(out, size, "%s", (const char *)sqlite3_column_text(stmt, 0));
+			found = true;
+		}
+	}
+	sqlite3_finalize(stmt);
+	return found;
+}
+
+// Whether what it stands for is there now, and its first track. With db_lock held.
+static bool pin_find_locked(library_pin_t *pin) {
+	char sql[64];
+	switch (pin->kind) {
+	case LIBRARY_PIN_SONG: {
+		char file[600];
+		struct stat st;
+		snprintf(pin->path, sizeof(pin->path), "%s", pin->value);
+		row_file(pin->path, file, sizeof(file));
+		return stat(file, &st) == 0;
+	}
+	case LIBRARY_PIN_ALBUM:
+		return first_track_locked(LIBRARY_FILTER_ALBUM, pin->value, pin->path, sizeof(pin->path));
+	case LIBRARY_PIN_ARTIST:
+		return first_track_locked(LIBRARY_FILTER_ARTIST, pin->value, pin->path, sizeof(pin->path)) ||
+			   first_track_locked(LIBRARY_FILTER_ALBUM_ARTIST, pin->value, pin->path, sizeof(pin->path));
+	case LIBRARY_PIN_PLAYLIST:
+		return playlist_table_exists_locked(pin->value);
+	case LIBRARY_PIN_SMART:
+		snprintf(sql, sizeof(sql), "SELECT 1 FROM SMART_LISTS WHERE id = %d", atoi(pin->value));
+		return count_rows(sql) == 1;
+	}
+	return false;
+}
+
+int library_pins(library_pin_t out[LIBRARY_PINS_MAX]) {
+	int count = 0;
+	memset(out, 0, LIBRARY_PINS_MAX * sizeof(*out));
+	pthread_mutex_lock(&db_lock);
+	sqlite3_stmt *stmt = NULL;
+	// A song and a smart playlist go by the name they have now.
+	if (db && sqlite3_prepare_v2(db,
+								 "SELECT kind, value, COALESCE(NULLIF(CASE kind"
+								 " WHEN 0 THEN (SELECT m.name FROM MEDIA_TABLE m WHERE m.path = value LIMIT 1)"
+								 " WHEN 4 THEN (SELECT s.name FROM SMART_LISTS s WHERE s.id = value) END, ''), name)"
+								 " FROM PINS ORDER BY id",
+								 -1, &stmt, NULL) == SQLITE_OK) {
+		while (count < LIBRARY_PINS_MAX && sqlite3_step(stmt) == SQLITE_ROW) {
+			library_pin_t *pin = &out[count++];
+			const char *value = (const char *)sqlite3_column_text(stmt, 1);
+			const char *name = (const char *)sqlite3_column_text(stmt, 2);
+			pin->kind = (library_pin_kind_t)sqlite3_column_int(stmt, 0);
+			snprintf(pin->value, sizeof(pin->value), "%s", value ? value : "");
+			snprintf(pin->name, sizeof(pin->name), "%s", name ? name : "");
+			pin->missing = !pin_find_locked(pin);
+		}
+	}
+	sqlite3_finalize(stmt);
+	pthread_mutex_unlock(&db_lock);
+	return count;
+}
+
+// A statement about one pin. With db_lock held. False when it changed nothing.
+static bool pin_exec_locked(const char *sql, library_pin_kind_t kind, const char *value, const char *name) {
+	sqlite3_stmt *stmt = NULL;
+	bool changed = false;
+	if (db && sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) == SQLITE_OK) {
+		sqlite3_bind_int(stmt, 1, (int)kind);
+		sqlite3_bind_text(stmt, 2, value, -1, SQLITE_STATIC);
+		if (name) {
+			sqlite3_bind_text(stmt, 3, name, -1, SQLITE_STATIC);
+		}
+		changed = sqlite3_step(stmt) == SQLITE_DONE && sqlite3_changes(db) > 0;
+	}
+	sqlite3_finalize(stmt);
+	if (changed) {
+		pins_revision++;
+	}
+	return changed;
+}
+
+static bool pinned_locked(library_pin_kind_t kind, const char *value) {
+	sqlite3_stmt *stmt = NULL;
+	bool found = false;
+	if (db && sqlite3_prepare_v2(db, "SELECT 1 FROM PINS WHERE kind=?1 AND value=?2", -1, &stmt, NULL) == SQLITE_OK) {
+		sqlite3_bind_int(stmt, 1, (int)kind);
+		sqlite3_bind_text(stmt, 2, value, -1, SQLITE_STATIC);
+		found = sqlite3_step(stmt) == SQLITE_ROW;
+	}
+	sqlite3_finalize(stmt);
+	return found;
+}
+
+bool library_pinned(library_pin_kind_t kind, const char *value) {
+	pthread_mutex_lock(&db_lock);
+	bool found = pinned_locked(kind, value);
+	pthread_mutex_unlock(&db_lock);
+	return found;
+}
+
+bool library_pin_add(library_pin_kind_t kind, const char *value, const char *name) {
+	char sql[128];
+	snprintf(sql, sizeof(sql), "INSERT INTO PINS(kind,value,name) SELECT ?1,?2,?3 WHERE (SELECT COUNT(*) FROM PINS) < %d",
+			 LIBRARY_PINS_MAX);
+	pthread_mutex_lock(&db_lock);
+	bool there = pinned_locked(kind, value) || pin_exec_locked(sql, kind, value, name);
+	pthread_mutex_unlock(&db_lock);
+	return there;
+}
+
+void library_pin_remove(library_pin_kind_t kind, const char *value) {
+	pthread_mutex_lock(&db_lock);
+	pin_exec_locked("DELETE FROM PINS WHERE kind=?1 AND value=?2", kind, value, NULL);
+	pthread_mutex_unlock(&db_lock);
+}
+
+int library_recent_albums(library_pin_t *out, int max) {
+	int count = 0;
+	memset(out, 0, (size_t)max * sizeof(*out));
+	pthread_mutex_lock(&db_lock);
+	sqlite3_stmt *played = NULL, *album = NULL;
+	// Two statements and not a join, which would look up every track ever
+	// played before it could sort them.
+	if (db &&
+		sqlite3_prepare_v2(db, "SELECT path FROM PLAY_COUNTS ORDER BY last_played DESC, rowid DESC", -1, &played, NULL) ==
+			SQLITE_OK &&
+		sqlite3_prepare_v2(db, "SELECT album, album_key FROM MEDIA_TABLE WHERE path=?1 LIMIT 1", -1, &album, NULL) ==
+			SQLITE_OK) {
+		while (count < max && sqlite3_step(played) == SQLITE_ROW) {
+			sqlite3_reset(album);
+			sqlite3_bind_text(album, 1, (const char *)sqlite3_column_text(played, 0), -1, SQLITE_TRANSIENT);
+			const char *name = sqlite3_step(album) == SQLITE_ROW ? (const char *)sqlite3_column_text(album, 0) : NULL;
+			if (!name || !name[0]) {
+				continue;
+			}
+			const char *key = (const char *)sqlite3_column_text(album, 1);
+			library_pin_t *pin = &out[count];
+			memset(pin, 0, sizeof(*pin)); // of an album passed over: these are compared whole
+			pin->kind = LIBRARY_PIN_ALBUM;
+			snprintf(pin->name, sizeof(pin->name), "%s", name);
+			snprintf(pin->value, sizeof(pin->value), "%s%c%s", name, LIBRARY_ALBUM_KEY_SEP, key ? key : "");
+			bool seen = false;
+			for (int i = 0; i < count && !seen; i++) {
+				seen = !strcasecmp(out[i].value, pin->value);
+			}
+			if (!seen && pin_find_locked(pin)) {
+				count++;
+			}
+		}
+	}
+	sqlite3_finalize(played);
+	sqlite3_finalize(album);
+	pthread_mutex_unlock(&db_lock);
+	return count;
 }

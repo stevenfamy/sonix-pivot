@@ -668,6 +668,45 @@ bool library_smart_delete(int id);
 unsigned library_smart_revision(void); // bumped by both
 // How many tracks these rules let through now.
 int library_smart_count(const library_smart_t *list);
+
+// ---------------------------------------------------------------------------
+// What is pinned to Home. On the card, with the favourites: a pin outlives a
+// scan, and also the thing it stands for.
+// ---------------------------------------------------------------------------
+
+typedef enum { // stored by number
+	LIBRARY_PIN_SONG,	// the value is its path
+	LIBRARY_PIN_ALBUM,	// an album value
+	LIBRARY_PIN_ARTIST, // the name, also of an album artist
+	LIBRARY_PIN_PLAYLIST,
+	LIBRARY_PIN_SMART, // its number
+} library_pin_kind_t;
+
+#define LIBRARY_PINS_MAX 24
+
+typedef struct {
+	library_pin_kind_t kind;
+	char value[512];
+	char name[256]; // to show; of a smart playlist as in library_smart_t
+	char path[512]; // a song, an album or an artist: the first track, for its picture
+	bool missing;	// nothing to open now
+} library_pin_t;
+
+// All of them, oldest first. Looks every one up on the card: not on the
+// interface thread.
+int library_pins(library_pin_t out[LIBRARY_PINS_MAX]);
+bool library_pinned(library_pin_kind_t kind, const char *value);
+// False when there is no room for another, or no card.
+bool library_pin_add(library_pin_kind_t kind, const char *value, const char *name);
+void library_pin_remove(library_pin_kind_t kind, const char *value);
+
+// The albums played last, latest first, each once, in the same form. Not on the
+// interface thread.
+int library_recent_albums(library_pin_t *out, int max);
+
+// Changes with any of the above, and with what they are made of.
+unsigned library_home_revision(void);
+
 // Where the card is mounted, which the folder rule leaves out. Before any list is opened.
 void library_set_card_root(const char *root);
 

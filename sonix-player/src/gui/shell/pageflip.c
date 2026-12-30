@@ -36,7 +36,7 @@ typedef enum {
 	STEP_LEAVE_HEAD, // the same backwards: everything but the heading goes
 	STEP_HEAD_SHRINK,
 	STEP_HOME_IN,
-	STEP_FADE, // the quick panel, by time or by finger
+	STEP_FADE, // the quick panel or Home's side panel, by time or by finger
 } step_t;
 
 static const int STEP_MS[] = {
@@ -68,13 +68,15 @@ static bool fade_requested, fade_opening;
 static lv_draw_buf_t *fade_page;
 static void (*fade_done)(void);
 static int fade_level, fade_from, fade_target; // the target -1 under a finger
+static int fade_full;						   // the level of the panel
+static int slide_push;						   // 0 for a fade
 
 static bool glass_ready;  // a frame has been shown since the start
 static bool glass_player; // and the last one was of the player
 static bool glass_signs;  // the status bar was in it
 static bool glass_moving; // or of a motion that has been cut short since
 
-static int fade_mix(void) { return fade_level * FLIP_FULL / PAGEFLIP_FADE_FULL; }
+static int fade_mix(void) { return fade_level * FLIP_FULL / fade_full; }
 
 static uint16_t *pixels(lv_draw_buf_t *buf) { return (uint16_t *)buf->data; }
 
@@ -202,6 +204,15 @@ static void row_strip(int y, float k) {
 	}
 }
 
+// The panel's right edge stands at the level, and the page starts there.
+static void row_slide(int y) {
+	int edge = fade_level;
+	int dark = fade_level * FLIP_FULL * PAGEFLIP_SLIDE_DARK / LV_OPA_COVER / fade_full;
+	memcpy(line, pixels(picture) + y * width + fade_full - edge, (size_t)edge * sizeof(*line));
+	flip_shade(pixels(fade_page) + y * width + edge - edge * slide_push / fade_full, line + edge, width - edge,
+			   FLIP_FULL - dark);
+}
+
 static void draw_frame(lv_layer_t *layer) {
 	const lv_area_t *clip = &layer->_clip_area;
 	uint8_t *to = lv_draw_buf_goto_xy(layer->draw_buf, (uint32_t)(clip->x1 - layer->buf_area.x1),
@@ -253,6 +264,10 @@ static void draw_frame(lv_layer_t *layer) {
 			row_all_but(y, &word.area, 0, 0, level);
 			break;
 		case STEP_FADE:
+			if (slide_push) {
+				row_slide(y);
+				break;
+			}
 			flip_mix(pixels(fade_page) + y * width, src + y * width, line, width, fade_mix());
 			break;
 		case STEP_NONE:
@@ -412,14 +427,17 @@ static void no_fade(void) {
 static void begin_fade(void) {
 	// The glass shows one of the two pictures; the other is drawn out of sight.
 	lv_draw_buf_t *seen = fade_opening ? fade_page : picture;
+	conceal(fade_panel, true); // which may be a part of the page
 	bool ready = fade_opening && glass_moving ? take_page(seen) : copy_glass(seen);
 	if (ready && fade_opening) {
+		conceal(fade_panel, false);
 		lv_obj_update_layout(fade_panel);
 		ready = lv_snapshot_take_to_draw_buf(fade_panel, LV_COLOR_FORMAT_RGB565, picture) == LV_RESULT_OK;
 	} else if (ready) {
 		ready = take_page(fade_page);
 	}
 	if (!ready) {
+		conceal(fade_panel, false);
 		no_fade();
 		return;
 	}
@@ -513,8 +531,9 @@ void pageflip_from_word(const pageflip_word_t *from) {
 	if (from) word = *from;
 }
 
-bool pageflip_fade(lv_obj_t *panel, bool opening, lv_draw_buf_t *page, void (*done)(void)) {
-	if (fade_requested || step == STEP_FADE) return true; // on its way already: it turns round
+static bool request_fade(lv_obj_t *panel, int full, int push, bool opening, lv_draw_buf_t *page, void (*done)(void)) {
+	if ((fade_requested || step == STEP_FADE) && fade_panel == panel) return true; // on its way already: it turns round
+	if (fade_requested) return false;
 	pageflip_finish();
 	if (!able() || !page) return false;
 	fade_requested = true;
@@ -522,22 +541,32 @@ bool pageflip_fade(lv_obj_t *panel, bool opening, lv_draw_buf_t *page, void (*do
 	fade_opening = opening;
 	fade_page = page;
 	fade_done = done;
-	fade_level = opening ? 0 : PAGEFLIP_FADE_FULL;
+	fade_full = full;
+	slide_push = push;
+	fade_level = opening ? 0 : full;
 	fade_target = -1;
 	lv_obj_invalidate(panel);
 	return true;
 }
 
+bool pageflip_fade(lv_obj_t *panel, bool opening, lv_draw_buf_t *page, void (*done)(void)) {
+	return request_fade(panel, PAGEFLIP_FADE_FULL, 0, opening, page, done);
+}
+
+bool pageflip_slide(lv_obj_t *panel, int travel, int push, bool opening, lv_draw_buf_t *page, void (*done)(void)) {
+	return request_fade(panel, travel, push, opening, page, done);
+}
+
 void pageflip_fade_to(int level) {
-	int before = fade_mix();
-	fade_level = level < 0 ? 0 : level > PAGEFLIP_FADE_FULL ? PAGEFLIP_FADE_FULL : level;
+	int before = slide_push ? fade_level : fade_mix();
+	fade_level = level < 0 ? 0 : level > fade_full ? fade_full : level;
 	fade_target = -1;
 	// This comes with every reading of the finger, whether or not it moved.
-	if (step == STEP_FADE && cover && fade_mix() != before) lv_obj_invalidate(cover);
+	if (step == STEP_FADE && cover && (slide_push ? fade_level : fade_mix()) != before) lv_obj_invalidate(cover);
 }
 
 void pageflip_fade_run(bool in) {
-	fade_target = in ? PAGEFLIP_FADE_FULL : 0;
+	fade_target = in ? fade_full : 0;
 	fade_from = fade_level;
 	step_start = lv_tick_get();
 	if (step == STEP_FADE && cover) lv_obj_invalidate(cover);

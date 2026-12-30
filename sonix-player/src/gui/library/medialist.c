@@ -18,6 +18,7 @@
 #include "src/gui/shell/azindex.h"
 #include "src/gui/shell/dialog.h"
 #include "src/gui/shell/gui.h"
+#include "src/gui/shell/homepanel.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/settings/musicsettings.h"
 #include "src/gui/nowplaying/player.h"
@@ -212,6 +213,8 @@ typedef struct {
 	lv_obj_t *play_btn;	   // the circle-play corner button
 	lv_obj_t *play_menu;   // and the card it opens, one per screen
 	lv_obj_t *play_menu_random_album; // ...whose "albums in random order" row comes and goes
+	lv_obj_t *play_menu_pin; // ...and the one that pins the artist to Home
+	lv_obj_t *pin_btn;	   // the same for an album, which has no other menu
 	lv_obj_t *sort_btn;	   // A-Z / Z-A
 	lv_obj_t *sort_icon;
 	lv_obj_t *layout_btn; // main Albums page
@@ -1302,7 +1305,7 @@ static void sel_clear(panel_t *p) {
 // The corner's usual buttons, in the order medialist_open() shows them, for
 // saving and bringing back around the mode.
 static lv_obj_t **corner_usual(panel_t *p, int *count) {
-	static lv_obj_t *buttons[7];
+	static lv_obj_t *buttons[8];
 	buttons[0] = p->album_btn;
 	buttons[1] = p->reorder_btn;
 	buttons[2] = p->play_btn;
@@ -1310,7 +1313,8 @@ static lv_obj_t **corner_usual(panel_t *p, int *count) {
 	buttons[4] = p->sort_btn;
 	buttons[5] = p->layout_btn;
 	buttons[6] = p->search_btn;
-	*count = 7;
+	buttons[7] = p->pin_btn;
+	*count = 8;
 	return buttons;
 }
 
@@ -3408,6 +3412,26 @@ static void play_menu_random_album_cb(lv_event_t *e) {
 	switch_screen(player_screen);
 }
 
+// The artist whose records or tracks the list holds.
+static bool panel_of_artist(const panel_t *p) {
+	return !p->from_paths && (p->filter == LIBRARY_FILTER_ARTIST || p->filter == LIBRARY_FILTER_ALBUM_ARTIST);
+}
+
+static void play_menu_pin_cb(lv_event_t *e) {
+	(void)e;
+	panel_t *p = play_menu_panel;
+	play_menu_hide();
+	if (p && panel_of_artist(p)) {
+		homepanel_pin_item(LIBRARY_PIN_ARTIST, p->filter_value, p->filter_value).action(NULL);
+	}
+}
+
+static void pin_clicked_cb(lv_event_t *e) {
+	panel_t *p = lv_event_get_user_data(e);
+	popover_item_t item = homepanel_pin_item(LIBRARY_PIN_ALBUM, p->filter_value, p->title);
+	popover_show(lv_event_get_current_target(e), &item, 1);
+}
+
 static void play_menu_dismiss_cb(lv_event_t *e) {
 	(void)e;
 	play_menu_hide();
@@ -3428,6 +3452,7 @@ static void play_menu_build(panel_t *p) {
 	p->play_menu_random_album =
 		dialog_menu_row(card, "medialist_play_albums_in_random_order", false, play_menu_random_album_cb, NULL);
 	dialog_menu_row(card, "medialist_queue_random_track", false, play_menu_random_track_cb, NULL);
+	p->play_menu_pin = dialog_menu_row(card, "pin_to_home", false, play_menu_pin_cb, NULL);
 }
 
 static void play_menu_clicked_cb(lv_event_t *e) {
@@ -3444,6 +3469,9 @@ static void play_menu_clicked_cb(lv_event_t *e) {
 	bool random_albums = p->kind == LIBRARY_LIST_ALBUMS && !p->from_paths && p->count >= 2 &&
 						 device_state_album_chaining();
 	lv_obj_set_hidden(p->play_menu_random_album, !random_albums);
+	lv_obj_set_hidden(p->play_menu_pin, !panel_of_artist(p));
+	settingsrow_set_name(lv_obj_get_child(p->play_menu_pin, 0),
+						 library_pinned(LIBRARY_PIN_ARTIST, p->filter_value) ? "unpin_from_home" : "pin_to_home");
 	play_menu_panel = p;
 	lv_obj_set_hidden(p->play_menu, false);
 	lv_obj_move_foreground(p->play_menu);
@@ -3593,7 +3621,7 @@ static void menu_btn_cb(lv_event_t *e) {
 		menu_album[0] = '\0';
 	}
 
-	popover_item_t items[5];
+	popover_item_t items[6];
 	int n = 0;
 	// The two "add to" lines stay next to each other: they are the same kind
 	// of thing, and reading past one to reach the other is friction with no
@@ -3611,6 +3639,8 @@ static void menu_btn_cb(lv_event_t *e) {
 	} else {
 		items[n++] = (popover_item_t){"add_to_playlist", menu_playlist_action, NULL};
 	}
+
+	items[n++] = homepanel_pin_item(LIBRARY_PIN_SONG, menu_path, menu_name);
 
 	// Only when there is an album to show, and not when this list already IS
 	// that album: offering to open the page already on screen is noise.
@@ -3797,6 +3827,8 @@ static void build_panel(panel_t *p, gui_config_t *cfg, bool is_tracks, int slot_
 	if (is_tracks) {
 		p->reverse_btn = corner_button(p->corner, &icon_arrow_down_up, reverse_clicked_cb, p);
 	}
+
+	p->pin_btn = is_tracks ? corner_button(p->corner, &icon_ellipsis_vertical, pin_clicked_cb, p) : NULL;
 
 	// A-Z, and Z-A when it has been pressed.
 	p->sort_btn = corner_button(p->corner, &icon_sort_az, sort_clicked_cb, p);
@@ -4937,6 +4969,7 @@ static void medialist_open_list(const char *title, library_list_t kind, library_
 	// one comes back from the database in an order the database decides, and
 	// dragging a row in it would have nowhere to be written down.
 	bool want_reorder = kind == LIBRARY_LIST_PLAYLIST;
+	bool want_pin = kind == LIBRARY_LIST_TRACKS && filter == LIBRARY_FILTER_ALBUM;
 
 	// Whatever this panel was showing before, it is not showing it now.
 	reorder_stop(p);
@@ -4948,6 +4981,7 @@ static void medialist_open_list(const char *title, library_list_t kind, library_
 	show_corner(p->sort_btn, want_sort);
 	show_corner(p->reverse_btn, want_reverse);
 	show_corner(p->layout_btn, want_layout);
+	show_corner(p->pin_btn, want_pin);
 	show_corner(p->search_btn, p->pivot);
 	if (want_layout) {
 		lv_obj_invalidate(p->layout_btn);
@@ -4959,7 +4993,7 @@ static void medialist_open_list(const char *title, library_list_t kind, library_
 	// long title -- a translated list name, or an album's own name -- otherwise
 	// runs under them.
 	int corner_buttons = (want_album ? 1 : 0) + (want_play ? 1 : 0) + (want_sort ? 1 : 0) + (want_reverse ? 1 : 0) +
-						 (want_reorder ? 1 : 0) + (want_layout ? 1 : 0);
+						 (want_reorder ? 1 : 0) + (want_layout ? 1 : 0) + (want_pin ? 1 : 0);
 	p->corner_slots = corner_buttons;
 	title_fit(p, corner_buttons);
 
@@ -5128,6 +5162,7 @@ void medialist_open_paths(const char *title, const char *const *paths, const cha
 	show_corner(p->sort_btn, false);
 	show_corner(p->album_btn, false);
 	show_corner(p->reverse_btn, false);
+	show_corner(p->pin_btn, false);
 	p->corner_slots = 1;
 	title_fit(p, 1);
 

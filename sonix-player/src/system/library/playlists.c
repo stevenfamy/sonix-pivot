@@ -357,7 +357,13 @@ int playlists_remove_positions(const char *name, const int *positions, int count
 	return library_playlist_remove_positions(name, positions, count);
 }
 
-bool playlists_delete(const char *name) { return name_is_usable(name) && library_playlist_drop(name); }
+bool playlists_delete(const char *name) {
+	if (!name_is_usable(name) || !library_playlist_drop(name)) {
+		return false;
+	}
+	library_pin_remove(LIBRARY_PIN_PLAYLIST, name);
+	return true;
+}
 
 bool playlists_rename(const char *name, const char *new_name) {
 	if (!name_is_usable(name) || !name_is_usable(new_name)) {

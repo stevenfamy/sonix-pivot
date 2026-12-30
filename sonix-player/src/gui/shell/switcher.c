@@ -8,6 +8,7 @@
 #include "src/gui/shell/animpark.h"
 #include "src/gui/shell/azindex.h"
 #include "src/gui/shell/gui.h"
+#include "src/gui/shell/homepanel.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/library/audiobooks.h"
 #include "src/gui/library/libraryscan.h"
@@ -150,7 +151,7 @@ static lv_draw_buf_t *back_snapshot;	// the previous page, rendered once
 
 lv_obj_t *back_btn_object(void) { return back_btn; }
 
-bool switcher_back_drag_active(void) { return back_drag_click_guard; }
+bool switcher_back_drag_active(void) { return back_drag_click_guard || homepanel_drag_active(); }
 
 static bool back_stays_in_page(void);
 

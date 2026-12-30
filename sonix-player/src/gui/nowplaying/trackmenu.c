@@ -8,6 +8,7 @@
 #include <time.h>
 
 #include "src/gui/fonts/fonts.h"
+#include "src/gui/shell/homepanel.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/library/medialist.h"
 #include "src/gui/nowplaying/photopage.h"
@@ -1746,12 +1747,15 @@ void trackmenu_open(lv_obj_t *anchor) {
 	}
 	// Without the photo where there is nobody's to show: the setting is off, or
 	// the track names no artist.
-	popover_item_t items[sizeof(ITEMS) / sizeof(ITEMS[0])];
+	popover_item_t items[sizeof(ITEMS) / sizeof(ITEMS[0]) + 1];
 	int count = 0;
 	bool photo = player_photo_artist(&state)[0] != '\0';
 	for (size_t i = 0; i < sizeof(ITEMS) / sizeof(ITEMS[0]); i++) {
 		if (photo || ITEMS[i].action != open_photo_cb) {
 			items[count++] = ITEMS[i];
+		}
+		if (ITEMS[i].action == add_to_playlist_cb && state.current_file[0]) {
+			items[count++] = homepanel_pin_item(LIBRARY_PIN_SONG, state.current_file, state.metadata.title);
 		}
 	}
 	popover_show(anchor, items, count);

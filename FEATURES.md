@@ -190,7 +190,8 @@ This is everything Sonix Pivot can do today, on the **HiBy R1**.
 
 ## Screen and appearance
 
-- **Metro** look: black pages, large lowercase words, a big back ring in the corner, and six accent colours.
+- **Metro** look: black pages, large lowercase words, a big back ring in the corner, and sixteen accent colours.
+- **Pins** - pull Home to the right for what is playing, your pins and the albums played lately. Pin a song, an album, an artist, a playlist or a smart playlist from its menu, up to 24. Hold a pin to take it off.
 - **Text size** normal or large, and **rounded corners**.
 - **Brightness** down to 1%, **screen-off time**, and **rotate the screen** by 180°.
 - **Screensaver** - the lock screen: a large clock, what is playing and the line being sung, over a photo of the artist, the cover, or pictures from the `Screensaver` folder. Swipe up to unlock.

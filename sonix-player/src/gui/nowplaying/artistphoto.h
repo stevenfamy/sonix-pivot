@@ -39,6 +39,9 @@ void artistphoto_cancel(artistphoto_user_t user);
 // artist's, to look for the user's own picture from, or NULL not to look.
 bool artistphoto_missing(const char *artist, const char *track);
 
+// The file `artistphoto_request` would show without asking Deezer. False for none.
+bool artistphoto_on_card(const char *artist, const char *track, char *out, size_t size);
+
 // Fetches and keeps one. DEEZER_OK only when it is on the card; DEEZER_ASK_AGAIN
 // also for a picture that is none, or that could not be written.
 deezer_result_t artistphoto_download(const char *artist, deezer_wait_t wait, void *user);

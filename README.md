@@ -65,6 +65,9 @@ with Microsoft or HiBy.
     set with the arrows button in More
 - The playing album's art sits in a strip on the left of Home; tap it to open
   Now Playing. A radio station has a small globe there, turned to where it is.
+- **The left side of Home**: pull Home to the right for what is playing, your
+  **pins** and the albums **played lately**. Songs, albums, artists, playlists and
+  smart playlists are pinned from their menus, up to 24. Hold a pin to take it off.
 - **music** opens straight into the list you used last, with the
   sections as large words across the top: tap one to switch. They follow the
   order and visibility of your Music tiles, and **settings** is the last word.

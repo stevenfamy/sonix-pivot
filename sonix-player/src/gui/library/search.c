@@ -9,6 +9,7 @@
 #include "src/gui/nowplaying/cover.h"
 #include "src/gui/nowplaying/coverloader.h"
 #include "src/gui/fonts/fonts.h"
+#include "src/gui/shell/homepanel.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/shell/keyboard.h"
 #include "src/gui/library/medialist.h"
@@ -310,7 +311,7 @@ static void track_long_pressed_cb(lv_event_t *e) {
 	menu_playlist_count = 0;
 	playlists_for_each(collect_playlist_cb, NULL);
 
-	popover_item_t items[4];
+	popover_item_t items[5];
 	int n = 0;
 	items[n++] = (popover_item_t){
 		library_fav_contains(menu_path) ? "remove_from_favourites" : "medialist_add_to_favourites", menu_fav_action, NULL,
@@ -320,6 +321,7 @@ static void track_long_pressed_cb(lv_event_t *e) {
 	if (menu_playlist_count > 0) {
 		items[n++] = (popover_item_t){"medialist_remove_from_playlist", menu_remove_action, NULL, false};
 	}
+	items[n++] = homepanel_pin_item(LIBRARY_PIN_SONG, menu_path, menu_name);
 	popover_show(menu_anchor, items, n);
 }
 
