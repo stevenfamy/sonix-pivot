@@ -389,16 +389,16 @@ int podcastsubs_follow_batch(const podcast_feed_t *feeds, int count) {
 		return 0;
 	}
 	int added = 0;
-	// In the order given, each ahead of the ones before it, as a row of single
-	// follows would leave them.
+	// Ahead of the ones followed already and in the order given, so that when the
+	// list fills up it is the last ones that are left out.
 	for (int k = 0; k < count && subs_count < PODCASTSUBS_MAX; k++) {
 		const podcast_feed_t *feed = &feeds[k];
 		if (feed->id <= 0 || podcastsubs_is_followed(feed->id)) {
 			continue;
 		}
 		podcastrss_remember(feed->id, feed->url);
-		memmove(&subs[1], &subs[0], sizeof(subs[0]) * (size_t)subs_count);
-		subs[0] = *feed;
+		memmove(&subs[added + 1], &subs[added], sizeof(subs[0]) * (size_t)(subs_count - added));
+		subs[added] = *feed;
 		subs_count++;
 		added++;
 	}

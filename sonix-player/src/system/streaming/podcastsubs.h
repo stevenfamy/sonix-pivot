@@ -45,7 +45,8 @@ void podcastsubs_unfollow(long long feed_id);
 
 // Follows several at once with a single write: the OPML import. Ones already
 // followed are skipped, and nothing is dropped to make room -- the list stops
-// at PODCASTSUBS_MAX. Returns how many were added.
+// at PODCASTSUBS_MAX, with the first ones given. They come to stand in the order
+// given, before the others. Returns how many were added.
 int podcastsubs_follow_batch(const podcast_feed_t *feeds, int count);
 
 // The followed podcasts whose feed address is not known yet: followed from the

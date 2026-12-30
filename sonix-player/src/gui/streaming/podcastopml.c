@@ -508,10 +508,8 @@ static void follow(int ticked) {
 		toast_error(tr("podcast_opml_failed"));
 		return;
 	}
-	// The last first, so the followed list reads in the file's order once each
-	// lands on top of the one before.
 	int n = 0;
-	for (int i = feed_count - 1; i >= 0; i--) {
+	for (int i = 0; i < feed_count; i++) {
 		const feed_t *f = &feeds[i];
 		if (f->state != FEED_FOUND || !f->ticked) {
 			continue;
