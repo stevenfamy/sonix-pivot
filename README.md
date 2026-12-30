@@ -1,12 +1,15 @@
 # Sonix Pivot
 
 A personal fork of **[Sonix Player](https://github.com/Tartarus6/sonix-player)**,
-the replacement player for HiBy's players, built on top
-of Joseph Malam's **[Sonix Visualiser](https://github.com/josephmalam/sonix-visualiser)**.
+the replacement player for HiBy R1 players, built on top of
+Joseph Malam's **[Sonix Visualiser](https://github.com/josephmalam/sonix-visualiser)**.
 
 It adds **Metro**, a theme inspired by the Zune HD: big lowercase words on
 black instead of tiles. Everything else Sonix and Sonix Visualiser do is still
 here, see **[FEATURES.md](FEATURES.md)**.
+
+> [!Note]
+> AI-assisted coding tools were used in developing this fork.
 
 > [!Caution]
 > **For the HiBy R1 only. Never put it on an R3 or any other player, not even
@@ -69,6 +72,14 @@ with Microsoft or HiBy.
   **followed**, **on the card**, **trending** and **settings**. A podcast's own page
   has **to hear**, **all** and **heard** under its cover; hold an episode to choose
   several.
+  Importing an OPML file sorts its podcasts under **followed**, **found** and
+  **not found** while they are looked up.
+- **books** has two: **library**, covers three across with the last-read book
+  first, and **bookmarks**, every mark grouped by book.
+- **files** shows the way to a folder as words: tap one to go back up to it. Moving
+  and copying pick their folder the same way, and never write over a file.
+- **Lyrics search** lists the lyrics with the song's length first, then the others;
+  tap one to read it before applying it.
 - **stats** is built like the music page: **week**, **month**, **year** and
   **all** are the words across the top. Tap one, or swipe left and right between
   them. Each is one page to scroll: the listening time, a chart (a square for
@@ -233,86 +244,17 @@ The rest of the build instructions below apply as written.
 Joseph's changes, which this fork is built on. His disclaimer: *changes in his
 fork were vibe coded with Codex and tested on his HiBy R1.*
 
-- Added a Stats home tile with listening time, charts and top artists, albums and tracks by week, month, year or all time; Streaming is now under More
-- Play counts can be shown throughout library track lists, with a yellow favourites indicator
-- Larger invisible touch targets for the Now Playing progress and Control Centre brightness sliders
-- Added an audio-reactive visualiser with Ribbons and full-screen monochrome Pulse lines. Lower lines respond to bass and upper lines respond to treble.
-- Improved thumbnail loading times with some caching and pre-generation changes
-- CoverFlow artwork now loads instantly and I added fade-in-out so it looks smoother when scrolling
-- Album grid view: adds a 4 column cover art grid
-- Waveform mode now shows the audio format
-- Tapping the artist name from Now Playing jumps to their album list / discography
-- Most played lists the number of plays for each track
-- Swiping from the cover to the lyrics fades the background (reflection). The way it just popped previously was annoying
-- Added iPod mode in More, with wheel-controlled music menus and CoverFlow; tap the iPod screen to exit
+- **Stats**: listening time, charts and top artists, albums and tracks, and play
+  counts in track lists ([how it is tested](sonix-player/tools/listening-stats-test.md))
+- **Library**: a four-column album grid, faster thumbnails, and CoverFlow that
+  loads at once with a fade ([how it is tested](sonix-player/tools/coverflow-cache-test.md))
+- **Now Playing**: the cassette, the artist's name leading to the discography, a
+  fade from the cover into the lyrics, larger touch areas for the sliders
+- **Also his, and removed here**: the Ribbons and Pulse visualisers, iPod mode and
+  the SimpleDark theme
 
-Sonix Visualiser adds an audio-reactive visualiser with adjustable ribbons, tunnel,
-sparks and anti-aliasing, plus an iPod-style Now Playing screen with a touch
-click wheel. It also adds a four-column album-art grid, background artwork
-preparation, faster CoverFlow with edge fades, play counts in Most Played,
-and a swipe-linked fade into lyrics.
-
-The ready-to-install **HiBy R1** image is on the
+His own firmware for the HiBy R1 is on the
 [Sonix Visualiser releases page](https://github.com/josephmalam/sonix-visualiser/releases).
-Use **From SD card** for a manual update. **Via internet** checks Sonix Visualiser’s
-releases on Sonix Visualiser builds that support OTA. Sonix Visualiser publishes
-firmware for the HiBy R1.
-
-Stats keeps existing lifetime play counts under All. Dated listening statistics
-and listening time accumulate from the firmware that introduced Stats onward.
-Its artwork uses a small shared thumbnail cache with a quick fade, and its
-ranked lists keep a fixed number of rows in memory. The
-[Stats design and test procedure](sonix-player/tools/listening-stats-test.md)
-describes the behaviour and repeatable checks.
-
-For source builds, follow the upstream build and packing instructions below.
-The [CoverFlow cache procedure](sonix-player/tools/coverflow-cache-test.md)
-covers cache hits, artwork changes, and interrupted preparation.
-
-<table>
-  <tr>
-    <td align="center"><img src="docs/screenshots/album-grid.png" width="180" alt="Four-column album grid"></td>
-    <td align="center"><img src="docs/screenshots/album-tracks.png" width="180" alt="Album track list"></td>
-  </tr>
-  <tr>
-    <td align="center"><strong>Four-column album grid</strong></td>
-    <td align="center"><strong>Album track list</strong></td>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/screenshots/stats-week.png" width="180" alt="Weekly listening stats"></td>
-    <td align="center"><img src="docs/screenshots/stats-year.png" width="180" alt="Yearly listening activity"></td>
-    <td align="center"><img src="docs/screenshots/stopwatch.png" width="180" alt="Stopwatch in progress"></td>
-  </tr>
-  <tr>
-    <td align="center"><strong>Weekly listening stats</strong></td>
-    <td align="center"><strong>Yearly listening activity</strong></td>
-    <td align="center"><strong>Stopwatch in progress</strong></td>
-  </tr>
-</table>
-
-<table>
-  <tr>
-    <td align="center"><img src="docs/screenshots/radio-globe.png" width="180" alt="A radio station playing, over a globe turned to Jakarta"></td>
-    <td align="center"><img src="docs/screenshots/podcast-episodes.png" width="180" alt="Podcast episode list with a resume listening button"></td>
-    <td align="center"><img src="docs/screenshots/podcast-playing.png" width="180" alt="Podcast Now Playing with ten-second back and thirty-second forward controls"></td>
-  </tr>
-  <tr>
-    <td align="center"><strong>Radio globe</strong></td>
-    <td align="center"><strong>Podcast episodes</strong></td>
-    <td align="center"><strong>Podcast Now Playing</strong></td>
-  </tr>
-</table>
-
-<table>
-  <tr>
-    <td align="center"><img src="docs/screenshots/coverflow.png" width="300" alt="Landscape CoverFlow view"></td>
-    <td align="center"><img src="docs/screenshots/cassette.png" width="300" alt="Cassette tape visualiser"></td>
-  </tr>
-  <tr>
-    <td align="center"><strong>Landscape CoverFlow view</strong></td>
-    <td align="center"><strong>Cassette tape visualiser</strong></td>
-  </tr>
-</table>
 
 ---
 
