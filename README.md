@@ -32,12 +32,22 @@ Qobuz, iPod mode, the other themes and all visualisers but one
   and is maintained at [Tartarus6/sonix-player](https://github.com/Tartarus6/sonix-player)
   with its community, see [Special thanks](#special-thanks-to) at the end.
 - **Sonix Visualiser** by **[Joseph Malam](https://github.com/josephmalam)**
-  is the base of this fork: the visualisers, iPod mode, listening stats,
-  SimpleDark and the rest listed [below](#from-sonix-visualiser).
-- **[Selawik](https://github.com/microsoft/Selawik)** by Microsoft, the Metro
-  theme's font, under the SIL Open Font License 1.1 (`selawik-OFL.txt`).
+  is the base of this fork. The stats, the play counts, the four-column album grid
+  and the cassette are his, with the rest listed [below](#from-sonix-visualiser).
 - The Metro look takes its inspiration from **[funeOS](https://github.com/seilent/funeos)**
-  by seilent. No code was taken from it.
+  by seilent: Now Playing, the lock screen, the quick panel and the page motion are
+  modelled on it. No code was taken from it.
+- **Fonts**: **[Selawik](https://github.com/microsoft/Selawik)** by Microsoft for
+  the Metro look, and [Caveat](https://github.com/googlefonts/caveat) for the
+  cassette's label, both under the SIL Open Font License 1.1 (`selawik-OFL.txt`,
+  `caveat-OFL.txt`). Many of the icons are from [Lucide](https://lucide.dev).
+- **Game Boy**: [Gearboy](https://github.com/drhelius/Gearboy) by Ignacio Sánchez.
+- **What comes from the internet**: artist photos from
+  [Deezer](https://www.deezer.com) and [TheAudioDB](https://www.theaudiodb.com), artists'
+  other names from [MusicBrainz](https://musicbrainz.org), lyrics from
+  [LRCLIB](https://lrclib.net), radio stations from
+  [Radio Browser](https://www.radio-browser.info), podcasts from Apple Podcasts, and
+  headphone corrections from [AutoEq](https://github.com/jaakkopasanen/AutoEq).
 
 Zune and Metro are names of Microsoft products; this project is not affiliated
 with Microsoft or HiBy.
