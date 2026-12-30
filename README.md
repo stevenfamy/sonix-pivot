@@ -1,12 +1,19 @@
 # Sonix Pivot
 
 A personal fork of **[Sonix Player](https://github.com/Tartarus6/sonix-player)**,
-the replacement player for the **HiBy R1** and **HiBy R3 Pro II**, built on top
+the replacement player for HiBy's players, built on top
 of Joseph Malam's **[Sonix Visualiser](https://github.com/josephmalam/sonix-visualiser)**.
 
 It adds **Metro**, a theme inspired by the Zune HD: big lowercase words on
 black instead of tiles. Everything else Sonix and Sonix Visualiser do is still
 here, see **[FEATURES.md](FEATURES.md)**.
+
+> [!Caution]
+> **For the HiBy R1 only. Never put it on an R3 or any other player, not even
+> with the file renamed.** The image has the R1's kernel, panel and touch
+> drivers in it, nothing on a player checks that before it is flashed, and the
+> wrong one can leave it dead. Sonix Player itself supports the R3 Pro II: get
+> it from [its own page](https://github.com/Tartarus6/sonix-player).
 
 > [!Warning]
 > Work in progress and not released. The Metro home screen and music lists
@@ -164,9 +171,8 @@ There are no Sonix Pivot releases yet: build the image yourself (see
 from the microSD card:
 
 1. Charge the player **above 30%**.
-2. Copy `r1.upt` (HiBy R1) or `r3proii.upt` (R3 Pro II) to the **root of the
-   microSD card**. **Never the other one**: the update does not check which
-   player it is given.
+2. Copy `r1.upt` to the **root of the microSD card** of a **HiBy R1**, and of
+   no other player: the update does not check which one it is given.
 3. Settings > System > Update firmware > **From SD card** (or the stock
    firmware's own update from the card).
 4. It says "Upgrading...", then "Succeeded", and reboots by itself.
@@ -310,27 +316,28 @@ covers cache hits, artwork changes, and interrupted preparation.
 
 ---
 
-## Supported players
+## Supported player
 
-One binary runs on both. It reads which player it is on from
-`system-info.json` at startup, and the firmware packer writes a different one
-into each image.
+The HiBy R1, and only that one. `system-info.json` names it, and the player
+reads it at startup.
 
-| | HiBy R3 Pro II | HiBy R1 |
-|---|---|---|
-| panel | 480x720 | 480x800 |
-| DAC | two Cirrus Logic CS43198 | one Cirrus Logic CS43131 |
-| headphone outputs | 3.5 mm, 4.4 mm balanced | 3.5 mm |
-| DAC controls | digital filters, DRE, NOS | digital filters, NOS |
-| touch | Goodix gt9xx, open-source driver, five fingers | Hynitron CST8xx, open-source driver, two fingers |
-| charger | MP2731 | the AXP2101 PMIC |
-| kernel | custom 4.4.94, see [hiby-custom-kernel](https://github.com/Jepl4r/hiby-custom-kernel) | the same |
-| double tap to wake | yes | no |
-| buttons | volume on the left flank, playback on the right | all on the right flank, one skip key |
-| firmware image | `r3proii.upt` | `r1.upt` |
+| | HiBy R1 |
+|---|---|
+| panel | 480x800 |
+| DAC | one Cirrus Logic CS43131 |
+| headphone output | 3.5 mm |
+| DAC controls | digital filters, NOS |
+| touch | Hynitron CST8xx, open-source driver, two fingers |
+| charger | the AXP2101 PMIC |
+| kernel | custom 4.4.94, see [hiby-custom-kernel](https://github.com/Jepl4r/hiby-custom-kernel) |
+| double tap to wake | no |
+| buttons | all on the right flank, one skip key |
+| firmware image | `r1.upt` |
 
-Each player only looks for its own image, and never offers the other's: the
-recovery system does not check what it is given.
+The player's code still has upstream's branches for the R3 Pro II (DAC, charging,
+buttons). They never run on an R1, and they stay because they sit in the middle of
+the sound and power code it does use. The files to make an image for an R3 are
+gone on purpose.
 
 There are two builds from one tree:
 
@@ -399,9 +406,8 @@ usr/
 ```
 
 The easiest way to get one is to copy `usr/resource/` out of
-`sonix-packer/assets/R3PII/` or `sonix-packer/assets/R1/` into `usr/resource/`
-next to `sonix_player_host`: the language files, the fonts, the images and the
-`system-info.json` of that player come with it.
+`sonix-packer/assets/R1/` into `usr/resource/` next to `sonix_player_host`: the
+language files, the fonts, the images and `system-info.json` come with it.
 
 Without the language files the interface draws raw tags instead of words, and says so on the first line of the log. Without `streaming-keys.bin` everything works except Tidal, Qobuz and Last.fm. The simulator also reads a plain `streaming-keys.ini` in the same folder.
 
@@ -414,8 +420,8 @@ Fonts are looked for in `usr/resource/sonix/fonts` first and fall back to
 ./sonix_player_host
 ```
 
-The window is the panel of the player named in `system-info.json`: 480x720 for
-the R3 Pro II, 480x800 for the R1, and 480x720 when the file is missing. The
+The window is the panel of the player named in `system-info.json`: 480x800
+for the R1, and 480x720 when the file is missing. The
 mouse is the finger, and dragging scrolls.
 
 `SONIX_PANEL=480x800` opens the window at a given size whatever the file says.
@@ -435,14 +441,14 @@ cover cache, the playlists.
 
 The device's buttons are on the keyboard:
 
-| key | R3 Pro II | R1 |
-|---|---|---|
-| `p` | power — a tap toggles the screen, held opens the power menu | same |
-| `u` | volume up | same |
-| `i` | volume down | same |
-| `b` | previous track | the skip key: next track |
-| `n` | play / pause | same |
-| `m` | next track | previous track (no such key on the R1) |
+| key | what it does |
+|---|---|
+| `p` | power — a tap toggles the screen, held opens the power menu |
+| `u` | volume up |
+| `i` | volume down |
+| `b` | the skip key: next track |
+| `n` | play / pause |
+| `m` | previous track (no such key on the R1) |
 
 
 ### Other environment variables
@@ -492,7 +498,7 @@ file goes into both images.
 ### The ABI check
 
 The link is followed by a `readelf` pass that fails the build if the binary
-asks for a glibc symbol newer than 2.22, the version both players carry.
+asks for a glibc symbol newer than 2.22, the version the player carries.
 
 This is not decoration. A binary that asks for a newer symbol links without a
 word and then refuses to start, and the device reboots as soon as the player
@@ -513,27 +519,23 @@ The packer looks only next to itself:
 ```
 sonix-packer/
 ├── sonix_firmware_packer.sh
-├── r3proii_original.upt     the stock firmware of the R3 Pro II, from HiBy
-├── r1_original.upt          the stock firmware of the R1, from HiBy
+├── r1_original.upt          the stock firmware of the R1, from HiBy, before v2.0
 ├── sonix_player             the binary from `make target`
 ├── sonix_launch             also from `make target`; optional
-├── kernel/                  xImage-R3PII and xImage-R1; optional
+├── kernel/                  xImage-R1; optional
 └── assets/
-    ├── R3PII/               the overlay for the R3 Pro II
     └── R1/                  the overlay for the R1
 ```
 
-It builds one image for each stock firmware it finds. With only one of the two
-`.upt` files next to it, it builds that player's image and says it skipped the
-other.
+It builds `r1.upt` and nothing else: it stops at a stock firmware that is not an
+R1's, whatever the file is called, and at HiBy's v2.0. `sonix_repack.sh` does the
+same.
 
-Each model has a complete overlay of its own and nothing is shared.
-
-An overlay mirrors the rootfs from its root, so a file goes to the path it has
+The overlay mirrors the rootfs from its root, so a file goes to the path it has
 inside the folder. That is how the resource tree gets installed:
 
 ```
-assets/R3PII/                           (and assets/R1/, the same shape)
+assets/R1/
 ├── etc/
 │   ├── boot-logo/                   the default boot logo at the panel's size, one per accent colour
 │   ├── init.d/                      the changed start scripts: boot logo, zram, the user data partition, Wi-Fi, Bluetooth
@@ -556,11 +558,9 @@ assets/R3PII/                           (and assets/R1/, the same shape)
 └── module_driver/                   the open-source modules and the changed load scripts
 ```
 
-`system-info.json` has to be there, and its `device-name` has to be the model
-the folder is for: `HiBy R3 Pro II` in `R3PII/`, `HiBy R1` in `R1/`. The packer
-checks it, writes the build stamp into the `build_version` key, and stops if
-either is wrong. An image carrying the other player's name would offer that
-player's update to a device that cannot survive it.
+`system-info.json` has to be there, and its `device-name` has to be `HiBy R1`.
+The packer checks it, writes the build stamp into the `build_version` key, and
+stops if either is wrong.
 
 ### Streaming keys
 
@@ -613,22 +613,19 @@ stock `sa_sound_hbc3000.ko` (see step 5).
 - `--strip-debug-tools` also takes out the stock debugging tools nothing in the
 image uses (strace, the Bluetooth test tools, the D-Bus, GLib and ALSA command
 line tools, the flash and UBI maintenance tools and the libraries only they
-link): about 4.5 MB on each model, at the cost of those tools over adb. The
+link): about 4.5 MB, at the cost of those tools over adb. The
 list, and what is kept and why, is `STOCK_DEBUG_TOOLS` in the script. Off by
 default.
 
-It runs through without asking anything, once for each model:
+It runs through without asking anything:
 
 1. unpacks the `.upt`, joins the rootfs chunks and extracts the squashfs
 2. deletes `usr/bin/hiby_player` and installs `usr/bin/sonix_player`
 3. renames `hiby_player.sh` to `sonix_player.sh` and rewrites the name inside it
 4. points `etc/init.d/S92_03_start_music_player` at the new launcher script
-5. for the R3 Pro II, copies the HBC3000's FPGA configuration out of the stock
-   `sa_sound_hbc3000.ko` into `lib/firmware/hbc3000.fw`, where the open module
-   loads it from (it is HiBy's, so it is not in the assets); then copies
-   `assets/<model>/` over the rootfs and installs
+5. copies `assets/R1/` over the rootfs and installs
    `usr/bin/sonix_launch` and has the launcher script exec it (skipped with a warning
-   if it is not there). Before the copy, a library in `assets/<model>/usr/lib`
+   if it is not there). Before the copy, a library in `assets/R1/usr/lib`
    takes the place of the stock one: the stock versioned file it replaces goes
    (`libupnp.so.6.3.4` for `libupnp.so.6`, and so on), the symlinks to it are
    pointed at the new file, and the stock `libntfs-3g` goes, which the new
@@ -642,38 +639,37 @@ It runs through without asking anything, once for each model:
 8. repacks the squashfs (lzo), stops if it is bigger than the rootfs partition
    (47,185,920 bytes, 45 MiB) or the kernel bigger than 5,242,880 bytes, splits
    it into 512 KB chunks and rebuilds the md5 chain the recovery kernel checks
-9. writes `r3proii.upt` or `r1.upt`
+9. writes `r1.upt`
 
-With `kernel/xImage-R3PII` or `kernel/xImage-R1` present, that kernel replaces
+With `kernel/xImage-R1` present, that kernel replaces
 the stock one: it may not be bigger than the stock kernel, and its size and md5
 go into `ota_update.in`. Without it the stock kernel is carried across
 untouched, size and md5 copied from the original rather than recomputed. The
 kernels in `kernel/` are built from
 [hiby-custom-kernel](https://github.com/Jepl4r/hiby-custom-kernel), and the
-modules in `assets/<model>/module_driver/` are built against them.
+modules in `assets/R1/module_driver/` are built against them.
 
 Most of those modules are open-source replacements for HiBy's closed ones,
 from the same kit: same file names and parameters, so the stock `.sh` that
 loads each one stays. A module that is not in `module_driver/` is HiBy's own,
 carried across from the stock firmware.
 
-| | R3 Pro II | R1 |
-|---|---|---|
-| sound card | `x1600_hiby_r3proii_sound_card.ko` | `x1600_hiby_r1_sound_card.ko` |
-| DAC | `codec_cs43198_dual.ko` | `codec_cs43131.ko` |
-| panel, touch | `lcd_st7701_sbtc033001.ko`, `gt9xx_touch.ko` (five fingers) | `lcd_lg35583.ko`, `cst8xx_touch.ko` (two fingers) |
-| keys | `keyboard_adc.ko` | `keyboard_adc_multifunc.ko` |
-| LEDs | `leds_sgm31324_add.ko` | `leds_pwm_add.ko` |
-| Type-C | `fusb302b_add.ko` | `tcs1421_add.ko` |
-| charger | `mp2731.ko`, which also wakes the player from standby when the cable goes in or out, and keeps the charge limit itself | the PMIC, `axp2101.ko`: the player writes the charge limit into it directly |
-| board | `gpio_aw95016_add.ko`, `sau.ko`, `sa_sound_hbc3000.ko` (the HBC3000 FPGA; its configuration comes from the stock firmware, see step 5 above) | |
-| on both | `cw2015.ko` (fuel gauge), `soc_efuse.ko`, `soc_adc.ko`, `rmem_manager.ko`, `i2c_gpio_add.ko` (the DAC's I2C bus), `keyboard_gpio_add.ko` (power and track keys), `sa_sound_switch.ko`, `sa_earpods_adc.ko`, `pwm_backlight.ko`, `soc_utils.ko`, `sa_config_module.ko`, `utils.ko` (the helpers the other modules link against), `soc_gpio.ko` (`/dev/gpio`), `sa_hgl_dma.ko` (`/dev/sa_hgl_dma`), `soc_aic.ko` (the I2S controller), `soc_pwm.ko` (the PWM controller), `soc_i2c.ko` (the I2C controllers), `soc_fb.ko` (the LCD controller, `/dev/fb0`), `soc_msc.ko` (the MMC/SD controllers: the microSD slot and the Wi-Fi chip's SDIO), `axp2101.ko` (the PMIC: regulators and power off) | the same |
-| Wi-Fi | `brcmfmac.ko`, `brcmutil.ko` and `bcm_wlbt_power.ko` in place of `cywdhd.ko` | the same |
+| | |
+|---|---|
+| sound card | `x1600_hiby_r1_sound_card.ko` |
+| DAC | `codec_cs43131.ko` |
+| panel, touch | `lcd_lg35583.ko`, `cst8xx_touch.ko` (two fingers) |
+| keys | `keyboard_adc_multifunc.ko` |
+| LEDs | `leds_pwm_add.ko` |
+| Type-C | `tcs1421_add.ko` |
+| charger | the PMIC, `axp2101.ko`: the player writes the charge limit into it directly |
+| the rest | `cw2015.ko` (fuel gauge), `soc_efuse.ko`, `soc_adc.ko`, `rmem_manager.ko`, `i2c_gpio_add.ko` (the DAC's I2C bus), `keyboard_gpio_add.ko` (power and track keys), `sa_sound_switch.ko`, `sa_earpods_adc.ko`, `pwm_backlight.ko`, `soc_utils.ko`, `sa_config_module.ko`, `utils.ko` (the helpers the other modules link against), `soc_gpio.ko` (`/dev/gpio`), `sa_hgl_dma.ko` (`/dev/sa_hgl_dma`), `soc_aic.ko` (the I2S controller), `soc_pwm.ko` (the PWM controller), `soc_i2c.ko` (the I2C controllers), `soc_fb.ko` (the LCD controller, `/dev/fb0`), `soc_msc.ko` (the MMC/SD controllers: the microSD slot and the Wi-Fi chip's SDIO), `axp2101.ko` (the PMIC: regulators and power off) |
+| Wi-Fi | `brcmfmac.ko`, `brcmutil.ko` and `bcm_wlbt_power.ko` in place of `cywdhd.ko` |
 
 ### System libraries
 
-`assets/<model>/usr/lib` and `usr/bin` carry newer builds of libraries and
-programs the stock firmware has, the same files in both models:
+`assets/R1/usr/lib` and `usr/bin` carry newer builds of libraries and
+programs the stock firmware has:
 
 | | stock | assets |
 |---|---|---|
@@ -698,7 +694,7 @@ apt install gcc-9-mipsel-linux-gnu binutils-mipsel-linux-gnu libc6-dev-mipsel-cr
 tools/system-libs/build.sh <extracted stock rootfs> out
 ```
 
-`out/usr/lib` and `out/usr/bin` then go into `assets/R3PII/` and `assets/R1/`.
+`out/usr/lib` and `out/usr/bin` then go into `assets/R1/`.
 
 ### Patches
 
@@ -816,8 +812,8 @@ above; this is why):
 
 ### Flashing
 
-1. Copy the image for your player to the **root of the microSD card**:
-   `r3proii.upt` for the R3 Pro II, `r1.upt` for the R1. Never the other one.
+1. Copy `r1.upt` to the **root of the microSD card** of a HiBy R1. Never use it
+   on another player.
 2. Insert the SD card into the player.
 3. Start the update:
    - **from the stock firmware** - use its firmware update from the microSD
@@ -856,7 +852,7 @@ then flash a recovery image with Ingenic's Cloner (Windows or Ubuntu), as in
 [hiby_os_crack's unbrick guide](https://github.com/hiby-modding/hiby_os_crack/blob/main/guides/UNBRICKING.md).
 
 > [!Warning]
-> **Do not build from HiBy's v2.0 stock firmware.** The first Sonix Pivot image
+> **Do not build from HiBy's v2.0 stock firmware**; both packing scripts refuse it. The first Sonix Pivot image
 > (2026-12-17) was packed from the R1 firmware on HiBy's website at the time,
 > which is v2.0 (it carries `ota_v0/ota_compatibility.in`, which older
 > firmware and the Sonix releases do not). v2.0 came with a new bootloader and
@@ -911,16 +907,12 @@ sonix-player/
 │
 ├── sonix-packer/
 │   ├── assets/
-│   │   ├── R3PII/                   the R3 Pro II overlay
-│   │   │   ├── etc/                 boot logos (480x720), start scripts, D-Bus policy, cert.pem
-│   │   │   ├── module_driver/       the open-source modules, gt9xx_touch.ko among them; gt9xx_touch.sh for five fingers and leds_sgm31324_add.sh with 3 added LED registers
-│   │   │   └── usr/                 bluealsa 4.3.1, resources required by Sonix Player
 │   │   └── R1/                      the R1 overlay
 │   │       ├── etc/                 boot logos (480x800), start scripts, D-Bus policy, cert.pem
 │   │       ├── module_driver/       the open-source modules, cst8xx_touch.ko among them; cst8xx_touch.sh for two fingers
 │   │       └── usr/                 bluealsa 4.3.1, resources required by Sonix Player
 │   │                                
-│   ├── kernel/                      xImage-R3PII and xImage-R1, from hiby-custom-kernel
+│   ├── kernel/                      xImage-R1, from hiby-custom-kernel
 │   └── sonix_firmware_packer.sh     
 │
 │

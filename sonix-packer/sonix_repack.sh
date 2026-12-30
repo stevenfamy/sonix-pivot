@@ -11,10 +11,14 @@
 # in the Docker image (sonix-player/tools/Dockerfile).
 set -euo pipefail
 
-SRC=${1:?usage: $0 known-good.upt R1|R3PII out.upt}
-MODEL=${2:?model folder under assets/}
+SRC=${1:?usage: $0 known-good.upt R1 out.upt}
+MODEL=${2:?model folder under assets/, always R1}
 OUT=${3:?output .upt}
 ROOTFS_MAX=$((0x2d00000))
+
+# An image has one model's kernel and drivers in it, and nothing on the player
+# checks that before it is flashed.
+[ "$MODEL" = R1 ] || { echo "this firmware is for the HiBy R1 only, not for $MODEL" >&2; exit 1; }
 
 cd "$(dirname "$0")"
 W=$(mktemp -d)
@@ -32,6 +36,7 @@ fi
 cat "$OTA"/rootfs.squashfs.* > "$W/old.squashfs"
 unsquashfs -q -d "$W/root" "$W/old.squashfs" > /dev/null
 [ -x "$W/root/usr/bin/sonix_player" ] || { echo "$SRC is not a Sonix image" >&2; exit 1; }
+[ -f "$W/root/module_driver/x1600_hiby_r1_sound_card.sh" ] || { echo "$SRC is not for a HiBy R1: refusing" >&2; exit 1; }
 # Everything below writes through these paths: a symlink in an image would
 # send the writes outside the work folder.
 for p in usr usr/bin usr/resource usr/resource/sonix usr/bin/sonix_player usr/bin/sonix_launch; do
