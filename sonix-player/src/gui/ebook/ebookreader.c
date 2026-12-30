@@ -12,6 +12,9 @@
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/shell/dialog.h"
 #include "src/gui/shell/icons.h"
+#include "src/gui/shell/metrolist.h"
+#include "src/gui/shell/metrotext.h"
+#include "src/gui/shell/pivothead.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/switcher.h"
 #include "src/gui/shell/theme.h"
@@ -1927,73 +1930,67 @@ static void page_pressed_cb(lv_event_t *e) {
 // ---------------------------------------------------------------------------
 // the menu
 //
-// A long press in the middle brings up the veil the pop-overs use and a bar
-// along the bottom with three things on it. Each of the three opens a card in
-// the middle -- the shape Gearboy's in-game menu has -- and the card's chevron
-// comes back to the bar. A tap on the veil puts the whole thing away.
+// A long press in the middle brings up the veil the pop-overs use and a band
+// over the lower part of the page, with three words on it: the chapters, how the
+// text is set, and how the book looks. The top of the page stays in view, which
+// is where a change of the text shows. A tap on the veil puts it all away.
 // ---------------------------------------------------------------------------
 
-// How far the menu stays off the edges of the screen. A bar that runs to the
-// bottom and to both sides reads as a panel that has fallen off the page rather
-// than one that has come up.
+#define BAND_TOP 240
+#define BAND_WORDS_HEIGHT 62 // with the air over and under the words
+#define BAND_BODY_HEIGHT 392
+#define BAND_BUTTON_TOP 472
 
 typedef enum {
 	SECTION_CHAPTERS = 0,
 	SECTION_FONT,
 	SECTION_THEME,
+	SECTION_COUNT,
 } section_t;
+static const char *const SECTION_TAGS[SECTION_COUNT] = {"chapters", "ebookreader_font_settings", "ebookreader_book_theme"};
 
 static lv_obj_t *menu_veil;
-static lv_obj_t *menu_bar;	 // the three icons and the way out of the book
-static lv_obj_t *menu_card;	 // one section at a time, over the bar
-static lv_obj_t *menu_heading;
+static pivothead_t menu_words; // the strip alone: a book has no heading
 static lv_obj_t *menu_body;
-// Which section the card is showing. The panel is shared, so the chapter list's
-// scroll handler has to know when the thing being scrolled is not its list.
 static section_t menu_section = SECTION_CHAPTERS;
 
-// How much of the chapter list is on the panel; see build_chapters().
-static uint32_t chapters_built;	 // entries built so far
-static uint32_t chapters_total;	 // entries the book has
-static bool chapters_from_toc;	 // its own index, or the spine standing in for one
-
-// The icons that have to be told about a theme change.
-//
-// An icon drawn from an SVG is stored white and recoloured at draw time, and
-// the recolour is a style set when the object is built -- a snapshot of the
-// theme at that moment. The menu is built once, at startup, so these have to be
-// recoloured by hand when the theme changes.
-#define MENU_GLYPH_MAX 4
-static lv_obj_t *menu_glyphs[MENU_GLYPH_MAX];
-static int menu_glyph_count;
-
-static void remember_glyph(lv_obj_t *glyph) {
-	if (menu_glyph_count < MENU_GLYPH_MAX) {
-		menu_glyphs[menu_glyph_count++] = glyph;
-	}
-}
-
-static void menu_theme_refresh(void) {
-	for (int i = 0; i < menu_glyph_count; i++) {
-		if (menu_glyphs[i]) {
-			lv_obj_set_style_image_recolor(menu_glyphs[i], theme()->text_primary, 0);
-		}
-	}
-}
+// How many entries the list on the band has; none while it is not there.
+static uint32_t chapters_total;
+static bool chapters_from_toc; // its own index, or the spine standing in for one
 
 static void build_chapters(void);
 static void build_font(void);
 static void build_theme(void);
 
+static void menu_clear(void) {
+	chapters_total = 0; // before its rows go: clearing the body scrolls it
+	pivothead_slide(menu_body, 0);
+	lv_obj_clean(menu_body);
+}
+
 static void menu_close(void) {
 	if (menu_veil) {
 		lv_obj_set_hidden(menu_veil, true);
+		// What is on it is worth not keeping around while a book is being read.
+		menu_clear();
 	}
-	if (menu_body) {
-		// The rows of a long chapter list are the one thing in here worth not
-		// keeping around while a book is being read.
-		lv_obj_clean(menu_body);
-		chapters_built = 0;
+}
+
+static void section_show(section_t which, bool slide) {
+	menu_clear();
+	menu_section = which;
+	pivothead_light(&menu_words, SECTION_TAGS, which, slide);
+	lv_obj_scroll_to_y(menu_body, 0, LV_ANIM_OFF);
+	switch (which) {
+	case SECTION_FONT:
+		build_font();
+		break;
+	case SECTION_THEME:
+		build_theme();
+		break;
+	default:
+		build_chapters();
+		break;
 	}
 }
 
@@ -2001,10 +1998,9 @@ static void menu_open(void) {
 	if (!menu_veil || !book) {
 		return;
 	}
-	lv_obj_set_hidden(menu_card, true);
-	lv_obj_set_hidden(menu_bar, false);
 	lv_obj_set_hidden(menu_veil, false);
 	lv_obj_move_foreground(menu_veil);
+	section_show(SECTION_CHAPTERS, false);
 }
 
 static void menu_veil_cb(lv_event_t *e) {
@@ -2012,36 +2008,30 @@ static void menu_veil_cb(lv_event_t *e) {
 	menu_close();
 }
 
-static void section_open(lv_event_t *e) {
-	section_t which = (section_t)(intptr_t)lv_event_get_user_data(e);
-	static const char *const SECTION_TITLES[] = {"chapters", "ebookreader_font_settings", "ebookreader_book_theme"};
-
-	lv_obj_clean(menu_body);
-	chapters_built = 0;
-	menu_section = which;
-	settingsrow_set_name(menu_heading, SECTION_TITLES[which]);
-	switch (which) {
-	case SECTION_CHAPTERS:
-		build_chapters();
-		break;
-	case SECTION_FONT:
-		build_font();
-		break;
-	case SECTION_THEME:
-		build_theme();
-		break;
+static void section_turned_cb(void *from) {
+	if (!lv_obj_is_hidden(menu_veil)) {
+		section_show(menu_section, true);
+		pivothead_slide(menu_body, (int)(intptr_t)from);
 	}
-	lv_obj_scroll_to_y(menu_body, 0, LV_ANIM_OFF);
-	lv_obj_set_hidden(menu_bar, true);
-	lv_obj_set_hidden(menu_card, false);
 }
 
-static void section_back_cb(lv_event_t *e) {
-	(void)e;
-	lv_obj_clean(menu_body);
-	chapters_built = 0;
-	lv_obj_set_hidden(menu_card, true);
-	lv_obj_set_hidden(menu_bar, false);
+static bool section_turn(int step, bool now) {
+	int to = (int)menu_section + step;
+	bool there = to >= 0 && to < SECTION_COUNT;
+	if (there && now) {
+		// Not here: the drag may have started on a row, and the event it ends with
+		// is still on its way through that row's parents.
+		menu_section = (section_t)to;
+		lv_async_call(section_turned_cb, (void *)(intptr_t)((step > 0 ? 1 : -1) * lv_obj_get_width(menu_body) / 3));
+	}
+	return there;
+}
+
+static void word_clicked_cb(lv_event_t *e) {
+	int which = (int)(intptr_t)lv_event_get_user_data(e);
+	if (which != (int)menu_section) {
+		section_turn(which - (int)menu_section, true);
+	}
 }
 
 // The way out of the book. It has to be in here and not on the screen edge: a
@@ -2057,122 +2047,127 @@ static void close_book_cb(lv_event_t *e) {
 // the chapter list
 // ---------------------------------------------------------------------------
 
+// A small set of rows rides the scroll position: an index can have two thousand
+// entries, and all the reader waits on is the few in view.
+#define CHAPTER_ROW_HEIGHT 72 // two lines of the smaller size
+#define CHAPTER_ROW_POOL 8
+// A sub-entry is indented rather than given a smaller font: at this size a
+// smaller font is a font nobody can read. Deeper than this it stays where it is,
+// or there would be no room left for its name.
+#define CHAPTER_INDENT 18
+#define CHAPTER_DEPTH_MAX 6
+
+typedef struct {
+	lv_obj_t *button, *name;
+	int index; // the place in the list, -1 for none
+} chapter_row_t;
+static chapter_row_t chapter_rows[CHAPTER_ROW_POOL];
+static int chapter_current; // the entry the page on screen belongs to, -1 for none
+
 static void chapter_pick_cb(lv_event_t *e) {
-	uint32_t spine = (uint32_t)(uintptr_t)lv_event_get_user_data(e);
+	const chapter_row_t *row = lv_event_get_user_data(e);
+	if (pivothead_swiped() || row->index < 0 || row->index >= (int)chapters_total) {
+		return;
+	}
+	uint32_t spine = chapters_from_toc ? ebook_toc(book, (uint32_t)row->index)->spine : (uint32_t)row->index;
 	menu_close();
 	load_chapter(spine, 0, 0);
 }
 
-// One entry of the chapter list.
-//
-// Built here rather than with settingsrow_action() because a settings row is a
-// fixed hundred pixels tall and steps its name down a font size when it does not
-// fit, which makes a long chapter title unreadably small. Here the row grows and
-// the title wraps instead.
-static void chapter_entry(const char *title, uint32_t spine, uint8_t depth) {
-	lv_obj_t *row = lv_btn_create(menu_body);
-	lv_obj_set_width(row, lv_pct(100));
-	lv_obj_set_height(row, LV_SIZE_CONTENT);
-	lv_obj_add_style(row, &theme_style_card, 0);
-	lv_obj_add_style(row, &theme_style_card_pressed, LV_STATE_PRESSED);
-	lv_obj_set_style_radius(row, 0, 0);
-	lv_obj_set_style_border_width(row, 0, 0);
-	lv_obj_set_style_shadow_width(row, 0, 0);
-	lv_obj_set_style_pad_hor(row, 20, 0);
-	// Enough that a one-line entry still looks like a row and not like a label,
-	// and a three-line one has the same air above and below it.
-	lv_obj_set_style_pad_ver(row, 22, 0);
-	lv_obj_set_style_min_height(row, 88, 0);
-	lv_obj_add_event_cb(row, chapter_pick_cb, LV_EVENT_CLICKED, (void *)(uintptr_t)spine);
-
-	lv_obj_t *name = lv_label_create(row);
-	lv_label_set_long_mode(name, LV_LABEL_LONG_WRAP);
-	lv_label_set_text(name, title);
-	lv_obj_add_style(name, &theme_style_text, 0);
-	lv_obj_set_style_text_font(name, &font_ui_22, 0);
-	// A sub-entry is indented rather than given a smaller font: at this size a
-	// smaller font is a font nobody can read.
-	lv_obj_set_width(name, lv_pct(100) - depth * 18);
-	lv_obj_align(name, LV_ALIGN_LEFT_MID, depth * 18, 0);
-}
-
-// ---------------------------------------------------------------------------
-// The list is built a screenful at a time
-//
-// Every entry is a card with a title that wraps, and LVGL has to measure all of
-// them before it can draw the first, at a cost that grows faster than the list
-// does. All the reader waits on is the first few entries.
-//
-// So the first batch goes up and the rest follow as the list is scrolled. The
-// entries that arrive are appended below the ones already there, which is the
-// one place where adding something does not move what is on screen.
-// ---------------------------------------------------------------------------
-
-#define CHAPTERS_FIRST 12
-#define CHAPTERS_MORE 12
-
-// One entry by its place in the list, whichever of the two the book provides.
-static void chapter_entry_at(uint32_t i) {
-	if (chapters_from_toc) {
-		const ebook_toc_entry_t *entry = ebook_toc(book, i);
-		if (entry) {
-			chapter_entry(entry->label, entry->spine, entry->depth);
-		}
+static void chapter_bind(chapter_row_t *row, int index) {
+	if (row->index == index) {
+		return;
+	}
+	row->index = index;
+	lv_obj_set_hidden(row->button, index < 0);
+	if (index < 0) {
 		return;
 	}
 	// A book with no table of contents still has chapters: the spine is the
 	// list, and a numbered entry is better than an empty panel.
-	char label[64];
-	snprintf(label, sizeof(label), "%s %u", tr("chapter"), i + 1u);
-	chapter_entry(label, i, 0);
-}
-
-static void chapters_add(uint32_t how_many) {
-	uint32_t end = chapters_built + how_many;
-	if (end > chapters_total) {
-		end = chapters_total;
+	char number[64];
+	const char *label = number;
+	int indent = 0;
+	if (chapters_from_toc) {
+		const ebook_toc_entry_t *entry = ebook_toc(book, (uint32_t)index);
+		label = entry->label;
+		indent = LV_MIN(entry->depth, CHAPTER_DEPTH_MAX) * CHAPTER_INDENT;
+	} else {
+		snprintf(number, sizeof(number), "%s %d", tr("chapter"), index + 1);
 	}
-	for (; chapters_built < end; chapters_built++) {
-		chapter_entry_at(chapters_built);
-	}
-}
-
-// Keeps going until there is something below the fold, so that a panel taller
-// than the first batch still has a scroll to ask for the rest with. Bounded
-// because a book of one-line chapters on a tall panel could otherwise walk the
-// whole list here, which is the thing this is for avoiding.
-static void chapters_fill_panel(void) {
-	for (int guard = 0; guard < 4 && chapters_built < chapters_total; guard++) {
-		lv_obj_update_layout(menu_body);
-		if (lv_obj_get_scroll_bottom(menu_body) > 0) {
-			return;
-		}
-		chapters_add(CHAPTERS_MORE);
+	lv_obj_set_y(row->button, index * CHAPTER_ROW_HEIGHT);
+	lv_obj_set_style_pad_left(row->button, indent, 0);
+	metrolist_name(row->name, label, (int)g_cfg->screen_width - 2 * SETTINGSROW_LEFT - indent, 2);
+	lv_obj_remove_style(row->name, &theme_style_accent_text, 0);
+	if (index == chapter_current) {
+		lv_obj_add_style(row->name, &theme_style_accent_text, 0);
 	}
 }
 
-static void chapters_scrolled_cb(lv_event_t *e) {
+static void chapters_window(void) {
+	int total = (int)chapters_total;
+	int first = lv_obj_get_scroll_y(menu_body) / CHAPTER_ROW_HEIGHT - 1; // one above what is in view
+	first = LV_MAX(LV_MIN(first, total - CHAPTER_ROW_POOL), 0);
+	for (int i = first; i < first + CHAPTER_ROW_POOL; i++) {
+		chapter_bind(&chapter_rows[i % CHAPTER_ROW_POOL], i < total ? i : -1);
+	}
+}
+
+static void menu_scrolled_cb(lv_event_t *e) {
 	(void)e;
-	if (menu_section != SECTION_CHAPTERS || chapters_built >= chapters_total) {
-		return;
+	if (chapters_total) {
+		chapters_window();
 	}
-	// Within one panel's worth of the bottom: far enough ahead that the next
-	// batch is there before the finger reaches it.
-	if (lv_obj_get_scroll_bottom(menu_body) < lv_obj_get_height(menu_body)) {
-		chapters_add(CHAPTERS_MORE);
+}
+
+// The index names files and not places in them, so of several entries for the
+// file being read it is the first; a file without one belongs to the entry
+// before it.
+static int chapter_of_page(void) {
+	uint32_t spine = ebook_chapter_index(book);
+	if (!chapters_from_toc) {
+		return (int)spine;
 	}
+	int found = -1;
+	for (uint32_t i = 0; i < chapters_total; i++) {
+		uint32_t at = ebook_toc(book, i)->spine;
+		if (at == spine) {
+			return (int)i;
+		}
+		if (at < spine) {
+			found = (int)i;
+		}
+	}
+	return found;
 }
 
 static void build_chapters(void) {
-	chapters_built = 0;
-	chapters_total = ebook_toc_count(book);
-	chapters_from_toc = chapters_total > 0;
+	uint32_t total = ebook_toc_count(book);
+	chapters_from_toc = total > 0;
 	if (!chapters_from_toc) {
-		chapters_total = ebook_spine_count(book);
+		total = ebook_spine_count(book);
 	}
 
-	chapters_add(CHAPTERS_FIRST);
-	chapters_fill_panel();
+	lv_obj_t *canvas = lv_obj_create(menu_body);
+	lv_obj_remove_style_all(canvas);
+	lv_obj_set_size(canvas, lv_pct(100), (int32_t)total * CHAPTER_ROW_HEIGHT);
+	lv_obj_set_scrollable(canvas, false);
+	lv_obj_set_event_bubble(canvas, true);
+	for (int i = 0; i < CHAPTER_ROW_POOL; i++) {
+		chapter_row_t *row = &chapter_rows[i];
+		row->button = metrolist_row(canvas, CHAPTER_ROW_HEIGHT, chapter_pick_cb, row);
+		row->name = lv_label_create(row->button);
+		lv_label_set_long_mode(row->name, LV_LABEL_LONG_DOT);
+		lv_obj_set_flex_grow(row->name, 1);
+		row->index = -2;
+	}
+
+	// Open on the chapter being read, with the one before it above.
+	chapters_total = total;
+	chapter_current = chapter_of_page();
+	lv_obj_update_layout(menu_body);
+	lv_obj_scroll_to_y(menu_body, LV_MAX(chapter_current - 1, 0) * CHAPTER_ROW_HEIGHT, LV_ANIM_OFF);
+	chapters_window();
 }
 
 // ---------------------------------------------------------------------------
@@ -2210,6 +2205,9 @@ static const text_option_def_t TEXT_OPTIONS[OPT_COUNT] = {
 	{"word_space", &opt_word, READER_WORD_MIN, READER_WORD_MAX},
 };
 
+#define STEPPER_ROW_HEIGHT 72
+#define STEPPER_WIDTH 56 // of each button, and of the value between them
+
 // The label between the two buttons: a value at the end of the row's name reads
 // as part of the name, and the thing the buttons change should be the thing
 // between them.
@@ -2229,7 +2227,7 @@ static void option_cb(lv_event_t *e) {
 	int packed = (int)(intptr_t)lv_event_get_user_data(e);
 	int which = packed >> 1;
 	int step = (packed & 1) ? 1 : -1;
-	if (which < 0 || which >= OPT_COUNT) {
+	if (which < 0 || which >= OPT_COUNT || pivothead_swiped()) {
 		return;
 	}
 
@@ -2259,42 +2257,47 @@ static void option_cb(lv_event_t *e) {
 	steppers_refresh();
 }
 
-// A round button in the user's accent colour with a glyph in it. The plus and
-// the minus of every stepper.
-static void stepper_button(lv_obj_t *parent, const char *glyph, int which, bool up) {
-	lv_obj_t *btn = lv_btn_create(parent);
-	lv_obj_set_size(btn, 56, 56);
-	lv_obj_add_style(btn, &theme_style_accent_bg, 0);
-	lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0);
-	lv_obj_set_style_border_width(btn, 0, 0);
-	lv_obj_set_style_shadow_width(btn, 0, 0);
-	lv_obj_set_style_pad_all(btn, 0, 0);
+static void stepper_button(lv_obj_t *row, const char *glyph, int which, bool up) {
+	lv_obj_t *btn = lv_button_create(row);
+	lv_obj_remove_style_all(btn);
+	lv_obj_set_size(btn, STEPPER_WIDTH, STEPPER_WIDTH);
+	lv_obj_set_style_opa(btn, LV_OPA_50, LV_STATE_PRESSED);
+	lv_obj_set_event_bubble(btn, true); // a swipe to another word may start on it
 	lv_obj_add_event_cb(btn, option_cb, LV_EVENT_CLICKED, (void *)(intptr_t)((which << 1) | (up ? 1 : 0)));
 
 	lv_obj_t *label = lv_label_create(btn);
 	lv_label_set_text(label, glyph);
-	lv_obj_set_style_text_color(label, lv_color_white(), 0);
-	lv_obj_set_style_text_font(label, &font_ui_24, 0);
+	lv_obj_add_style(label, &theme_style_text, 0);
+	lv_obj_set_style_text_font(label, fonts_metro_row(), 0);
 	lv_obj_center(label);
 }
 
 // A row: the name, then minus, the value, plus.
 static void stepper_row(lv_obj_t *parent, int which) {
-	lv_obj_t *pills = NULL;
-	settingsrow_pills(parent, stepper_tags[which], &pills);
+	lv_obj_t *row = lv_obj_create(parent);
+	settingsrow_plain(row);
+	lv_obj_set_height(row, STEPPER_ROW_HEIGHT);
+	lv_obj_set_style_pad_ver(row, 0, 0);
+	lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
-	stepper_button(pills, "−", which, false);
+	char text[128];
+	metro_lower(tr(stepper_tags[which]), text, sizeof(text));
+	lv_obj_t *name = lv_label_create(row);
+	lv_label_set_long_mode(name, LV_LABEL_LONG_DOT);
+	lv_obj_set_flex_grow(name, 1);
+	metrolist_name(name, text, (int)g_cfg->screen_width - 2 * SETTINGSROW_LEFT - 3 * STEPPER_WIDTH, 2);
 
-	lv_obj_t *value = lv_label_create(pills);
-	lv_label_set_text(value, "0");
-	lv_obj_add_style(value, &theme_style_text, 0);
-	lv_obj_set_style_text_font(value, &font_ui_24, 0);
+	stepper_button(row, "−", which, false);
+
+	lv_obj_t *value = lv_label_create(row);
+	lv_obj_set_style_text_font(value, fonts_metro_row(), 0);
 	lv_obj_set_style_text_align(value, LV_TEXT_ALIGN_CENTER, 0);
-	// Wide enough for two digits at any of the four, so the plus does not walk
-	// left and right as the number changes under it.
-	lv_obj_set_width(value, 56);
+	// Wide enough for two digits at any of the four, so the minus does not walk
+	// left and right as the number changes beside it.
+	lv_obj_set_width(value, STEPPER_WIDTH);
 
-	stepper_button(pills, "+", which, true);
+	stepper_button(row, "+", which, true);
 	stepper_values[which] = value;
 }
 
@@ -2312,7 +2315,7 @@ static void build_font(void) {
 		lv_label_set_long_mode(note, LV_LABEL_LONG_WRAP);
 		lv_obj_set_width(note, lv_pct(100));
 		lv_obj_add_style(note, &theme_style_text_dim, 0);
-		lv_obj_set_style_text_font(note, &font_ui_20, 0);
+		lv_obj_set_style_text_font(note, fonts_metro_line(), 0);
 		lv_label_set_text(note, tr("ebookreader_bookerly_missing"));
 	}
 }
@@ -2322,39 +2325,29 @@ static void build_font(void) {
 // ---------------------------------------------------------------------------
 
 static lv_obj_t *theme_pills[3];
-static lv_obj_t *turn_rows[3];
-static lv_obj_t *turn_ticks[3];
+static lv_obj_t *turn_pills[3];
 
-static void theme_refresh(void) {
+static void choices_refresh(lv_obj_t *const *pills, int chosen) {
 	for (int i = 0; i < 3; i++) {
-		if (theme_pills[i]) {
-			settingsrow_pill_active(theme_pills[i], i == (int)opt_theme);
-		}
+		settingsrow_pill_active(pills[i], i == chosen);
 	}
 }
 
 static void theme_cb(lv_event_t *e) {
-	opt_theme = (reader_theme_t)(intptr_t)lv_event_get_user_data(e);
+	reader_theme_t want = (reader_theme_t)(intptr_t)lv_event_get_user_data(e);
+	if (want == opt_theme || pivothead_swiped()) {
+		return;
+	}
+	opt_theme = want;
 	config_store_set_int(config_ebook_store(), "ebook", "theme", (int)opt_theme);
 	config_store_save(config_ebook_store());
-	theme_refresh();
+	choices_refresh(theme_pills, opt_theme);
 	show_page();
-}
-
-static void turn_refresh(void) {
-	for (int i = 0; i < 3; i++) {
-		if (turn_ticks[i]) {
-			lv_obj_set_style_image_opa(turn_ticks[i], i == (int)opt_turn ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
-		}
-		if (turn_rows[i]) {
-			lv_obj_set_style_bg_opa(turn_rows[i], i == (int)opt_turn ? LV_OPA_20 : LV_OPA_TRANSP, 0);
-		}
-	}
 }
 
 static void turn_cb(lv_event_t *e) {
 	turn_mode_t want = (turn_mode_t)(intptr_t)lv_event_get_user_data(e);
-	if (want == opt_turn) {
+	if (want == opt_turn || pivothead_swiped()) {
 		return;
 	}
 	bool was_list = turn_mode() == TURN_VERTICAL;
@@ -2363,7 +2356,7 @@ static void turn_cb(lv_event_t *e) {
 
 	config_store_set_int(config_ebook_store(), "ebook", "turn", (int)opt_turn);
 	config_store_save(config_ebook_store());
-	turn_refresh();
+	choices_refresh(turn_pills, opt_turn);
 
 	// Whatever the slide was doing, it is not doing it any more.
 	lv_anim_delete(page_box, NULL);
@@ -2397,197 +2390,78 @@ static void turn_cb(lv_event_t *e) {
 	show_page();
 }
 
-// One way of turning a page: the icon, its name beside it, and a tick on the
-// right for the one in use.
-static void turn_row(lv_obj_t *parent, int index, const lv_image_dsc_t *icon, const char *tag) {
-	lv_obj_t *row = lv_btn_create(parent);
-	lv_obj_set_width(row, lv_pct(100));
-	lv_obj_set_height(row, 76);
-	lv_obj_add_style(row, &theme_style_card_pressed, LV_STATE_PRESSED);
-	lv_obj_set_style_bg_color(row, theme()->accent, 0);
-	lv_obj_set_style_radius(row, 0, 0);
-	lv_obj_set_style_border_width(row, 0, 0);
-	lv_obj_set_style_shadow_width(row, 0, 0);
-	lv_obj_set_style_pad_hor(row, 16, 0);
-	lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
-	lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-	lv_obj_set_style_pad_column(row, 14, 0);
-	lv_obj_add_event_cb(row, turn_cb, LV_EVENT_CLICKED, (void *)(intptr_t)index);
-
-	lv_obj_t *glyph = lv_image_create(row);
-	lv_image_set_src(glyph, icon);
-	lv_obj_set_style_image_recolor(glyph, theme()->text_primary, 0);
-	lv_obj_set_style_image_recolor_opa(glyph, LV_OPA_COVER, 0);
-
-	lv_obj_t *name = lv_label_create(row);
-	lv_label_set_text(name, tr(tag));
-	lv_obj_add_style(name, &theme_style_text, 0);
-	lv_obj_set_style_text_font(name, &font_ui_22, 0);
-	lv_obj_set_flex_grow(name, 1);
-
-	lv_obj_t *tick = lv_image_create(row);
-	lv_image_set_src(tick, &icon_check);
-	lv_obj_set_style_image_recolor(tick, theme()->accent, 0);
-	lv_obj_set_style_image_recolor_opa(tick, LV_OPA_COVER, 0);
-
-	turn_rows[index] = row;
-	turn_ticks[index] = tick;
+static lv_obj_t *choice(lv_obj_t *pills, const char *tag, int value, lv_event_cb_t cb) {
+	lv_obj_t *pill = settingsrow_pill(pills, tag, value, cb);
+	lv_obj_set_event_bubble(pill, true); // as the steppers
+	return pill;
 }
 
 static void build_theme(void) {
 	lv_obj_t *pills = NULL;
 	settingsrow_pills(menu_body, "ebookreader_reading_theme", &pills);
-	theme_pills[0] = settingsrow_pill(pills, "ebookreader_theme_paper", THEME_LIGHT, theme_cb);
-	theme_pills[1] = settingsrow_pill(pills, "ebookreader_theme_sepia", THEME_SEPIA, theme_cb);
-	theme_pills[2] = settingsrow_pill(pills, "ebookreader_theme_night", THEME_DARK, theme_cb);
-	theme_refresh();
+	theme_pills[0] = choice(pills, "ebookreader_theme_paper", THEME_LIGHT, theme_cb);
+	theme_pills[1] = choice(pills, "ebookreader_theme_sepia", THEME_SEPIA, theme_cb);
+	theme_pills[2] = choice(pills, "ebookreader_theme_night", THEME_DARK, theme_cb);
+	choices_refresh(theme_pills, opt_theme);
 
-	lv_obj_t *heading = lv_label_create(menu_body);
-	settingsrow_set_name(heading, "ebookreader_page_turn");
-	lv_obj_add_style(heading, &theme_style_text, 0);
-	lv_obj_set_style_text_font(heading, fonts_metro_row(), 0);
-	lv_obj_set_style_margin_top(heading, 10, 0);
-
-	turn_row(menu_body, TURN_INSTANT, &icon_ebook_turn_fast, "ebookreader_turn_instant");
-	turn_row(menu_body, TURN_SLIDE, &icon_ebook_turn_slide, "ebookreader_turn_slide");
-	turn_row(menu_body, TURN_VERTICAL, &icon_ebook_turn_vertical, "ebookreader_turn_vertical");
-	turn_refresh();
+	settingsrow_pills(menu_body, "ebookreader_page_turn", &pills);
+	turn_pills[0] = choice(pills, "ebookreader_turn_instant", TURN_INSTANT, turn_cb);
+	turn_pills[1] = choice(pills, "ebookreader_turn_slide", TURN_SLIDE, turn_cb);
+	turn_pills[2] = choice(pills, "ebookreader_turn_vertical", TURN_VERTICAL, turn_cb);
+	choices_refresh(turn_pills, opt_turn);
 }
 
 // ---------------------------------------------------------------------------
 // building the menu
 // ---------------------------------------------------------------------------
 
-// One of the three things on the bar: the icon above, its name under it.
-static void bar_button(lv_obj_t *parent, const lv_image_dsc_t *icon, const char *tag, section_t which) {
-	lv_obj_t *btn = lv_btn_create(parent);
-	lv_obj_set_size(btn, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-	lv_obj_set_flex_grow(btn, 1);
-	lv_obj_set_style_bg_opa(btn, LV_OPA_TRANSP, 0);
-	lv_obj_add_style(btn, &theme_style_card_pressed, LV_STATE_PRESSED);
-	lv_obj_set_style_radius(btn, 0, 0);
-	lv_obj_set_style_border_width(btn, 0, 0);
-	lv_obj_set_style_shadow_width(btn, 0, 0);
-	lv_obj_set_style_pad_ver(btn, 14, 0);
-	lv_obj_set_flex_flow(btn, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_flex_align(btn, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-	lv_obj_set_style_pad_row(btn, 8, 0);
-	lv_obj_add_event_cb(btn, section_open, LV_EVENT_CLICKED, (void *)(intptr_t)which);
-
-	lv_obj_t *glyph = lv_image_create(btn);
-	lv_image_set_src(glyph, icon);
-	lv_obj_set_style_image_recolor(glyph, theme()->text_primary, 0);
-	lv_obj_set_style_image_recolor_opa(glyph, LV_OPA_COVER, 0);
-	remember_glyph(glyph);
-
-	lv_obj_t *name = lv_label_create(btn);
-	settingsrow_set_name(name, tag);
-	lv_obj_add_style(name, &theme_style_text, 0);
-	lv_obj_set_style_text_font(name, fonts_metro_line(), 0);
-}
-
 static void build_menu(gui_config_t *cfg) {
 	// The same veil the pop-overs put over a page, for the same reason: what is
 	// underneath stays visible and every tap that misses the menu closes it.
 	menu_veil = lv_obj_create(ebookreader_screen);
-	lv_obj_remove_style_all(menu_veil);
-	lv_obj_set_size(menu_veil, cfg->screen_width, cfg->screen_height);
-	lv_obj_set_style_bg_color(menu_veil, lv_color_black(), 0);
-	lv_obj_set_style_bg_opa(menu_veil, LV_OPA_60, 0);
-	lv_obj_set_clickable(menu_veil, true);
-	lv_obj_set_scrollable(menu_veil, false);
+	dialog_veil(menu_veil);
 	lv_obj_add_event_cb(menu_veil, menu_veil_cb, LV_EVENT_CLICKED, NULL);
-	lv_obj_set_hidden(menu_veil, true);
 
-	// --- the bar along the bottom
-	menu_bar = lv_obj_create(menu_veil);
-	lv_obj_add_style(menu_bar, &theme_style_panel, 0);
-	lv_obj_set_size(menu_bar, cfg->screen_width, LV_SIZE_CONTENT);
-	lv_obj_align(menu_bar, LV_ALIGN_BOTTOM_MID, 0, 0);
-	lv_obj_set_style_radius(menu_bar, 0, 0);
-	lv_obj_set_style_border_width(menu_bar, 0, 0);
-	lv_obj_set_style_shadow_width(menu_bar, 0, 0);
-	lv_obj_set_style_pad_all(menu_bar, 10, 0);
-	lv_obj_set_flex_flow(menu_bar, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_style_pad_row(menu_bar, 8, 0);
-	lv_obj_set_scrollable(menu_bar, false);
+	lv_obj_t *band = lv_obj_create(menu_veil);
+	lv_obj_remove_style_all(band);
+	lv_obj_add_style(band, &theme_style_screen, 0);
+	lv_obj_set_size(band, cfg->screen_width, cfg->screen_height - BAND_TOP);
+	lv_obj_set_pos(band, 0, BAND_TOP);
+	lv_obj_set_scrollable(band, false);
 
-	lv_obj_t *icons = lv_obj_create(menu_bar);
-	lv_obj_remove_style_all(icons);
-	lv_obj_set_size(icons, lv_pct(100), LV_SIZE_CONTENT);
-	lv_obj_set_flex_flow(icons, LV_FLEX_FLOW_ROW);
-	lv_obj_set_scrollable(icons, false);
-	bar_button(icons, &icon_ebook_chapter, "chapters", SECTION_CHAPTERS);
-	bar_button(icons, &icon_ebook_font, "ebookreader_font_settings", SECTION_FONT);
-	bar_button(icons, &icon_ebook_theme, "ebookreader_book_theme", SECTION_THEME);
+	lv_obj_t *words = menu_words.strip = lv_obj_create(band);
+	lv_obj_remove_style_all(words);
+	lv_obj_set_size(words, lv_pct(100), BAND_WORDS_HEIGHT);
+	lv_obj_set_flex_flow(words, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(words, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_style_pad_left(words, SETTINGSROW_LEFT, 0);
+	lv_obj_set_style_pad_top(words, 8, 0);
+	lv_obj_set_style_pad_column(words, 24, 0);
+	lv_obj_set_scroll_dir(words, LV_DIR_HOR);
+	for (int i = 0; i < SECTION_COUNT; i++) {
+		pivothead_add_word(&menu_words, word_clicked_cb, (void *)(intptr_t)i);
+		lv_obj_set_style_text_font(lv_obj_get_child(words, i), fonts_metro_row(), 0); // not the size of a page's
+	}
 
-	// Under the three, separated: leaving is not a fourth thing to look at
-	// while reading, but it has to be somewhere and this is the only panel the
-	// reader has.
-	dialog_button(menu_bar, "ebookreader_close_the_book", false, close_book_cb, NULL);
-
-	// --- the card each of the three opens
-	menu_card = lv_obj_create(menu_veil);
-	// The background of a page and not of a panel, because what goes inside are
-	// setting rows, and a setting row is drawn as a card. Every other page in the player has that same relationship --
-	// cards on the page colour -- so this is the shape, not a workaround.
-	lv_obj_add_style(menu_card, &theme_style_screen, 0);
-	lv_obj_set_size(menu_card, cfg->screen_width, cfg->screen_height * 3 / 4);
-	lv_obj_center(menu_card);
-	lv_obj_set_style_radius(menu_card, 0, 0);
-	lv_obj_set_style_border_width(menu_card, 0, 0);
-	lv_obj_set_style_shadow_width(menu_card, 0, 0);
-	lv_obj_set_style_pad_all(menu_card, 12, 0);
-	lv_obj_set_style_pad_hor(menu_card, SETTINGSROW_LEFT, 0);
-	lv_obj_set_flex_flow(menu_card, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_style_pad_row(menu_card, 10, 0);
-	// Only the body scrolls. Left scrollable the card scrolls too, and the
-	// heading -- which carries the way back to the bar -- slides off the top.
-	lv_obj_set_scrollable(menu_card, false);
-	lv_obj_set_hidden(menu_card, true);
-
-	lv_obj_t *header = lv_obj_create(menu_card);
-	lv_obj_remove_style_all(header);
-	lv_obj_set_size(header, lv_pct(100), LV_SIZE_CONTENT);
-	lv_obj_set_flex_flow(header, LV_FLEX_FLOW_ROW);
-	lv_obj_set_flex_align(header, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-	lv_obj_set_style_pad_column(header, 10, 0);
-	lv_obj_set_scrollable(header, false);
-
-	lv_obj_t *back = lv_btn_create(header);
-	lv_obj_set_size(back, 56, 56);
-	lv_obj_set_style_bg_opa(back, LV_OPA_TRANSP, 0);
-	lv_obj_add_style(back, &theme_style_card_pressed, LV_STATE_PRESSED);
-	lv_obj_set_style_radius(back, LV_RADIUS_CIRCLE, 0);
-	lv_obj_set_style_border_width(back, 0, 0);
-	lv_obj_set_style_shadow_width(back, 0, 0);
-	lv_obj_add_event_cb(back, section_back_cb, LV_EVENT_CLICKED, NULL);
-
-	lv_obj_t *chev = lv_image_create(back);
-	lv_image_set_src(chev, &icon_chevron_left);
-	lv_obj_center(chev);
-	lv_obj_set_style_image_recolor(chev, theme()->text_primary, 0);
-	lv_obj_set_style_image_recolor_opa(chev, LV_OPA_COVER, 0);
-	remember_glyph(chev);
-
-	menu_heading = lv_label_create(header);
-	lv_label_set_text(menu_heading, "");
-	lv_obj_add_style(menu_heading, &theme_style_text, 0);
-	lv_obj_set_style_text_font(menu_heading, fonts_metro_row(), 0);
-
-	menu_body = lv_obj_create(menu_card);
-	lv_obj_remove_style_all(menu_body);
-	// Whatever the heading leaves, not the whole card: a full height here is a
-	// body taller than the room it sits in, which is what makes a card scroll
-	// when only its list should.
-	lv_obj_set_width(menu_body, lv_pct(100));
-	lv_obj_set_flex_grow(menu_body, 1);
+	menu_body = lv_obj_create(band);
+	lv_obj_set_size(menu_body, lv_pct(100), BAND_BODY_HEIGHT);
+	lv_obj_set_pos(menu_body, 0, BAND_WORDS_HEIGHT + 10);
+	lv_obj_set_style_bg_opa(menu_body, 0, 0);
+	lv_obj_set_style_border_width(menu_body, 0, 0);
+	lv_obj_set_style_radius(menu_body, 0, 0);
+	lv_obj_set_style_pad_hor(menu_body, SETTINGSROW_LEFT, 0);
+	lv_obj_set_style_pad_ver(menu_body, 0, 0);
+	lv_obj_set_style_pad_row(menu_body, 0, 0);
 	lv_obj_set_flex_flow(menu_body, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_style_pad_row(menu_body, 8, 0);
-	lv_obj_set_style_pad_right(menu_body, 6, 0);
-	// The rest of a long chapter list arrives as it is scrolled to; the handler
-	// leaves every other section alone.
-	lv_obj_add_event_cb(menu_body, chapters_scrolled_cb, LV_EVENT_SCROLL, NULL);
+	lv_obj_set_scroll_dir(menu_body, LV_DIR_VER);
+	lv_obj_add_event_cb(menu_body, menu_scrolled_cb, LV_EVENT_SCROLL, NULL);
+	pivothead_swipe(menu_body, section_turn);
+
+	// Leaving is not a fourth thing to look at while reading, but it has to be
+	// somewhere and this is the only panel the reader has.
+	lv_obj_t *leave = dialog_button(band, "ebookreader_close_the_book", false, close_book_cb, NULL);
+	lv_obj_set_width(leave, (int32_t)cfg->screen_width - 2 * SETTINGSROW_LEFT);
+	lv_obj_set_pos(leave, SETTINGSROW_LEFT, BAND_BUTTON_TOP);
 }
 
 // The page of a book wants the whole panel: the clock and the battery are
@@ -2623,8 +2497,7 @@ static void reader_unloaded_cb(lv_event_t *e) {
 		stepper_values[i] = NULL;
 	}
 	theme_pills[0] = theme_pills[1] = theme_pills[2] = NULL;
-	turn_rows[0] = turn_rows[1] = turn_rows[2] = NULL;
-	turn_ticks[0] = turn_ticks[1] = turn_ticks[2] = NULL;
+	turn_pills[0] = turn_pills[1] = turn_pills[2] = NULL;
 	ebookfonts_close();
 	if (book) {
 		position_save();
@@ -2784,7 +2657,6 @@ void ebookreader_init(gui_config_t *cfg) {
 	// No switcher_attach_back_gesture() here, deliberately: the swipe-back and
 	// the page turn are the same gesture, and the page turn is the one a reader
 	// makes a thousand times an hour. Leaving is close_book_cb().
-	theme_register_refresh(menu_theme_refresh);
 
 	lv_obj_add_event_cb(ebookreader_screen, reader_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
 	lv_obj_add_event_cb(ebookreader_screen, reader_unloaded_cb, LV_EVENT_SCREEN_UNLOADED, NULL);
