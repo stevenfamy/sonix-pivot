@@ -256,10 +256,8 @@ from the microSD card:
 4. It says "Upgrading...", then "Succeeded", and reboots by itself.
 
 > [!Important]
-> **Via internet** still checks the Sonix Visualiser releases
-> (`josephmalam/sonix-visualiser`, `DEFAULT_REPO` in
-> `sonix-player/src/system/device/ota.c`), so it would replace Sonix Pivot
-> with Joseph's build. Update from the SD card.
+> **Via internet** looks for releases of this repository (`ota-repo` in
+> `system-info.json`). There are none yet, so for now update from the card.
 
 > **Going back to the stock firmware:** flash the original firmware from
 > HiBy's website the same way.

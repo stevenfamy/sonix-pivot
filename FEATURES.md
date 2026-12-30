@@ -211,7 +211,7 @@ This is everything Sonix Pivot can do today, on the **HiBy R1**.
 
 - **Date and time** - automatic over Wi-Fi (the time zone is found by itself) or set by hand on wheels, with 24-hour or AM/PM clock and daylight saving time.
 - **Languages** - English, Italiano, Deutsch, Español, Français, Nederlands, Polski, Português BR, Čeština, Russian, Chinese and Japanese. Titles in Korean, Thai and Arabic are shown too.
-- **Firmware update** - from a `.upt` file on the card. **Via internet** still looks at the Sonix Visualiser releases, so it would replace Sonix Pivot: don't use it.
+- **Firmware update** - from a `.upt` file on the card. **Via internet** looks for Sonix Pivot releases; there are none yet.
 - **About** - device, serial number, card space and version.
 - **Factory reset** - settings, Wi-Fi networks and Bluetooth devices are erased. The music on the card is not touched.
 - **Developer options** - tap "Build number" five times in About: ADB, log to the microSD, database log, Bluetooth log, and running processes and memory.

@@ -20,7 +20,7 @@
 #include "src/system/net/http.h"
 #include "src/system/net/wifi.h"
 
-#define DEFAULT_REPO "josephmalam/sonix-visualiser"
+#define DEFAULT_REPO "stevenfamy/sonix-pivot"
 
 // The API's own media type and version, as GitHub asks every client to send.
 #define API_HEADERS                                                                                                    \
