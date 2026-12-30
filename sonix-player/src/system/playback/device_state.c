@@ -214,7 +214,6 @@ void device_state_get_playback(device_state_t *out) {
 	// status does not know about -- so the live source is asked first and
 	// answers for the whole now-playing picture when it is on.
 	out->live = false;
-	out->live_cover[0] = '\0';
 
 	if (radio_is_active()) {
 		radio_now_t now;
@@ -230,7 +229,6 @@ void device_state_get_playback(device_state_t *out) {
 		out->progress_total_secs = 0;
 		out->stream_sample_rate = now.sample_rate;
 		out->stream_channels = now.channels;
-		snprintf(out->live_cover, sizeof(out->live_cover), "%s", now.cover_path);
 
 		memset(&out->metadata, 0, sizeof(out->metadata));
 		snprintf(out->metadata.title, sizeof(out->metadata.title), "%s", now.station);

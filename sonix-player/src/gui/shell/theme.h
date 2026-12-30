@@ -11,7 +11,6 @@ typedef struct {
 	lv_color_t surface;		   // list rows, cards
 	lv_color_t surface_pressed; // the same, while a finger is on it
 	lv_color_t panel;		   // status bar and the player's control block
-	lv_color_t cover_bg;	   // behind the artwork, when a track has none
 	lv_color_t text_primary;
 	lv_color_t text_secondary;
 	lv_color_t accent;		   // the blue used for active things

@@ -28,7 +28,6 @@ static theme_palette_t palette = {
 	.surface = LV_COLOR_MAKE(33, 33, 33),
 	.surface_pressed = LV_COLOR_MAKE(49, 49, 49),
 	.panel = LV_COLOR_MAKE(0, 0, 0),
-	.cover_bg = LV_COLOR_MAKE(24, 24, 24),
 	.text_primary = LV_COLOR_MAKE(255, 255, 255),
 	.text_secondary = LV_COLOR_MAKE(153, 153, 153),
 	.accent = LV_COLOR_MAKE(53, 132, 228),

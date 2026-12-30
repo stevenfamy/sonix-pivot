@@ -41,7 +41,7 @@ with Microsoft or HiBy.
   - **more**: its first apps, audiobooks among them. Which words stand on Home is
     set with the arrows button in More
 - The playing album's art sits in a strip on the left of Home; tap it to open
-  Now Playing.
+  Now Playing. A radio station has a small globe there, turned to where it is.
 - **music** opens straight into the list you used last, with the
   sections as large words across the top: tap one to switch. They follow the
   order and visibility of your Music tiles, and **settings** is the last word.
@@ -95,8 +95,8 @@ with Microsoft or HiBy.
 - **Lock screen**, also after funeOS (Settings > Screen > Screensaver): a large
   clock over a photo of the artist, with the cover, title, artist and album at
   the bottom and, for songs with timed lyrics, the line being sung. Without a
-  photo the cover fills the screen; your own pictures work too. Swipe up to
-  unlock.
+  photo the cover fills the screen; your own pictures work too. A radio station
+  has its name and the globe there. Swipe up to unlock.
 - **Quick panel** (pull down from the status bar), also after funeOS:
   the buttons chosen in Settings > Control centre as flat square tiles over the
   dimmed page, all of them at once. White is on, grey is off; tap to switch,
@@ -130,7 +130,9 @@ with Microsoft or HiBy.
   - **Details** has two words: song, for the tags, and file, for the format,
     size and place.
 
-  The radio keeps its globe.
+  A radio station has the same controls over a page of its own: its name in large
+  words, what is on, where it is, and the world rising over the bottom edge, turned
+  to it and lit by the sun of the moment. Drag it round, or tap it for the controls.
 - Fixes picked from upstream Sonix Player: the audiobook "PART" tag, up to 64
   MP4 freeform tags, the firmware partition size check, OTA and storage
   checks while the card is shared with a computer, the Vancouver time zone,
@@ -284,7 +286,7 @@ covers cache hits, artwork changes, and interrupted preparation.
 
 <table>
   <tr>
-    <td align="center"><img src="docs/screenshots/radio-globe.png" width="180" alt="Live radio with Russia highlighted on the globe"></td>
+    <td align="center"><img src="docs/screenshots/radio-globe.png" width="180" alt="A radio station playing, over a globe turned to Jakarta"></td>
     <td align="center"><img src="docs/screenshots/podcast-episodes.png" width="180" alt="Podcast episode list with a resume listening button"></td>
     <td align="center"><img src="docs/screenshots/podcast-playing.png" width="180" alt="Podcast Now Playing with ten-second back and thirty-second forward controls"></td>
   </tr>

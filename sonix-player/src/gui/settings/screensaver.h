@@ -8,7 +8,8 @@
 // The lock screen, after funeOS: what the panel shows when it lights back up.
 // The time in large figures over a photo of the artist, or the cover, or a
 // picture from the card; and at the bottom the cover, the title, the artist, the
-// album and the line being sung. A swipe up takes it away.
+// album and the line being sung. For a station, its name
+// and the world turned to where it is (radio_globe.h). A swipe up takes it away.
 //
 // The picture is made while the panel is dark, so a wake stays instant.
 void screensaver_init(gui_config_t *cfg);

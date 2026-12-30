@@ -15,6 +15,7 @@
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/shell/scrolltext.h"
 #include "src/gui/shell/theme.h"
+#include "src/gui/streaming/radio_globe.h"
 #include "src/system/device/clock.h"
 #include "src/system/core/config.h"
 #include "src/system/playback/device_state.h"
@@ -32,6 +33,7 @@
 #define COVER_PX 132
 #define EDGE 20
 #define LYRIC_MS 250
+#define HORIZON_TOP 136 // under the clock
 
 static lv_obj_t *saver;		  // the whole thing, full screen on the top layer
 static lv_obj_t *back_img;	  // the picture, filling the screen
@@ -43,6 +45,7 @@ static lv_obj_t *artist_label;
 static lv_obj_t *album_label;
 static lv_obj_t *lyric_label;
 static lv_obj_t *clock_label;
+static radio_horizon_t *horizon; // a station, instead of the box
 static lv_timer_t *clock_timer;
 static lv_timer_t *lyric_timer; // only while the screen is lit
 
@@ -251,6 +254,19 @@ static char shown_file[512];
 
 static void refresh_content(void);
 
+// A station has the world to show. Not over a picture from the card, which has
+// the screen to itself: there it is in the box, like a track.
+static bool refresh_station(const device_state_t *state) {
+	bool shown = state->live && !image_pic.pixels;
+	if (shown) {
+		radio_horizon_show(horizon, state);
+		radio_horizon_tick(horizon, true);
+	} else {
+		radio_horizon_hide(horizon);
+	}
+	return shown;
+}
+
 // Runs while the screensaver is up. The clock is the obvious reason, but the
 // important one is the track: the player frees its artwork at every track
 // change and calls screensaver_release_artwork(), which blanks the picture, so
@@ -275,6 +291,7 @@ static void clock_timer_cb(lv_timer_t *timer) {
 		refresh_content(); // refreshes the clock on its way through
 		return;
 	}
+	refresh_station(&state);
 
 	refresh_clock();
 }
@@ -338,7 +355,7 @@ static void refresh_content(void) {
 	scrolltext_set(title_label, title);
 	scrolltext_set(artist_label, artist);
 	scrolltext_set(album_label, state.live ? "" : state.metadata.album);
-	lv_obj_set_hidden(playing_box, !state.live && !state.current_file[0]);
+	lv_obj_set_hidden(playing_box, refresh_station(&state) || (!state.live && !state.current_file[0]));
 
 	lv_image_set_src(cover_img, shown_cover);
 	lv_obj_set_hidden(cover_img, !shown_cover);
@@ -394,6 +411,7 @@ static void finish_hide(void) {
 	// is exactly when that memory is worth having back.
 	lv_image_set_src(cover_img, NULL);
 	shown_cover = NULL;
+	radio_horizon_hide(horizon);
 	back_drop();
 	drop_image();
 	// The one being prepared goes too. It is another megabyte, the device is in
@@ -640,6 +658,8 @@ void screensaver_init(gui_config_t *cfg) {
 	lv_obj_set_style_max_height(lyric_label, 2 * lv_font_get_line_height(&font_ui_28), 0);
 	lv_obj_align(lyric_label, LV_ALIGN_BOTTOM_LEFT, EDGE, -(EDGE + COVER_PX + 18));
 	lv_label_set_text(lyric_label, "");
+
+	horizon = radio_horizon_create(saver, screen_w, screen_h, HORIZON_TOP, NULL);
 
 	clock_label = clocklabel_create(saver, fonts_metro_clock(), FONTS_METRO_CLOCK_PX, fonts_metro_row(), 32);
 	lv_obj_set_style_text_color(clock_label, lv_color_white(), 0);

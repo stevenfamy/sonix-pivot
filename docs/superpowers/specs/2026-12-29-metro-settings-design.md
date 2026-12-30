@@ -153,3 +153,19 @@ as a word of Podcasts over a block above every list.
   faster than it comes.
 - The page to import podcasts from a file still has its old rows.
 - The pictures nothing else used are out of the firmware.
+
+## A station playing
+
+The radio's Now Playing, Home and the lock screen; picked as "horizon" over a page like
+a song's and one with the whole globe in the middle.
+
+- Name, song, "place · live · format", and under them the top of a large globe coming up
+  over the bottom edge. The format is left out where the line would scroll for it.
+- One page with a song's: a station hides the sleeve, bar, clocks and songs to come, and
+  the controls are the same ones. The red badge, the white disc and the grey block are gone.
+- The station's logo is gone, and it is no longer downloaded: a station starts without
+  waiting for it.
+- The country or the pin stays amber: in the accent's blue it was lost in the sea.
+- Home has a small globe where a song has its cover, and a tap on it opens the player.
+- The lock screen has the same globe under the clock. A picture from the card stays.
+- Only the part of the globe that shows is drawn. The night side is lighter than it was.

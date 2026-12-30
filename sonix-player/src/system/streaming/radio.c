@@ -19,7 +19,6 @@
 #include "src/system/audio/eq.h"
 #include "src/system/core/config.h"
 #include "src/system/decode/aacdec.h"
-#include "src/system/image/webp_signature.h"
 #include "src/system/net/hls.h"
 #include "src/system/net/http.h"
 #include "src/system/core/lang.h"
@@ -2055,104 +2054,6 @@ static void radio_buffer_prefill(radio_buffer_t *b, unsigned mine, int bytes, in
 	printf("radio: %d KB buffered before the first frame\n", level / 1024);
 }
 
-static bool is_png(const unsigned char *b, size_t len) {
-	return len >= 8 && b[0] == 0x89 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G';
-}
-
-// The biggest picture inside a Windows icon that is a PNG, which is how icons
-// of any size have been made for years; the older bitmap kind is not drawn.
-// False when there is none.
-static bool ico_png(const unsigned char *b, size_t len, size_t *at, size_t *size) {
-	if (len < 6 || b[0] != 0 || b[1] != 0 || b[2] != 1 || b[3] != 0) {
-		return false;
-	}
-	int count = b[4] | (b[5] << 8);
-	size_t best = 0;
-	for (int i = 0; i < count && 6 + (size_t)(i + 1) * 16 <= len; i++) {
-		const unsigned char *e = b + 6 + (size_t)i * 16;
-		size_t bytes = (size_t)e[8] | ((size_t)e[9] << 8) | ((size_t)e[10] << 16) | ((size_t)e[11] << 24);
-		size_t offset = (size_t)e[12] | ((size_t)e[13] << 8) | ((size_t)e[14] << 16) | ((size_t)e[15] << 24);
-		if (offset < len && bytes <= len - offset && bytes > best && is_png(b + offset, bytes)) {
-			best = bytes;
-			*at = offset;
-			*size = bytes;
-		}
-	}
-	return best > 0;
-}
-
-// The icon of the station before, deleted when the next one's comes in. Under
-// now_lock.
-static char favicon_file[64];
-
-// Pulls the station's icon down so the player has something to show. Best
-// effort in every sense: no icon, an icon that is not an image, a server that
-// does not answer -- all of them just mean the radio placeholder stays up.
-//
-// Over HTTPS as well as HTTP, which is how most of the directory's icons are
-// served now: the same connection code as the stations' own, so wherever a
-// station on HTTPS plays, its icon comes.
-static void fetch_favicon(const char *url) {
-	bool secure = url && strncasecmp(url, "https://", 8) == 0;
-	if (!url || (!secure && strncasecmp(url, "http://", 7) != 0) || (secure && !tls_available())) {
-		return;
-	}
-
-	char *body = NULL;
-	size_t len = 0;
-	if (!http_get(url, &body, &len, 2 * 1024 * 1024, 8) || len < 8) {
-		free(body);
-		return;
-	}
-
-	// The directory often points to URLs whose extensions differ from the
-	// actual image format. Name the cached file based on its bytes.
-	const unsigned char *b = (const unsigned char *)body;
-	const char *ext = NULL;
-	size_t at = 0, size = len;
-	if (is_png(b, len)) {
-		ext = ".png";
-	} else if (image_is_webp(b, len)) {
-		ext = ".webp";
-	} else if (b[0] == 0xFF && b[1] == 0xD8) {
-		ext = ".jpg";
-	} else if (memcmp(b, "GIF8", 4) == 0) {
-		ext = ".gif";
-	} else if (ico_png(b, len, &at, &size)) {
-		ext = ".png";
-	} else {
-		free(body);
-		return; // not something the cover decoder can read
-	}
-
-	// One name per icon, from its address: the player compares the path to
-	// tell a new picture from the one it is showing, and two stations with
-	// the same kind of icon must not look like the same picture to it.
-	uint32_t hash = 2166136261u;
-	for (const char *p = url; *p; p++) {
-		hash = (hash ^ (uint8_t)*p) * 16777619u;
-	}
-	char path[64];
-	snprintf(path, sizeof(path), "/tmp/sonix-radio-cover-%08x%s", (unsigned)hash, ext);
-
-	FILE *f = fopen(path, "wb");
-	if (f) {
-		bool ok = fwrite(body + at, 1, size, f) == size;
-		ok = fclose(f) == 0 && ok;
-		if (ok) {
-			pthread_mutex_lock(&now_lock);
-			if (favicon_file[0] && strcmp(favicon_file, path) != 0) {
-				unlink(favicon_file);
-			}
-			snprintf(favicon_file, sizeof(favicon_file), "%s", path);
-			snprintf(now_state.cover_path, sizeof(now_state.cover_path), "%s", path);
-			now_touch();
-			pthread_mutex_unlock(&now_lock);
-		}
-	}
-	free(body);
-}
-
 // How much undecoded data must be sitting in the buffer before a frame is
 // handed to the decoder.
 //
@@ -3143,18 +3044,11 @@ static void *play_main(void *arg) {
 	// NOT background: this thread feeds the DAC, and starving it is a dropout.
 
 	char url[RADIO_URL_MAX];
-	char favicon[RADIO_URL_MAX];
 	char uuid[40];
 	pthread_mutex_lock(&now_lock);
 	snprintf(url, sizeof(url), "%s", now_station.url);
-	snprintf(favicon, sizeof(favicon), "%s", now_station.favicon);
 	snprintf(uuid, sizeof(uuid), "%s", now_station.uuid);
 	pthread_mutex_unlock(&now_lock);
-
-	// The icon first and on this thread: it is one small download, and having
-	// it before the audio starts means the player opens with the artwork
-	// already there rather than popping it in a second later.
-	fetch_favicon(favicon);
 
 	// The directory asks to be told when a station is started -- it is how the
 	// popularity ordering everybody browses by gets its numbers.

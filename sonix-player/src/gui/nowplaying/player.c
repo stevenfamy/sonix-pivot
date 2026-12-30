@@ -63,22 +63,12 @@
 
 lv_obj_t *player_screen;
 
-static lv_obj_t *player_menu;
 static lv_obj_t *play_btn;
 static lv_obj_t *play_btn_icon;
 static lv_obj_t *song_title_label;
 static lv_obj_t *song_artist_label;
-static lv_obj_t *format_label; // e.g. "16/44.1 FLAC", placed by the current layout
+static lv_obj_t *format_label; // e.g. "16/44.1 FLAC"
 static lv_obj_t *fav_btn_obj;  // the button it sits on, hidden on a book
-static lv_obj_t *controls_row; // the radio page's transport
-static lv_obj_t *radio_favicon_box, *radio_favicon;
-static cover_image_t radio_favicon_pixels;
-static char radio_favicon_path[256];
-static bool radio_favicon_pending;
-
-#define RADIO_FAVICON_SIZE 52
-
-static lv_obj_t *fav_btn_icon; // the star above it
 static lv_obj_t *zune_shuffle; // the Metro page's: shuffling has a button of its own there
 
 static void update_fav_button(void);
@@ -95,7 +85,6 @@ static void zune_next_sync(void);
 // The colour the chrome on this page is drawn in: the theme's accent, or the
 // sleeve's own when the setting asks for it.
 static lv_color_t chrome_accent(void);
-static lv_color_t play_glyph_color(void);
 static lv_obj_t *progress_slider;
 static lv_obj_t *elapsed_label; // start of the track, under the left end of the bar
 static lv_obj_t *remaining_label; // end of the track, under the right end
@@ -170,19 +159,6 @@ static void smooth_timer_sync(void) {
 
 static int polls_since_stop = POLLS_FAST_AFTER_STOP;
 
-// Height the controls block needs for its two lines of text, the bar, the
-// clocks and the buttons. Only used as a floor on screens too short to fit a
-// full-width square cover on top of it.
-#define PLAYER_MENU_MIN_HEIGHT 210
-
-// The controls block as the R3 Pro II has it, 720 - 480. A taller panel (the
-// R1's 800) spreads what it has over the rows rather than leaving it empty
-// above and below them: a fifth to each end and a fifth to each of the three
-// gaps between the four rows.
-#define PLAYER_MENU_REF_HEIGHT 240
-#define PLAYER_MENU_PAD_VER 10
-#define PLAYER_MENU_GAP 12
-
 // Album art: an image on top of a placeholder panel. The panel is always
 // there, so the layout doesn't jump between a track that has a cover and one
 // that doesn't -- the image is simply hidden in the latter case.
@@ -200,19 +176,11 @@ static lv_obj_t *more_btn_obj;
 static lv_obj_t *more_btn_icon; // ellipsis on a track, chapters on a book
 static lv_obj_t *repeat_btn_obj;
 static lv_obj_t *speed_btn_obj;	 // stands in the repeat button's place on a book
-static lv_obj_t *song_info_row;
 static lv_obj_t *below_slider_obj; // the two clocks under the bar
-static lv_obj_t *live_spacer;		// their height on the radio page
-// How far the four source marks keep from the corner of the artwork they
-// share. One number, because they replace each other in that corner and a
-// difference between them would read as the mark jumping.
-#define BADGE_INSET 14
-
-static lv_obj_t *live_badge;	   // live indicator, top right over the artwork
-static lv_obj_t *podcast_badge;	   // the podcast mark, in the same corner
+static lv_obj_t *podcast_badge;	   // the podcast mark, in the corner of the sleeve
+static radio_horizon_t *horizon;   // the station's page: its name, and the world
 static bool live_mode;
 static bool live_transport_hidden; // prev/next taken away on a stream
-static bool live_custom_nav;	   // on a station from a list, where they change station
 
 // Audiobook mode. A book is one long file, not a queue of songs: previous and
 // next have nothing to move to, and what a listener wants from those two
@@ -229,6 +197,7 @@ static bool podcast_mode;
 static bool audiobook_has_chapters;		 // whether the loaded book is marked up
 static int audiobook_skip_shown_back;	 // the two jump sizes the buttons are drawn
 static int audiobook_skip_shown_forward; // for, so changing the setting repaints
+static bool audiobook_shown_live;		 // and whether for a stream
 static bool audiobook_mode_valid;   // false until the first apply, so it paints once
 
 static cover_image_t current_cover;	   // the pixels zune_cover points at
@@ -238,19 +207,6 @@ static char staged_album_path[512];
 static cover_image_t preview_reflection;
 static lv_opa_t preview_opacity = LV_OPA_COVER;
 static cover_image_t current_backdrop; // blurred copy behind the whole screen
-static int cover_box_h;				   // of the panel with the globe
-
-// ---------------------------------------------------------------------------
-// The two pages
-//
-// A radio station has a globe and, under it, a block with its name, the star,
-// the format and the transport. Everything else -- tracks, books, episodes,
-// what a phone sends -- has the Zune page, further down.
-//
-// One set of widgets for what is on both, moved between parents: the title, the
-// star and the transport all have behaviour behind them, and a second copy of
-// each would be a second place for that behaviour to be wrong.
-// ---------------------------------------------------------------------------
 
 // The progress bar: a thin track, and a knob that is a white ring around a
 // smaller circle of the accent colour. The ring is a wide white border over an
@@ -261,9 +217,6 @@ static int cover_box_h;				   // of the panel with the globe
 #define PROGRESS_KNOB_RING 5
 #define PROGRESS_EXT_CLICK 16
 
-#define FAV_BTN_W 48
-#define FAV_BTN_H 44
-
 // What the sleeve's colour becomes as a mark: album_tone is stretched to full
 // strength (cover_tone_stretched), a light behind a record. The hue is kept and
 // the rest pinned, so that it reads over a dark blurred sleeve and every album
@@ -271,16 +224,10 @@ static int cover_box_h;				   // of the panel with the globe
 #define COVER_MARK_SAT 72 // per cent of the distance from grey kept
 #define COVER_MARK_LUMA 196 // and where it sits on 0..255
 
-// The Zune page is up, and not the radio's.
-static bool zune_on;
-
 static uint32_t album_tone; // the sleeve's colour, 0 when there is no sleeve
 // The setting that has the page wear the sleeve's colour as its accent.
 static bool cover_accent;
 
-static lv_obj_t *song_text_obj; // the title and artist, wherever they live now
-static lv_obj_t *song_side_obj; // the star and the format, likewise
-static void align_title_with_star(void);
 static int page_w, page_h; // the whole screen
 
 static double current_total_length = 0; // cached from the last device_state snapshot, so slider math works between polls
@@ -294,9 +241,7 @@ static char progress_label_text[32];
 static double view_start;
 static double view_length;
 
-// True while the controls sit on a loaded cover's dark backdrop. The play
-// button wears its white disc there (it has to stand out against artwork);
-// on the plain no-cover panel it is flat, like prev and next.
+// True while the page sits on a loaded cover's dark backdrop.
 static bool chrome_over_cover;
 
 // While a station connects, stop, previous and next are greyed out and do
@@ -324,59 +269,6 @@ static void apply_connecting(void) {
 	}
 }
 
-// Switches the transport between a track and a live stream. Cheap and
-// idempotent: called from every now-playing refresh, and does nothing at all
-// unless the mode actually changed.
-static void apply_live_mode(bool live) {
-	// Keep previous and next when the station belongs to a list.
-	bool custom_nav = live && radio_can_step();
-	bool transport_hidden = live && !custom_nav;
-
-	if (live == live_mode && transport_hidden == live_transport_hidden && custom_nav == live_custom_nav) {
-		return;
-	}
-	live_mode = live;
-	live_transport_hidden = transport_hidden;
-	live_custom_nav = custom_nav;
-
-	// A stream has no queue to look at, no length to scrub and no repeat mode
-	// that means anything: those are on the Zune page only. The space the list
-	// position would take is kept with a list, so the transport stays at the same
-	// height.
-	lv_obj_set_hidden(live_spacer, !custom_nav);
-
-	lv_obj_t *const transport[] = {prev_btn_obj, next_btn_obj};
-	for (size_t i = 0; i < sizeof(transport) / sizeof(transport[0]); i++) {
-		if (!transport[i]) {
-			continue;
-		}
-		if (transport_hidden) {
-			lv_obj_set_hidden(transport[i], true);
-		} else {
-			lv_obj_set_hidden(transport[i], false);
-		}
-	}
-
-	if (live_badge) {
-		if (live) {
-			lv_obj_set_hidden(live_badge, false);
-			lv_obj_move_foreground(live_badge);
-		} else {
-			lv_obj_set_hidden(live_badge, true);
-		}
-	}
-	// The marks share one corner and can never go there together: a live
-	// stream is not a podcast episode.
-	if (podcast_badge && live) {
-		lv_obj_set_hidden(podcast_badge, true);
-	}
-
-	if (!live) {
-		radio_globe_hide();
-		if (song_info_row) lv_obj_set_style_translate_y(song_info_row, 0, 0);
-	}
-}
-
 // Dresses the player for a book or for a track. Cheap and idempotent, like
 // apply_live_mode(): called from every now-playing refresh and from the poll,
 // and does nothing at all unless the answer changed.
@@ -399,9 +291,10 @@ static void apply_audiobook_mode(bool book, bool podcast) {
 
 	if (audiobook_mode_valid && book == audiobook_mode && podcast == podcast_mode &&
 		chapters == audiobook_has_chapters && back == audiobook_skip_shown_back &&
-		forward == audiobook_skip_shown_forward) {
+		forward == audiobook_skip_shown_forward && live_mode == audiobook_shown_live) {
 		return;
 	}
+	audiobook_shown_live = live_mode;
 	audiobook_mode = book;
 	podcast_mode = podcast;
 	audiobook_has_chapters = chapters;
@@ -410,13 +303,13 @@ static void apply_audiobook_mode(bool book, bool podcast) {
 	audiobook_mode_valid = true;
 
 	if (prev_icon) {
-		lv_image_set_src(prev_icon, !skips ? (zune_on ? &icon_ring_prev : &icon_skip_back)
+		lv_image_set_src(prev_icon, !skips ? &icon_ring_prev
 									: back == AUDIOBOOK_SKIP_HUGE ? &icon_prev_60
 									: back == AUDIOBOOK_SKIP_LONG ? &icon_prev_30
 																  : &icon_prev_10);
 	}
 	if (next_icon) {
-		lv_image_set_src(next_icon, !skips ? (zune_on ? &icon_ring_next : &icon_skip_forward)
+		lv_image_set_src(next_icon, !skips ? &icon_ring_next
 									: forward == AUDIOBOOK_SKIP_HUGE ? &icon_next_60
 									: forward == AUDIOBOOK_SKIP_LONG ? &icon_next_30
 																	 : &icon_next_10);
@@ -447,8 +340,8 @@ static void apply_audiobook_mode(bool book, bool podcast) {
 			lv_obj_set_hidden(fav_btn_obj, false);
 		}
 	}
-	if (repeat_btn_obj) lv_obj_set_hidden(repeat_btn_obj, book || podcast);
-	if (zune_shuffle) lv_obj_set_hidden(zune_shuffle, book || podcast);
+	if (repeat_btn_obj) lv_obj_set_hidden(repeat_btn_obj, book || podcast || live_mode);
+	if (zune_shuffle) lv_obj_set_hidden(zune_shuffle, book || podcast || live_mode);
 
 	if (speed_btn_obj) {
 		if (book || podcast) {
@@ -462,12 +355,9 @@ static void apply_audiobook_mode(bool book, bool podcast) {
 	// A book with no artwork gets the book and an episode the microphone, not
 	// a musical note -- each the glyph its own page uses, drawn at the size
 	// this one is, which is why the podcast row's 40 px copy is not the one
-	// named here. Only touched when a station is not up: live mode owns this
-	// icon while it is on.
-	if (!live_mode) {
-		const lv_image_dsc_t *mark = book ? &icon_book_headphones : podcast ? &icon_podcast_cover : &icon_music_note;
-		lv_image_set_src(cover_placeholder_icon, mark);
-	}
+	// named here.
+	lv_image_set_src(cover_placeholder_icon,
+					 book ? &icon_book_headphones : podcast ? &icon_podcast_cover : &icon_music_note);
 }
 
 // ---------------------------------------------------------------------------
@@ -583,10 +473,7 @@ static void apply_playback_status(audio_status_t status) {
 	// Stopped, it goes back to play: the station stays loaded, and pressing
 	// it opens a fresh connection to the same one.
 	lv_image_set_src(play_btn_icon,
-					 live_mode ? (playing ? &icon_stop : &icon_play)
-							   : (playing ? &icon_ring_pause : &icon_ring_play));
-	lv_obj_set_style_image_recolor(play_btn_icon, play_glyph_color(), 0);
-	lv_obj_set_style_image_recolor_opa(play_btn_icon, LV_OPA_COVER, 0);
+					 !playing ? &icon_ring_play : live_mode ? &icon_ring_stop : &icon_ring_pause);
 
 	// Keep polling either way, just less often when nothing is playing. The
 	// timer must never be paused here: a track change is briefly reported as
@@ -832,17 +719,9 @@ static void set_over_cover(bool on) {
 		}
 	}
 
-	if (play_btn) { // a disc on the radio page, a ring on the other
-		lv_obj_set_style_bg_opa(play_btn, zune_on ? LV_OPA_TRANSP : LV_OPA_COVER, 0);
-	}
-	if (zune_on && song_artist_label) {
+	if (song_artist_label) {
 		lv_obj_set_style_text_color(song_artist_label, lv_color_white(), 0); // the album under it is the dimmer one
 	}
-	if (play_btn_icon) {
-		lv_obj_set_style_image_recolor(play_btn_icon, play_glyph_color(), 0);
-		lv_obj_set_style_image_recolor_opa(play_btn_icon, LV_OPA_COVER, 0);
-	}
-
 }
 
 // Told before the loaded track's artwork is freed. The screensaver borrows
@@ -871,9 +750,7 @@ bool player_cover_copy(int size, cover_image_t *out, uint64_t *id) {
 	return true;
 }
 
-// The path whose artwork is currently up. A live stream refreshes its text
-// several times a minute (every new on-air title), and re-decoding the same
-// station icon each time would be pointless work on the UI thread.
+// The path whose artwork is currently up.
 static char cover_shown_path[512];
 
 static void reload_cover(const char *filepath);
@@ -927,21 +804,14 @@ static lv_color_t cover_mark(void) { return tone_shaped(COVER_MARK_SAT, COVER_MA
 // sleeve to take it from.
 static lv_color_t chrome_accent(void) { return cover_accent && album_tone ? cover_mark() : theme()->accent; }
 
-// The play glyph wears the accent on its disc; the Zune page has a ring there,
-// and the glyph is white like it. The bar is white as well, unless the setting
-// asks for the sleeve's colour.
-static lv_color_t play_glyph_color(void) { return zune_on ? lv_color_white() : chrome_accent(); }
+// The bar is white, unless the setting asks for the sleeve's colour.
 static lv_color_t bar_color(void) { return cover_accent && album_tone ? cover_mark() : lv_color_white(); }
 
 static void lyrics_repaint_lit(void);
 
-// The two glyphs that wear the accent, repainted whenever the accent of the
-// moment can have moved: the play/pause disc and the repeat/shuffle mode.
+// What wears the accent, repainted whenever the accent of the moment can have
+// moved.
 static void paint_transport_tint(void) {
-	if (play_btn_icon) {
-		lv_obj_set_style_image_recolor(play_btn_icon, play_glyph_color(), 0);
-		lv_obj_set_style_image_recolor_opa(play_btn_icon, LV_OPA_COVER, 0);
-	}
 	if (repeat_btn_icon) {
 		update_repeat_button();
 	}
@@ -956,7 +826,7 @@ static void paint_transport_tint(void) {
 // Everything that is coloured by hand, for the page and the sleeve of now.
 static void paint_tint(void) {
 	set_over_cover(chrome_over_cover);
-	update_fav_button(); // which owns the star's colour on both pages
+	update_fav_button();
 	paint_transport_tint();
 }
 
@@ -1025,6 +895,7 @@ static int zune_cover_size;
 #define ZUNE_PLAY 152
 #define ZUNE_CTL_OPA 170 // the dark the controls come up on, over 255
 #define ZUNE_CTL_MS 4000
+#define ZUNE_MENU_W 70 // the menu's corner of the controls
 #define ZUNE_CTL_FADE_MS 200
 #define ZUNE_SLIDE_MS 160 // a sleeve out, and the next one in
 
@@ -1564,10 +1435,6 @@ static void lyrics_layout(void) {
 		return;
 	}
 	lv_anim_delete(lyrics_pane, lyrics_progress_exec);
-	if (!zune_on) {
-		lyrics_progress_apply(0);
-		return;
-	}
 	zune_places_t z = zune_places();
 	int w = page_w - 2 * LYRICS_MARGIN;
 	int h = z.foot_y - ZUNE_GAP - z.names_y;
@@ -2148,8 +2015,8 @@ static void zune_place(void) {
 
 // Points the sleeve and the background at the pictures there are.
 static void zune_cover_refresh(void) {
-	bool full = current_cover.pixels != NULL;
-	bool preview = cover_preview.pixels != NULL;
+	bool full = !live_mode && current_cover.pixels != NULL;
+	bool preview = !live_mode && cover_preview.pixels != NULL;
 	lv_image_set_src(zune_cover, full ? &current_cover.dsc : NULL);
 	lv_image_set_src(zune_cover_preview, preview ? &cover_preview.dsc : NULL);
 	lv_obj_set_hidden(zune_cover, !full);
@@ -2157,75 +2024,15 @@ static void zune_cover_refresh(void) {
 
 	// One of the squares is always up: a track with no artwork has the note, the
 	// headphones for a book, the microphone for an episode.
-	lv_obj_set_hidden(zune_empty, full || preview);
+	lv_obj_set_hidden(zune_empty, live_mode || full || preview);
 	lv_obj_set_hidden(cover_placeholder_icon, cover_request_outstanding);
 
 	lv_image_set_src(zune_bg, current_backdrop.pixels ? &current_backdrop.dsc : NULL);
-	lv_obj_set_hidden(zune_bg, !zune_on || !current_backdrop.pixels);
-	lv_obj_set_hidden(zune_bg_preview, !zune_on || !preview_reflection.pixels);
+	lv_obj_set_hidden(zune_bg, live_mode || !current_backdrop.pixels);
+	lv_obj_set_hidden(zune_bg_preview, live_mode || !preview_reflection.pixels);
 }
 
-// On the radio page the title is lowered until the middle of its
-// capitals meets the middle of the star beside it. Only the title moves: the
-// star, the format under it and the artist stay where the row puts them, and a
-// translation is not layout, so nothing else on the page moves either. The
-// middle of the capitals is read from the font, so it holds at either text
-// size. On the Zune page the title is not moved.
-static void align_title_with_star(void) {
-	if (!song_title_label) {
-		return;
-	}
-	int32_t shift = 0;
-	if (song_text_obj && song_side_obj && fav_btn_obj && lv_obj_get_parent(song_title_label) == song_text_obj &&
-		lv_obj_get_parent(fav_btn_obj) == song_side_obj && !lv_obj_is_hidden(fav_btn_obj) &&
-		!lv_obj_is_hidden(song_side_obj)) {
-		const lv_font_t *font = lv_obj_get_style_text_font(song_title_label, 0);
-		int32_t line = lv_font_get_line_height(font);
-		int32_t title_mid = line / 2;
-		lv_font_glyph_dsc_t g;
-		if (lv_font_get_glyph_dsc(font, &g, 'H', 0) && g.box_h > 0) {
-			// A glyph's box is placed box_h + ofs_y above the baseline, which is
-			// base_line up from the bottom of the line.
-			int32_t cap_top = line - font->base_line - g.box_h - g.ofs_y;
-			title_mid = cap_top + g.box_h / 2;
-		}
-		// Where the row put the title, without the shift already on it.
-		lv_area_t title, star;
-		lv_obj_get_coords(song_title_label, &title);
-		lv_obj_get_coords(fav_btn_obj, &star);
-		int32_t title_top = title.y1 - lv_obj_get_style_translate_y(song_title_label, 0) +
-							lv_obj_get_style_pad_top(song_title_label, 0);
-		shift = (star.y1 + star.y2) / 2 - (title_top + title_mid);
-	}
-	// Only when it changes: a new translation lays the column out again, and
-	// that comes back here.
-	if (lv_obj_get_style_translate_y(song_title_label, 0) != shift) {
-		lv_obj_set_style_translate_y(song_title_label, shift, 0);
-	}
-}
-
-static void song_info_layout_cb(lv_event_t *e) {
-	(void)e;
-	align_title_with_star();
-}
-
-static void position_radio_station_row(void) {
-	if (!live_mode || !song_info_row || !play_btn || lv_obj_is_hidden(player_screen)) return;
-	lv_obj_update_layout(player_screen);
-
-	int32_t caption_bottom;
-	if (!radio_globe_caption_bottom(&caption_bottom)) return;
-	lv_area_t row, play;
-	lv_obj_get_coords(song_info_row, &row);
-	lv_obj_get_coords(play_btn, &play);
-	int32_t current = lv_obj_get_style_translate_y(song_info_row, 0);
-	int32_t space = play.y1 - caption_bottom - 1 - lv_area_get_height(&row);
-	int32_t desired = caption_bottom + 1 + LV_MAX(0, space / 2);
-	int32_t shift = desired - (row.y1 - current);
-	if (shift != current) lv_obj_set_style_translate_y(song_info_row, shift, 0);
-}
-
-// A button as one of the page's rings, and back to a bare one.
+// A button as one of the page's rings.
 static void zune_ring_dress(lv_obj_t *btn, int size, int width) {
 	lv_obj_set_size(btn, size, size);
 	lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0);
@@ -2250,17 +2057,9 @@ static void zune_ctl_hide_now(void) {
 	lv_timer_pause(zune_ctl_timer);
 	lv_obj_set_hidden(zune_ctl, true);
 	lv_obj_set_hidden(zune_next_box, false);
-	lv_obj_set_hidden(zune_foot, !zune_on);
+	lv_obj_set_hidden(zune_foot, false);
+	radio_horizon_words(horizon, true);
 	back_btn_dim(false);
-}
-
-// The two skips: rings, or the radio page's plain ones.
-static void skip_icons_put(void) {
-	if (audiobook_mode || podcast_mode) {
-		return; // jumps in seconds, set by apply_audiobook_mode()
-	}
-	lv_image_set_src(prev_icon, zune_on ? &icon_ring_prev : &icon_skip_back);
-	lv_image_set_src(next_icon, zune_on ? &icon_ring_next : &icon_skip_forward);
 }
 
 // The sleeve on its way aside, and whichever of its three pictures is up.
@@ -2269,42 +2068,6 @@ static void zune_sleeve_exec(void *obj, int32_t x) {
 	lyrics_shift(zune_cover, x);
 	lyrics_shift(zune_cover_preview, x);
 	lyrics_shift(zune_empty, x);
-}
-
-// Moves what the radio page has too to the Zune page's places.
-static void zune_put(void) {
-	lv_obj_set_hidden(song_text_obj, true);
-	lv_obj_set_hidden(song_side_obj, true);
-	lv_obj_t *const names[] = {song_artist_label, song_title_label};
-	for (int i = 0; i < 2; i++) {
-		lv_obj_set_parent(names[i], zune_page);
-		lv_obj_set_style_text_font(names[i], fonts_metro_name(i == 0), 0);
-		scrolltext_remeasure(names[i]);
-	}
-
-	lv_obj_set_parent(fav_btn_obj, zune_foot);
-	zune_ring_dress(fav_btn_obj, ZUNE_RING, ZUNE_RING_W);
-
-	// Onto the controls, whose timer hears of every press on them.
-	lv_obj_t *const controls[] = {prev_btn_obj, play_btn, next_btn_obj};
-	for (int i = 0; i < 3; i++) {
-		lv_obj_set_parent(controls[i], zune_ctl);
-		lv_obj_set_event_bubble(controls[i], true);
-	}
-	lv_obj_set_size(prev_btn_obj, 100, 100);
-	lv_obj_set_size(next_btn_obj, 100, 100);
-	skip_icons_put();
-	zune_ring_dress(play_btn, ZUNE_PLAY, 10);
-	lv_obj_set_parent(format_label, zune_ctl);
-
-	// The picture behind it all has the whole screen.
-	lv_obj_set_style_bg_opa(cover_panel, LV_OPA_TRANSP, 0);
-	lv_obj_set_height(cover_panel, page_h);
-	lv_obj_set_hidden(player_menu, true);
-	lv_obj_set_hidden(zune_box, false);
-	zune_ctl_hide_now();
-	zune_place();
-	zune_cover_refresh();
 }
 
 #define ZUNE_PHOTO_FADE_MS 400
@@ -2367,58 +2130,10 @@ static void zune_photo_sync(const device_state_t *state) {
 	}
 }
 
-// Undoes zune_put().
-static void zune_take_back(void) {
-	zune_photo_drop();
-	lv_obj_t *const names[] = {song_title_label, song_artist_label};
-	const lv_font_t *const fonts[] = {&font_ui_26, &font_ui_24};
-	for (int i = 0; i < 2; i++) {
-		lv_obj_set_parent(names[i], song_text_obj);
-		lv_obj_set_pos(names[i], 0, 0);
-		lv_obj_set_width(names[i], lv_pct(100));
-		lv_obj_set_style_text_font(names[i], fonts[i], 0);
-		scrolltext_remeasure(names[i]);
-	}
-	lv_obj_set_hidden(song_text_obj, false);
-	lv_obj_set_hidden(song_side_obj, false);
-
-	lv_obj_t *const transport[] = {prev_btn_obj, play_btn, next_btn_obj};
-	const int sizes[] = {76, 84, 76};
-	for (int i = 0; i < 3; i++) {
-		lv_obj_set_parent(transport[i], controls_row);
-		lv_obj_align(transport[i], LV_ALIGN_DEFAULT, 0, 0);
-		lv_obj_set_size(transport[i], sizes[i], sizes[i]);
-		lv_obj_set_event_bubble(transport[i], false);
-		lv_obj_remove_local_style_prop(transport[i], LV_STYLE_TRANSLATE_X, 0);
-		lv_obj_remove_local_style_prop(transport[i], LV_STYLE_TRANSLATE_Y, 0);
-	}
-	lv_obj_set_style_border_width(play_btn, 0, 0);
-	skip_icons_put();
-	lv_obj_set_parent(fav_btn_obj, song_side_obj);
-	lv_obj_align(fav_btn_obj, LV_ALIGN_DEFAULT, 0, 0);
-	lv_obj_set_size(fav_btn_obj, FAV_BTN_W, FAV_BTN_H);
-	lv_obj_set_style_border_width(fav_btn_obj, 0, 0);
-	lv_obj_remove_local_style_prop(fav_btn_obj, LV_STYLE_OPA, 0);
-	lv_obj_set_parent(format_label, song_side_obj);
-	lv_obj_align(format_label, LV_ALIGN_DEFAULT, 0, 0);
-
-	lv_anim_delete(zune_cover, zune_sleeve_exec);
-	lv_obj_remove_local_style_prop(cover_panel, LV_STYLE_BG_OPA, 0);
-	lv_obj_set_height(cover_panel, cover_box_h);
-	lv_obj_set_hidden(player_menu, false);
-	lv_obj_set_hidden(zune_box, true);
-	zune_ctl_hide_now();
-	zune_cover_refresh();
-}
-
-// The artist, and the album the Zune page has a line for: in the case that page
-// writes them, and the album not at all where it only says the artist again.
+// The artist, and the album: in capitals, and the album not at all where it only
+// says the artist again.
 static void show_artist(const device_state_t *state) {
-	const char *artist = state->live ? state->metadata.artist : metadata_shown_artist(&state->metadata);
-	if (!zune_on) {
-		scrolltext_set(song_artist_label, artist);
-		return;
-	}
+	const char *artist = metadata_shown_artist(&state->metadata);
 	char text[sizeof(state->metadata.album)];
 	metro_upper(artist, text, sizeof(text));
 	scrolltext_set(song_artist_label, text);
@@ -2430,20 +2145,13 @@ static void show_artist(const device_state_t *state) {
 	zune_next_sync(); // at once, and not at the next poll
 }
 
-// Puts up the page of the thing now playing, and moves the pieces only if the
-// answer changed.
-//
-// Called from every now-playing refresh and from the live-mode watch in the
-// poll, which is what makes the page follow the source instead of being settled
-// once at startup.
+// Whether the words are on the page, for the source of now: from every
+// now-playing refresh and from the poll.
 static void update_layout(const device_state_t *state) {
-	bool zune = !state->live;
 	bool lyrics = lyrics_wanted && playing_local_file(state);
-	bool other_page = zune != zune_on;
-	if (!other_page && lyrics == lyrics_allowed) {
+	if (lyrics == lyrics_allowed) {
 		return;
 	}
-	zune_on = zune;
 	lyrics_allowed = lyrics;
 	// Up only with words for this very file; while they are still being read,
 	// as they were, so a track change does not take the page down and up again.
@@ -2452,16 +2160,6 @@ static void update_layout(const device_state_t *state) {
 		lyrics_now = false;
 	} else if (same_file && lyrics_loaded) {
 		lyrics_now = lyrics_cur.count > 0;
-	}
-	if (other_page) {
-		if (zune) {
-			zune_put();
-		} else {
-			zune_take_back();
-		}
-		align_title_with_star(); // the title may have just left its row, or come back to it
-		paint_tint();
-		show_artist(state);
 	}
 	lyrics_layout();
 	lyrics_request(state);
@@ -2802,34 +2500,57 @@ static void player_refresh_theme(void) {
 	if (!cover_panel)
 		return;
 
-	radio_globe_tick(live_mode && !lv_obj_is_hidden(player_screen) && power_screen_is_on());
 	paint_tint();
 	lyrics_ink_sync();
 }
 
 static void update_source_badge(void);
 
-static void update_radio_favicon(const char *path) {
-	if (strcmp(path, radio_favicon_path) == 0) return;
-	snprintf(radio_favicon_path, sizeof(radio_favicon_path), "%s", path);
-	lv_obj_set_hidden(radio_favicon_box, true);
-	lv_image_set_src(radio_favicon, NULL);
-	cover_free(&radio_favicon_pixels);
-	coverloader_release(COVERLOADER_RADIO_FAVICON);
-	radio_favicon_pending = path[0] != '\0';
-	if (radio_favicon_pending) {
-		coverloader_request(COVERLOADER_RADIO_FAVICON, path, RADIO_FAVICON_SIZE);
+// Changes the page between a track and a live stream. Cheap and
+// idempotent: called from every now-playing refresh, and does nothing at all
+// unless the mode actually changed.
+static void apply_live_mode(bool live) {
+	// Previous and next change station where it belongs to a list, and there is
+	// nowhere for them to go where it does not.
+	bool transport_hidden = live && !radio_can_step();
+	if (transport_hidden != live_transport_hidden) {
+		live_transport_hidden = transport_hidden;
+		lv_obj_set_hidden(prev_btn_obj, transport_hidden);
+		lv_obj_set_hidden(next_btn_obj, transport_hidden);
 	}
+	if (live == live_mode) {
+		return;
+	}
+	live_mode = live;
+
+	// A stream has no queue to look at, no length to scrub, no words and no
+	// menu: of a track's page there is the heart left, and the controls.
+	lv_obj_set_hidden(zune_page, live);
+	lv_obj_set_hidden(more_btn_obj, live);
+	lv_obj_set_width(zune_ctl_title, page_w - 2 * ZUNE_LEFT - (live ? 0 : ZUNE_MENU_W)); // the menu is beside it
+	if (live) {
+		zune_photo_drop();
+	} else {
+		radio_horizon_hide(horizon);
+	}
+	zune_ctl_hide_now();
+	zune_cover_refresh();
 }
 
-static void collect_radio_favicon(void) {
-	if (!radio_favicon_pending) return;
-	bool finished = false;
-	if (coverloader_take(COVERLOADER_RADIO_FAVICON, &radio_favicon_pixels, &finished)) {
-		lv_image_set_src(radio_favicon, &radio_favicon_pixels.dsc);
-		lv_obj_set_hidden(radio_favicon_box, false);
+// The parts of the now-playing display a live stream changes while it runs: the
+// station's name (the stream's own arrives with the connection), what is on air
+// (every few minutes), and the format. Only what has changed is drawn again.
+static void refresh_live_texts(const device_state_t *state) {
+	char station[sizeof(state->metadata.title)];
+	metro_upper(state->metadata.title, station, sizeof(station));
+	if (strcmp(lv_label_get_text(zune_ctl_artist), station) != 0) {
+		lv_label_set_text(zune_ctl_artist, station);
 	}
-	if (finished) radio_favicon_pending = false;
+	if (strcmp(lv_label_get_text(zune_ctl_title), state->metadata.artist) != 0) {
+		lv_label_set_text(zune_ctl_title, state->metadata.artist);
+	}
+	radio_horizon_show(horizon, state);
+	radio_horizon_tick(horizon, !lv_obj_is_hidden(player_screen));
 }
 
 // Refresh the title, controls and artwork after the playback source changes.
@@ -2854,8 +2575,6 @@ static void refresh_now_playing(void) {
 
 	apply_live_mode(state.live);
 	apply_connecting();
-	// Before anything is drawn: which page this source gets decides
-	// where the title goes and what colour everything is.
 	update_layout(&state);
 	// Decided from the path every time, as for books: a flag raised at start
 	// would have to be cleared on every route by which the track can change,
@@ -2865,22 +2584,12 @@ static void refresh_now_playing(void) {
 						 !state.live && podcastcache_is_episode(state.current_file));
 
 	if (state.live) {
-		// The station on top, what it says is on air underneath -- the same
-		// two lines as a track, carrying the two things a radio knows.
-		scrolltext_set(song_title_label, state.metadata.title);
-		scrolltext_set(song_artist_label, state.metadata.artist);
-
-		update_fav_button();
-		update_format_label(&state);
-
 		if (cover_shown_path[0]) refresh_cover("");
-		update_radio_favicon(state.live_cover);
-		radio_station_t station;
-		if (radio_current_station(&station)) radio_globe_show(&station);
+		update_fav_button();
+		refresh_live_texts(&state);
 		return;
 	}
 
-	update_radio_favicon("");
 	const char *file = state.current_file;
 	const char *slash = strrchr(file, '/');
 	scrolltext_set(song_title_label, state.metadata.title[0] ? state.metadata.title : (slash ? slash + 1 : file));
@@ -2895,23 +2604,6 @@ static void refresh_now_playing(void) {
 	lyrics_request(&state);
 
 	refresh_cover(file);
-}
-
-// The parts of the now-playing display a live stream changes while it runs:
-// the station name (the stream's own name arrives with the connection), what
-// is on air (an ICY title, every few minutes), the bitrate, and the artwork
-// once the icon has been downloaded. Deliberately not a full
-// refresh_now_playing(): that throws the decoded cover away and asks for it
-// again, which for a station whose icon has not changed is work for nothing.
-static void refresh_live_texts(const device_state_t *state) {
-	scrolltext_set(song_title_label, state->metadata.title);
-	scrolltext_set(song_artist_label, state->metadata.artist);
-	update_fav_button();
-	update_format_label(state);
-
-	update_radio_favicon(state->live_cover);
-	radio_station_t station;
-	if (radio_current_station(&station)) radio_globe_show(&station);
 }
 
 // The podcast the playing episode belongs to, plus what following it needs:
@@ -2958,9 +2650,8 @@ bool player_current_podcast_feed(long long *id_out, podcast_feed_t *feed_out) {
 	return podcast_current_feed(id_out, feed_out);
 }
 
-// The podcast mark, top right, when what is playing is an episode. Same place
-// and same purpose as the live badge for radio: say where the music comes from
-// without taking space from anything else.
+// The podcast mark, top right, when what is playing is an episode: it says where
+// the music comes from without taking space from anything else.
 static void update_source_badge(void) {
 	bool from_podcast = !live_mode && current_podcast_episode();
 
@@ -2974,13 +2665,8 @@ static void update_source_badge(void) {
 	}
 }
 
-// Repaints the star from the database: filled yellow when the loaded track
-// is a favourite, quiet outline otherwise.
+// Lights the heart from the database: whether the loaded track is a favourite.
 static void update_fav_button(void) {
-	if (!fav_btn_icon) {
-		return;
-	}
-
 	// A station is starred in the radio favourites, not the music library:
 	// there is no file to put in the database, and the list the star feeds is
 	// the one on the Radio page.
@@ -3005,26 +2691,7 @@ static void update_fav_button(void) {
 		starred = state.current_file[0] && library_fav_contains(state.current_file);
 	}
 
-	// The star's colour is decided here and nowhere else. This function runs
-	// last on every track change, so anything that tints the star elsewhere is
-	// overwritten.
-	//
-	// An empty star is drawn in the disc's own ink so that it reads on it; a
-	// filled one keeps the yellow, which is the same on every page of the
-	// player and is what says "favourite" rather than "here is the album's
-	// colour again".
-	if (zune_on) { // a heart, lit or not
-		lv_image_set_src(fav_btn_icon, &icon_ring_heart);
-		lv_obj_set_style_image_recolor(fav_btn_icon, lv_color_white(), 0);
-		zune_ring_light(fav_btn_obj, starred);
-	} else if (starred) {
-		lv_image_set_src(fav_btn_icon, &icon_star_filled);
-		lv_obj_set_style_image_recolor(fav_btn_icon, lv_color_make(246, 211, 45), 0); // Adwaita yellow
-	} else {
-		lv_image_set_src(fav_btn_icon, &icon_star);
-		lv_obj_set_style_image_recolor(fav_btn_icon, lv_color_make(150, 150, 150), 0);
-	}
-	lv_obj_set_style_image_recolor_opa(fav_btn_icon, LV_OPA_COVER, 0);
+	zune_ring_light(fav_btn_obj, starred); // a heart, lit or not
 }
 
 static void fav_btn_event_cb(lv_event_t *e) {
@@ -3269,7 +2936,7 @@ static void track_end_async(void *user) {
 static void track_end_hook(void) { gui_post(track_end_async, NULL); }
 
 // ---------------------------------------------------------------------------
-// What the Zune page says and does that the radio page does not
+// What the page says and does
 // ---------------------------------------------------------------------------
 
 // The songs to come, read again only when the queue or the place in it moves:
@@ -3313,9 +2980,10 @@ static void zune_next_sync(void) {
 	}
 }
 
-// Whatever on the page the radio page has no place for. From every poll, and nothing is drawn for what has not changed.
+// What a track has and a station does not. From every poll, and nothing is drawn
+// for what has not changed.
 static void zune_sync(const device_state_t *state) {
-	if (!zune_on || !power_screen_is_on()) {
+	if (live_mode || !power_screen_is_on()) {
 		return;
 	}
 	zune_next_sync();
@@ -3346,7 +3014,7 @@ static void zune_volume_write(int percent) {
 }
 
 bool player_shows_volume(int percent) {
-	if (!sheet_open || !zune_on || lv_obj_is_hidden(zune_ctl)) {
+	if (!sheet_open || lv_obj_is_hidden(zune_ctl)) {
 		return false;
 	}
 	zune_volume_write(percent);
@@ -3370,9 +3038,10 @@ static void zune_ctl_show(bool on) {
 			lv_obj_set_hidden(zune_ctl, false);
 			lv_obj_set_hidden(zune_next_box, true); // written over
 			lv_obj_set_hidden(zune_foot, true);
+			radio_horizon_words(horizon, false);
 			back_btn_dim(true);
 			zune_volume_write(device_state_get_volume_percent());
-			lv_label_set_text(zune_ctl_title, lv_label_get_text(song_title_label));
+			if (!live_mode) lv_label_set_text(zune_ctl_title, lv_label_get_text(song_title_label));
 			lv_obj_move_foreground(zune_ctl);
 		}
 		lv_timer_reset(zune_ctl_timer);
@@ -3416,7 +3085,7 @@ static void zune_ctl_cb(lv_event_t *e) {
 static void zune_tap_cb(lv_event_t *e) {
 	static lv_point_t start;
 	lv_indev_t *indev = lv_indev_active();
-	if (!zune_on || !indev || lv_event_get_target(e) != cover_panel) {
+	if (!indev || lv_event_get_target(e) != cover_panel) {
 		return;
 	}
 	lv_point_t p;
@@ -3430,12 +3099,15 @@ static void zune_tap_cb(lv_event_t *e) {
 		LV_ABS(p.y - start.y) > LYRICS_DRAG_PX) {
 		return;
 	}
-	if (code == LV_EVENT_LONG_PRESSED) {
+	if (code == LV_EVENT_LONG_PRESSED && !live_mode) {
 		more_open();
-	} else {
+	} else if (code == LV_EVENT_SHORT_CLICKED) {
 		zune_ctl_show(true);
 	}
 }
+
+// On the globe, which has the finger to itself.
+static void horizon_tapped(void) { zune_ctl_show(true); }
 
 static void zune_volume_cb(lv_event_t *e) { input_volume_step(lv_event_get_current_target(e) == zune_louder); }
 
@@ -3443,7 +3115,7 @@ static void zune_volume_cb(lv_event_t *e) { input_volume_step(lv_event_get_curre
 // Not on a book or an episode, where next and previous are jumps in seconds.
 static bool zune_on_sleeve(void) {
 	lv_indev_t *indev = lv_indev_active();
-	if (!zune_on || lyrics_now || audiobook_mode || podcast_mode || !indev || !lv_obj_is_hidden(zune_ctl)) {
+	if (live_mode || lyrics_now || audiobook_mode || podcast_mode || !indev || !lv_obj_is_hidden(zune_ctl)) {
 		return false;
 	}
 	lv_point_t p;
@@ -3570,10 +3242,12 @@ static lv_obj_t *zune_backdrop(int index, lv_image_align_t align) {
 	return image;
 }
 
-static lv_obj_t *zune_button(lv_obj_t *parent, const lv_image_dsc_t *icon, int size, int width, lv_event_cb_t cb) {
+// `click` is LV_EVENT_CLICKED for a button that hears a slow press as well.
+static lv_obj_t *zune_button(lv_obj_t *parent, const lv_image_dsc_t *icon, int size, int width, lv_event_code_t click,
+							 lv_event_cb_t cb) {
 	lv_obj_t *btn = lv_btn_create(parent);
 	zune_ring_dress(btn, size, width);
-	lv_obj_add_event_cb(btn, cb, LV_EVENT_SHORT_CLICKED, NULL);
+	lv_obj_add_event_cb(btn, cb, click, NULL);
 	lv_obj_t *img = lv_image_create(btn);
 	lv_image_set_src(img, icon);
 	lv_obj_set_style_image_recolor(img, lv_color_white(), 0);
@@ -3583,6 +3257,9 @@ static lv_obj_t *zune_button(lv_obj_t *parent, const lv_image_dsc_t *icon, int s
 }
 
 static void more_btn_event_cb(lv_event_t *e);
+static void play_btn_event_cb(lv_event_t *e);
+static void prev_btn_event_cb(lv_event_t *e);
+static void next_btn_event_cb(lv_event_t *e);
 static void repeat_btn_event_cb(lv_event_t *e);
 static void progress_slider_event_cb(lv_event_t *e);
 
@@ -3593,7 +3270,6 @@ static void zune_build(void) {
 
 	// On the panel the player is pushed shut by, so it travels with the sheet.
 	zune_box = zune_layer(cover_panel);
-	lv_obj_set_hidden(zune_box, true);
 	zune_cover = lv_image_create(zune_box);
 	lv_image_set_inner_align(zune_cover, LV_IMAGE_ALIGN_STRETCH);
 	zune_cover_preview = lv_image_create(zune_box);
@@ -3610,7 +3286,25 @@ static void zune_build(void) {
 	lv_obj_set_style_image_recolor_opa(cover_placeholder_icon, LV_OPA_COVER, 0);
 	lv_obj_center(cover_placeholder_icon);
 
+	horizon = radio_horizon_create(zune_box, page_w, page_h, zune_places().names_y - 6, horizon_tapped);
+
 	zune_page = zune_layer(zune_box);
+	// Long titles scroll rather than end in an ellipsis: on a 480 px panel a
+	// good half of real album titles do not fit, and the tail is usually the
+	// part that tells them apart.
+	song_title_label = lv_label_create(zune_page);
+	lv_label_set_text(song_title_label, tr("player_no_track_loaded"));
+	lv_obj_add_style(song_title_label, &theme_style_text, 0);
+	lv_obj_set_style_text_font(song_title_label, fonts_metro_name(false), 0);
+	scrolltext_apply(song_title_label);
+	song_artist_label = lv_label_create(zune_page);
+	lv_label_set_text(song_artist_label, "");
+	lv_obj_add_style(song_artist_label, &theme_style_text_dim, 0);
+	lv_obj_set_style_text_font(song_artist_label, fonts_metro_name(true), 0);
+	scrolltext_apply(song_artist_label);
+	lv_obj_set_clickable(song_artist_label, true);
+	lv_obj_set_event_bubble(song_artist_label, true);
+	lv_obj_add_event_cb(song_artist_label, artist_clicked_cb, LV_EVENT_CLICKED, NULL);
 	zune_album = lv_label_create(zune_page);
 	lv_label_set_text(zune_album, "");
 	lv_obj_set_style_text_color(zune_album, lv_color_make(200, 200, 200), 0);
@@ -3661,7 +3355,7 @@ static void zune_build(void) {
 	lv_image_set_src(podcast_badge, &icon_podcast_badge); // not recoloured: it is outlined in white
 	lv_obj_set_hidden(podcast_badge, true);
 
-	zune_lyrics = zune_button(zune_page, &icon_ring_lyrics, ZUNE_RING, ZUNE_RING_W, zune_lyrics_cb);
+	zune_lyrics = zune_button(zune_page, &icon_ring_lyrics, ZUNE_RING, ZUNE_RING_W, LV_EVENT_SHORT_CLICKED, zune_lyrics_cb);
 
 	zune_next_box = lv_obj_create(zune_page);
 	lv_obj_remove_style_all(zune_next_box);
@@ -3679,12 +3373,13 @@ static void zune_build(void) {
 	}
 
 	zune_foot = zune_layer(zune_box);
-	zune_shuffle = zune_button(zune_foot, &icon_shuffle, ZUNE_RING, ZUNE_RING_W, zune_shuffle_cb);
+	zune_shuffle = zune_button(zune_foot, &icon_shuffle, ZUNE_RING, ZUNE_RING_W, LV_EVENT_SHORT_CLICKED, zune_shuffle_cb);
 	// In the same corner on a book, which has a speed and no queue.
-	speed_btn_obj = zune_button(zune_foot, &icon_play_speed, ZUNE_RING, ZUNE_RING_W, speed_btn_event_cb);
+	speed_btn_obj = zune_button(zune_foot, &icon_play_speed, ZUNE_RING, ZUNE_RING_W, LV_EVENT_SHORT_CLICKED, speed_btn_event_cb);
 	lv_obj_set_hidden(speed_btn_obj, true);
-	repeat_btn_obj = zune_button(zune_foot, &icon_repeat_all, ZUNE_RING, ZUNE_RING_W, repeat_btn_event_cb);
+	repeat_btn_obj = zune_button(zune_foot, &icon_repeat_all, ZUNE_RING, ZUNE_RING_W, LV_EVENT_SHORT_CLICKED, repeat_btn_event_cb);
 	repeat_btn_icon = lv_obj_get_child(repeat_btn_obj, 0);
+	fav_btn_obj = zune_button(zune_foot, &icon_ring_heart, ZUNE_RING, ZUNE_RING_W, LV_EVENT_CLICKED, fav_btn_event_cb);
 	lv_obj_set_ext_click_area(speed_btn_obj, CORNER_BTN_EXT_CLICK);
 	lv_obj_set_ext_click_area(repeat_btn_obj, CORNER_BTN_EXT_CLICK);
 	// Over the words as well, so on the panel they come in on.
@@ -3696,8 +3391,25 @@ static void zune_build(void) {
 	lv_obj_add_event_cb(zune_ctl, zune_ctl_cb, LV_EVENT_PRESSED, NULL);
 	lv_obj_add_event_cb(zune_ctl, zune_ctl_cb, LV_EVENT_PRESSING, NULL);
 	lv_obj_add_event_cb(zune_ctl, zune_ctl_cb, LV_EVENT_SHORT_CLICKED, NULL);
-	zune_louder = zune_button(zune_ctl, &icon_ring_plus, 104, 0, zune_volume_cb);
-	zune_softer = zune_button(zune_ctl, &icon_ring_minus, 104, 0, zune_volume_cb);
+	zune_louder = zune_button(zune_ctl, &icon_ring_plus, 104, 0, LV_EVENT_SHORT_CLICKED, zune_volume_cb);
+	zune_softer = zune_button(zune_ctl, &icon_ring_minus, 104, 0, LV_EVENT_SHORT_CLICKED, zune_volume_cb);
+	// Transport. Their presses go on to the controls, whose timer hears of every
+	// one on them.
+	prev_btn_obj = zune_button(zune_ctl, &icon_ring_prev, 100, 0, LV_EVENT_CLICKED, prev_btn_event_cb);
+	play_btn = zune_button(zune_ctl, &icon_ring_play, ZUNE_PLAY, 10, LV_EVENT_CLICKED, play_btn_event_cb);
+	next_btn_obj = zune_button(zune_ctl, &icon_ring_next, 100, 0, LV_EVENT_CLICKED, next_btn_event_cb);
+	prev_icon = lv_obj_get_child(prev_btn_obj, 0);
+	play_btn_icon = lv_obj_get_child(play_btn, 0);
+	next_icon = lv_obj_get_child(next_btn_obj, 0);
+	lv_obj_t *const transport[] = {prev_btn_obj, play_btn, next_btn_obj};
+	for (int i = 0; i < 3; i++) {
+		lv_obj_set_event_bubble(transport[i], true);
+		lv_obj_set_style_opa(transport[i], LV_OPA_40, LV_STATE_DISABLED); // see apply_connecting()
+	}
+	format_label = lv_label_create(zune_ctl);
+	lv_label_set_text(format_label, "");
+	lv_obj_add_style(format_label, &theme_style_text_dim, 0);
+	lv_obj_set_style_text_font(format_label, &font_ui_18, 0);
 	lv_obj_t **const words[] = {&zune_volume, &zune_volume_word, &zune_ctl_artist, &zune_ctl_title};
 	for (int i = 0; i < 4; i++) {
 		*words[i] = lv_label_create(zune_ctl);
@@ -3713,13 +3425,14 @@ static void zune_build(void) {
 	lv_label_set_text(queue_position_label, "");
 	lv_obj_add_style(queue_position_label, &theme_style_text_dim, 0);
 	lv_obj_set_style_text_font(queue_position_label, &font_ui_18, 0);
-	more_btn_obj = zune_button(zune_ctl, &icon_ellipsis_vertical, 56, 0, more_btn_event_cb);
+	more_btn_obj = zune_button(zune_ctl, &icon_ellipsis_vertical, 56, 0, LV_EVENT_SHORT_CLICKED, more_btn_event_cb);
 	more_btn_icon = lv_obj_get_child(more_btn_obj, 0);
 	lv_obj_set_ext_click_area(more_btn_obj, CORNER_BTN_EXT_CLICK);
 	lv_obj_set_event_bubble(more_btn_obj, true);
 	for (int i = 2; i < 4; i++) {
 		lv_label_set_long_mode(*words[i], LV_LABEL_LONG_CLIP);
-		lv_obj_set_width(*words[i], page_w - 2 * ZUNE_LEFT - 70);
+		lv_obj_set_width(*words[i], page_w - 2 * ZUNE_LEFT - ZUNE_MENU_W);
+		lv_obj_set_height(*words[i], lv_font_get_line_height(lv_obj_get_style_text_font(*words[i], 0))); // one line of it
 	}
 	lv_obj_t *const volume[] = {zune_louder, zune_softer};
 	for (int i = 0; i < 2; i++) {
@@ -3752,8 +3465,7 @@ static void update_progress(void) {
 
 	// The live source moves under the player: the station's own name comes
 	// with the connection, the on-air title arrives later and keeps changing,
-	// the artwork lands when its download finishes -- and the whole thing
-	// ends by itself when a station drops for good. None of that goes through
+	// and the whole thing ends by itself when a station drops for good. None of that goes through
 	// a track change, so it is followed here.
 	{
 		static bool was_live;
@@ -3768,13 +3480,8 @@ static void update_progress(void) {
 			device_state_get(&state);
 		} else if (state.live && serial != last_serial) {
 			last_serial = serial;
-			refresh_live_texts(&state);
+			update_fav_button();
 		}
-	}
-
-	if (state.live) {
-		collect_radio_favicon();
-		radio_globe_tick(!lv_obj_is_hidden(player_screen) && power_screen_is_on());
 	}
 
 	// Asked on every poll and not only at a track change, for the routes that
@@ -3787,7 +3494,7 @@ static void update_progress(void) {
 	// decides whether previous and next are there for it.
 	apply_live_mode(state.live);
 	apply_connecting();
-	if (state.live) position_radio_station_row();
+	if (state.live) refresh_live_texts(&state); // the bitrate settles shortly after the start
 
 	// The bar itself is set by set_progress_label() below, which knows
 	// whether it stands for the file or for the chapter.
@@ -4394,7 +4101,6 @@ static void sheet_open_to(bool animate) {
 		sheet_under = lv_screen_active();
 	}
 	sheet_open = true;
-	radio_globe_tick(live_mode && power_screen_is_on());
 	smooth_timer_sync();
 	back_btn_player_mode(true);
 	lyrics_screen_hold_update();
@@ -4405,7 +4111,7 @@ static void sheet_open_to(bool animate) {
 	// moved or hidden, so nothing shared slides around during the drag.
 	lv_obj_set_hidden(player_screen, false);
 	lv_obj_move_background(player_screen);
-	position_radio_station_row();
+	radio_horizon_tick(horizon, true);
 
 	// The picture runs to the top edge here, behind the signs of the status bar.
 	topbar_over_player(true);
@@ -4418,7 +4124,7 @@ static void sheet_hidden_anim_ready_cb(lv_anim_t *a) {
 	if (!sheet_open) {
 		lv_obj_set_hidden(player_screen, true);
 		topbar_over_player(false);
-		radio_globe_tick(false);
+		radio_horizon_tick(horizon, false);
 	}
 	// Whatever page the close landed on, the chevron's visibility is settled
 	// once more now that the last animation frame has run -- the fix for the
@@ -4456,7 +4162,7 @@ static void sheet_close_to(bool animate) {
 		sheet_move_to(sheet_width, false); // and no slide left running
 		lv_obj_set_hidden(player_screen, true);
 		topbar_over_player(false);
-		radio_globe_tick(false);
+		radio_horizon_tick(horizon, false);
 		back_btn_sync_visibility();
 		return;
 	}
@@ -4549,6 +4255,7 @@ static void sheet_drag_cb(lv_event_t *e) {
 			drag_committed = true;
 			pageflip_finish(); // the finger has the page now
 			topbar_over_player(true);
+			radio_horizon_tick(horizon, true);
 		}
 
 		sheet_move_to(drag_origin_x + dx, false);
@@ -4612,122 +4319,8 @@ void player_init(gui_config_t *cfg) {
 	lv_obj_set_hidden(player_screen, true);
 
 
-	// Geometry first, because everything else hangs off it. On the radio page the
-	// globe has a square as wide as the screen, sitting flush at the top
-	// behind the status bar, and the controls get whatever height is left.
-	// On a panel too short for that, the globe gives up height rather than the
-	// controls.
 	page_w = (int)cfg->screen_width;
 	page_h = (int)cfg->screen_height;
-	cover_box_h = page_w;
-	int menu_height = page_h - cover_box_h;
-	if (menu_height < PLAYER_MENU_MIN_HEIGHT) {
-		menu_height = PLAYER_MENU_MIN_HEIGHT;
-		cover_box_h = LV_MAX(page_h - menu_height, 64);
-	}
-
-	// The radio page's controls block.
-	player_menu = lv_obj_create(player_screen);
-	lv_obj_set_size(player_menu, cfg->screen_width, menu_height);
-	lv_obj_align(player_menu, LV_ALIGN_BOTTOM_MID, 0, 0);
-	lv_obj_add_style(player_menu, &theme_style_panel, 0);
-	lv_obj_set_flex_flow(player_menu, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_flex_align(player_menu, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-	lv_obj_set_style_border_width(player_menu, 0, 0);
-	lv_obj_set_style_radius(player_menu, 0, 0);
-	lv_obj_set_style_pad_hor(player_menu, cfg->padding, 0);
-	int spare = LV_MAX(menu_height - PLAYER_MENU_REF_HEIGHT, 0);
-	lv_obj_set_style_pad_ver(player_menu, PLAYER_MENU_PAD_VER + spare / 5, 0);
-	lv_obj_set_style_pad_gap(player_menu, PLAYER_MENU_GAP + spare / 5, 0);
-	lv_obj_set_scrollable(player_menu, false);
-	// Track info: the text on the left, the star and the format on the right.
-	lv_obj_t *song_info = lv_obj_create(player_menu);
-	song_info_row = song_info;
-	lv_obj_set_size(song_info, lv_pct(100), LV_SIZE_CONTENT);
-	lv_obj_set_style_bg_opa(song_info, 0, 0);
-	lv_obj_set_style_border_width(song_info, 0, 0);
-	lv_obj_set_style_radius(song_info, 0, 0);
-	lv_obj_set_style_pad_all(song_info, 0, 0);
-	lv_obj_set_style_pad_column(song_info, 10, 0);
-	lv_obj_set_flex_flow(song_info, LV_FLEX_FLOW_ROW);
-	lv_obj_set_flex_align(song_info, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-	lv_obj_set_scrollable(song_info, false);
-	// Every time the row is laid out (a new text size, the row coming back from
-	// the other page) the title is lined up with the star again.
-	lv_obj_add_event_cb(song_info, song_info_layout_cb, LV_EVENT_LAYOUT_CHANGED, NULL);
-
-	radio_favicon_box = lv_obj_create(song_info);
-	lv_obj_remove_style_all(radio_favicon_box);
-	lv_obj_set_size(radio_favicon_box, RADIO_FAVICON_SIZE, RADIO_FAVICON_SIZE);
-	lv_obj_set_style_radius(radio_favicon_box, 8, 0);
-	lv_obj_set_style_clip_corner(radio_favicon_box, true, 0);
-	lv_obj_set_scrollable(radio_favicon_box, false);
-	lv_obj_set_clickable(radio_favicon_box, false);
-	lv_obj_set_hidden(radio_favicon_box, true);
-	radio_favicon = lv_image_create(radio_favicon_box);
-	lv_obj_center(radio_favicon);
-	lv_obj_set_clickable(radio_favicon, false);
-
-	lv_obj_t *song_text = lv_obj_create(song_info);
-	song_text_obj = song_text;
-	lv_obj_set_height(song_text, LV_SIZE_CONTENT);
-	lv_obj_set_flex_grow(song_text, 1);
-	lv_obj_set_style_bg_opa(song_text, 0, 0);
-	lv_obj_set_style_border_width(song_text, 0, 0);
-	lv_obj_set_style_pad_all(song_text, 0, 0);
-	lv_obj_set_flex_flow(song_text, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_scrollable(song_text, false);
-
-	// Long titles scroll rather than end in an ellipsis: on a 480 px panel a
-	// good half of real album titles do not fit, and the tail is usually the
-	// part that tells them apart.
-	song_title_label = lv_label_create(song_text);
-	lv_label_set_text(song_title_label, tr("player_no_track_loaded"));
-	lv_obj_set_width(song_title_label, lv_pct(100));
-	lv_obj_add_style(song_title_label, &theme_style_text, 0);
-	lv_obj_set_style_text_font(song_title_label, &font_ui_26, 0);
-	scrolltext_apply(song_title_label);
-
-	// The artist line -- see refresh_now_playing().
-	song_artist_label = lv_label_create(song_text);
-	lv_label_set_text(song_artist_label, "");
-	lv_obj_set_width(song_artist_label, lv_pct(100));
-	lv_obj_add_style(song_artist_label, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(song_artist_label, &font_ui_24, 0);
-	scrolltext_apply(song_artist_label);
-	lv_obj_set_clickable(song_artist_label, true);
-	lv_obj_set_event_bubble(song_artist_label, true);
-	lv_obj_add_event_cb(song_artist_label, artist_clicked_cb, LV_EVENT_CLICKED, NULL);
-
-	// Right side: the favourite star over the stream format.
-	lv_obj_t *song_side = lv_obj_create(song_info);
-	song_side_obj = song_side;
-	lv_obj_set_size(song_side, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-	lv_obj_set_style_bg_opa(song_side, 0, 0);
-	lv_obj_set_style_border_width(song_side, 0, 0);
-	lv_obj_set_style_pad_all(song_side, 0, 0);
-	lv_obj_set_style_pad_gap(song_side, 2, 0);
-	lv_obj_set_flex_flow(song_side, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_flex_align(song_side, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER);
-	lv_obj_set_scrollable(song_side, false);
-
-	lv_obj_t *fav_btn = lv_btn_create(song_side);
-	fav_btn_obj = fav_btn;
-	lv_obj_set_size(fav_btn, FAV_BTN_W, FAV_BTN_H);
-	lv_obj_set_style_bg_opa(fav_btn, LV_OPA_TRANSP, 0);
-	lv_obj_set_style_border_width(fav_btn, 0, 0);
-	lv_obj_set_style_shadow_width(fav_btn, 0, 0);
-	lv_obj_set_style_pad_all(fav_btn, 0, 0);
-	lv_obj_add_event_cb(fav_btn, fav_btn_event_cb, LV_EVENT_CLICKED, NULL);
-
-	fav_btn_icon = lv_image_create(fav_btn);
-	lv_obj_center(fav_btn_icon);
-	update_fav_button();
-
-	format_label = lv_label_create(song_side);
-	lv_label_set_text(format_label, "");
-	lv_obj_add_style(format_label, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(format_label, &font_ui_18, 0);
 
 	// Polls playback to keep the slider, the clock and the play/pause icon in
 	// sync. It runs from here on, slowing down rather than stopping when
@@ -4755,108 +4348,32 @@ void player_init(gui_config_t *cfg) {
 	lv_timer_pause(sleep_timer); // apply_playback_status starts it when there is a stretch to count
 	power_slow_in_standby(sleep_timer, 5000);
 
-	live_spacer = lv_obj_create(player_menu);
-	lv_obj_remove_style_all(live_spacer);
-	lv_obj_set_size(live_spacer, lv_pct(100), lv_font_get_line_height(&font_ui_18));
-	lv_obj_set_hidden(live_spacer, true);
-
-	// Transport: prev, play/pause, next.
-	lv_obj_t *player_controls_buttons = lv_obj_create(player_menu);
-	controls_row = player_controls_buttons;
-	lv_obj_set_size(player_controls_buttons, lv_pct(100), LV_SIZE_CONTENT);
-	lv_obj_set_style_bg_opa(player_controls_buttons, 0, 0);
-	lv_obj_set_style_border_width(player_controls_buttons, 0, 0);
-	lv_obj_set_style_radius(player_controls_buttons, 0, 0);
-	lv_obj_set_style_pad_all(player_controls_buttons, 0, 0);
-	lv_obj_set_flex_flow(player_controls_buttons, LV_FLEX_FLOW_ROW);
-	lv_obj_set_flex_align(player_controls_buttons, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-	// Lifted a touch off the screen edge.
-	lv_obj_set_style_translate_y(player_controls_buttons, -8, 0);
-
-	// No button chrome on prev/next: they sit on top of the blurred artwork,
-	// and plain glyphs read better there than filled boxes.
-	lv_obj_t *prev_btn = lv_btn_create(player_controls_buttons);
-	prev_btn_obj = prev_btn;
-	lv_obj_set_size(prev_btn, 76, 76);
-	lv_obj_set_style_bg_opa(prev_btn, 0, 0);
-	lv_obj_set_style_shadow_width(prev_btn, 0, 0);
-	prev_icon = lv_image_create(prev_btn);
-	lv_image_set_src(prev_icon, &icon_skip_back);
-	lv_obj_add_style(prev_icon, &theme_style_icon, 0);
-	lv_obj_center(prev_icon);
-
-	lv_obj_add_event_cb(prev_btn, prev_btn_event_cb, LV_EVENT_CLICKED, NULL);
-	lv_obj_set_style_opa(prev_btn, LV_OPA_40, LV_STATE_DISABLED); // see apply_connecting()
-
-	// Play/pause: a white disc, with the glyph carrying the colour.
-	play_btn = lv_btn_create(player_controls_buttons);
-	lv_obj_set_size(play_btn, 84, 84);
-	lv_obj_set_style_radius(play_btn, LV_RADIUS_CIRCLE, 0);
-	lv_obj_set_style_bg_color(play_btn, lv_color_white(), 0);
-	lv_obj_set_style_bg_opa(play_btn, LV_OPA_COVER, 0);
-	lv_obj_set_style_shadow_width(play_btn, 0, 0);
-	lv_obj_add_event_cb(play_btn, play_btn_event_cb, LV_EVENT_CLICKED, NULL);
-	lv_obj_set_style_opa(play_btn, LV_OPA_40, LV_STATE_DISABLED);
-
-	play_btn_icon = lv_image_create(play_btn);
-	lv_obj_center(play_btn_icon);
-	apply_playback_status(AUDIO_STATUS_STOPPED); // start on the play glyph
-
-	lv_obj_t *next_btn = lv_btn_create(player_controls_buttons);
-	next_btn_obj = next_btn;
-	lv_obj_set_size(next_btn, 76, 76);
-	lv_obj_set_style_bg_opa(next_btn, 0, 0);
-	lv_obj_set_style_shadow_width(next_btn, 0, 0);
-	next_icon = lv_image_create(next_btn);
-	lv_image_set_src(next_icon, &icon_skip_forward);
-	lv_obj_add_style(next_icon, &theme_style_icon, 0);
-	lv_obj_center(next_icon);
-
-	lv_obj_add_event_cb(next_btn, next_btn_event_cb, LV_EVENT_CLICKED, NULL);
-	lv_obj_set_style_opa(next_btn, LV_OPA_40, LV_STATE_DISABLED);
-
-	// The square with the globe on the radio page, and the whole screen on the
-	// other.
 	cover_panel = lv_obj_create(player_screen);
 	// Dragging the artwork to the right pushes the player back off screen.
 	player_sheet_attach_drag(cover_panel, false);
-	lv_obj_set_size(cover_panel, page_w, cover_box_h);
-	lv_obj_align(cover_panel, LV_ALIGN_TOP_MID, 0, 0);
-	lv_obj_set_style_bg_color(cover_panel, theme()->cover_bg, 0);
+	lv_obj_set_size(cover_panel, page_w, page_h);
+	lv_obj_set_style_bg_opa(cover_panel, LV_OPA_TRANSP, 0);
 	lv_obj_set_style_border_width(cover_panel, 0, 0);
 	lv_obj_set_style_radius(cover_panel, 0, 0);
 	lv_obj_set_style_pad_all(cover_panel, 0, 0);
 	lv_obj_set_scrollable(cover_panel, false);
 
-	// The live badge, top right over the artwork: the one thing that has to be
-	// legible at a glance is that this is not a file being played but a
-	// broadcast going past. Red because that is what a live indicator is, and
-	// deliberately not the accent colour -- it says something about the
-	// stream, not about the theme.
-	live_badge = lv_label_create(player_screen);
-	lv_label_set_text(live_badge, tr("player_live"));
-	lv_obj_set_style_text_font(live_badge, &font_ui_18, 0);
-	lv_obj_set_style_text_color(live_badge, lv_color_white(), 0);
-	lv_obj_set_style_bg_color(live_badge, lv_color_make(224, 27, 36), 0); // Adwaita red
-	lv_obj_set_style_bg_opa(live_badge, LV_OPA_COVER, 0);
-	lv_obj_set_style_radius(live_badge, 6, 0);
-	lv_obj_set_style_pad_hor(live_badge, 10, 0);
-	lv_obj_set_style_pad_ver(live_badge, 5, 0);
-	lv_obj_align(live_badge, LV_ALIGN_TOP_RIGHT, -BADGE_INSET, cfg->top_bar_height + 6);
-	lv_obj_set_hidden(live_badge, true);
-
-	radio_globe_init(player_screen, cfg->screen_width, cover_box_h);
-
 	zune_build();
 	update_repeat_button(); // the mode already in force
 	update_speed_button();
 	lyrics_build();
+	zune_place();
+	zune_cover_refresh();
+	apply_playback_status(AUDIO_STATUS_STOPPED); // start on the play glyph
+	update_fav_button();
 
 	cover_accent = config_get_bool("screen", "cover_accent", false);
 	artist_photos = config_get_bool("screen", "artist_photos", true);
 	device_state_t state;
 	device_state_get(&state);
 	update_layout(&state);
+	show_artist(&state);
+	paint_tint();
 
 	theme_register_refresh(player_refresh_theme);
 }

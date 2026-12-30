@@ -62,10 +62,8 @@ ICONS = [
     ("autoeq-update.svg", "autoeq_update", 34),
     ("repeat.svg", "repeat_all", 30),
     ("repeat-1.svg", "repeat_one", 30),
-    ("play.svg", "play", 40),
-    # A live stream has no position to come back to, so on a radio the same
-    # button stops. Smaller than play/pause: a solid square of the same side
-    # reads heavier than either of them.
+    # A live stream has no position to come back to, so on a radio the quick
+    # panel's button stops.
     ("stop.svg", "stop", 34),
     # The status bar's playback indicator, drawn to the height of its figures.
     ("play-status.svg", "play_status", 24),
@@ -73,8 +71,6 @@ ICONS = [
     # The same place when a phone is playing rather than the player. It
     # replaces play/pause instead of joining them, and shares their size.
     ("airplay-status.svg", "airplay_status", 26),
-    ("skip-back.svg", "skip_back", 34),
-    ("skip-forward.svg", "skip_forward", 34),
     # The control centre's transport, a size up from the player's: the sheet is
     # reached by feel over whatever was on screen.
     ("play.svg", "play_large", 48),
@@ -347,6 +343,7 @@ ICONS = [
     # and the controls that come up over it.
     ("play.svg", "ring_play", 72),
     ("pause.svg", "ring_pause", 72),
+    ("stop.svg", "ring_stop", 72),
     ("skip-double-back.svg", "ring_prev", 84),
     ("skip-double-forward.svg", "ring_next", 84),
     ("plus-thick.svg", "ring_plus", 64),

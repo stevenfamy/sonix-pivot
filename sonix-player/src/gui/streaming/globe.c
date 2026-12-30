@@ -14,6 +14,7 @@
 #define RETURN_MS 2500
 #define DAYLIGHT_SECONDS (5 * 60)
 #define EDGE_SCALE 256
+#define TAP_PX 10 // moved no further than this, a finger was not dragging
 
 typedef struct {
 	uint16_t indices[3];
@@ -39,17 +40,19 @@ typedef struct {
 	uint16_t *pixels;
 	point_t points[sizeof(globe_vertices) / sizeof(globe_vertices[0])];
 	uint16_t face_colors[sizeof(globe_faces) / sizeof(globe_faces[0])];
-	uint16_t size, background;
+	uint16_t size;
+	uint16_t width, height; // of the picture: the whole globe, or its top across the middle
 	float yaw, pitch;
 	float target_yaw, target_pitch;
 	float start_yaw, start_pitch, yaw_travel;
 	vector_t marker, sun;
 	const globe_country_t *country;
 	uint32_t motion_since;
-	lv_point_t touch;
+	lv_point_t touch, pressed_at;
+	void (*tapped)(void);
 	time_t daylight_bucket;
 	motion_t motion;
-	bool active, dirty, colors_dirty, has_location, positioned, turn_when_active;
+	bool active, dirty, colors_dirty, has_location, positioned, turn_when_active, moved;
 } globe_t;
 
 static vector_t geographic(float latitude, float longitude) {
@@ -89,7 +92,10 @@ static int edge_slope(point_t a, point_t b) {
 }
 
 static void span(globe_t *globe, int y, int left, int right, uint16_t color) {
-	uint16_t *p = globe->pixels + y * globe->size + left;
+	if (y < 0 || y >= globe->height) return;
+	left = LV_MAX(left, 0);
+	right = LV_MIN(right, globe->width - 1);
+	uint16_t *p = globe->pixels + y * globe->width + left;
 	for (int x = left; x <= right; x++) *p++ = color;
 }
 
@@ -118,18 +124,18 @@ static void triangle(globe_t *globe, point_t a, point_t b, point_t c, uint16_t c
 
 static void draw_marker(globe_t *globe, vector_t east, vector_t north, vector_t front, float radius) {
 	if (!globe->has_location || globe->country || dot(globe->marker, front) <= 0) return;
-	int x = globe->size / 2 + lroundf(radius * dot(globe->marker, east));
+	int x = globe->width / 2 + lroundf(radius * dot(globe->marker, east));
 	int y = globe->size / 2 - lroundf(radius * dot(globe->marker, north));
 	uint16_t amber = rgb565(255, 182, 86);
 	uint16_t outline = rgb565(62, 42, 34);
-	const int pin_radius = 6;
+	const int pin_radius = globe->size < 120 ? 4 : 6;
 	for (int dy = -pin_radius; dy <= pin_radius; dy++) {
 		for (int dx = -pin_radius; dx <= pin_radius; dx++) {
 			int distance2 = dx * dx + dy * dy;
 			int px = x + dx, py = y + dy;
 			if (distance2 > pin_radius * pin_radius || px < 0 || py < 0 ||
-				px >= globe->size || py >= globe->size) continue;
-			globe->pixels[py * globe->size + px] = distance2 < 25 ? amber : outline;
+				px >= globe->width || py >= globe->height) continue;
+			globe->pixels[py * globe->width + px] = distance2 < (pin_radius - 1) * (pin_radius - 1) ? amber : outline;
 		}
 	}
 }
@@ -154,13 +160,32 @@ static void shade_faces(globe_t *globe) {
 		float direct = LV_MAX(0.f, sun);
 		float daylight = LV_CLAMP(0.f, (sun + 0.12f) * 3, 1.f);
 		unsigned variation = ((i * 21u) ^ (i >> 3)) & 7;
-		float night_light = selected ? 0.85f : 0.40f;
+		float night_light = selected ? 0.85f : 0.55f;
 		float brightness = (0.70f + 0.23f * direct + variation * 0.015f) *
 						   (night_light + (1.f - night_light) * daylight);
 		lv_color_t base = selected ? yellow : (face->land >= 4 ? land : sea);
 		globe->face_colors[i] = rgb565(base.red * brightness, base.green * brightness, base.blue * brightness);
 	}
 	globe->colors_dirty = false;
+}
+
+// A globe cut off by the edge of the screen goes darker towards it, for what is
+// written over it there.
+static void darken_foot(globe_t *globe) {
+	static const uint8_t grain[4][4] = {{1, 17, 5, 21}, {25, 9, 29, 13}, {7, 23, 3, 19}, {31, 15, 27, 11}};
+	int from = globe->height * 3 / 5, rows = globe->height - from;
+	for (int y = from; y < globe->height; y++) {
+		uint32_t left = 32 - 15 * (y - from) / rows; // over 32
+		uint16_t *p = globe->pixels + y * globe->width;
+		for (int x = 0; x < globe->width; x++) {
+			uint32_t c = p[x];
+			// What the few bits of a colour cannot say goes to some of the pixels
+			// and not to others: a whole row of them would show as a band.
+			uint32_t up = grain[y & 3][x & 3];
+			p[x] = (uint16_t)((((c & 0xF81F) * left + up * 0x0801) >> 5 & 0xF81F) |
+							  (((c & 0x07E0) * left + up * 0x0020) >> 5 & 0x07E0));
+		}
+	}
 }
 
 static void render_globe(globe_t *globe) {
@@ -175,10 +200,10 @@ static void render_globe(globe_t *globe) {
 	vector_t north = {-sine_lat * sine_lon, cosine_lat, -sine_lat * cosine_lon};
 	vector_t front = {cosine_lat * sine_lon, sine_lat, cosine_lat * cosine_lon};
 
-	for (int i = 0; i < size * size; i++) globe->pixels[i] = globe->background;
+	memset(globe->pixels, 0, globe->frame.data_size); // black, like the pages it is on
 	for (size_t i = 0; i < sizeof(globe_vertices) / sizeof(globe_vertices[0]); i++) {
 		vector_t vertex = {globe_vertices[i][0], globe_vertices[i][1], globe_vertices[i][2]};
-		globe->points[i].x = size / 2 + lroundf(dot(vertex, east) * (radius / 32767));
+		globe->points[i].x = globe->width / 2 + lroundf(dot(vertex, east) * (radius / 32767));
 		globe->points[i].y = size / 2 - lroundf(dot(vertex, north) * (radius / 32767));
 	}
 	for (size_t i = 0; i < sizeof(globe_faces) / sizeof(globe_faces[0]); i++) {
@@ -188,6 +213,7 @@ static void render_globe(globe_t *globe) {
 		triangle(globe, globe->points[face->indices[0]], globe->points[face->indices[1]],
 				 globe->points[face->indices[2]], globe->face_colors[i]);
 	}
+	if (globe->height < size) darken_foot(globe);
 	draw_marker(globe, east, north, front, radius);
 	globe->dirty = false;
 	lv_obj_invalidate(globe->image);
@@ -246,10 +272,14 @@ static void touch_cb(lv_event_t *event) {
 	switch (lv_event_get_code(event)) {
 	case LV_EVENT_PRESSED:
 		globe->motion = DRAGGING;
-		globe->touch = point;
+		globe->touch = globe->pressed_at = point;
+		globe->moved = false;
 		break;
 	case LV_EVENT_PRESSING:
 		if (globe->motion != DRAGGING || (point.x == globe->touch.x && point.y == globe->touch.y)) return;
+		if (LV_ABS(point.x - globe->pressed_at.x) > TAP_PX || LV_ABS(point.y - globe->pressed_at.y) > TAP_PX) {
+			globe->moved = true;
+		}
 		globe->yaw = remainderf(globe->yaw - (point.x - globe->touch.x) * 0.65f, 360);
 		globe->pitch = LV_CLAMP(-90.f, globe->pitch + (point.y - globe->touch.y) * 0.65f, 90.f);
 		globe->touch = point;
@@ -262,6 +292,7 @@ static void touch_cb(lv_event_t *event) {
 		globe->motion = globe->has_location ? WAITING_TO_RETURN : STATIONARY;
 		globe->motion_since = lv_tick_get();
 		queue_frame(globe);
+		if (lv_event_get_code(event) == LV_EVENT_RELEASED && !globe->moved && globe->tapped) globe->tapped();
 		break;
 	default:
 		break;
@@ -275,17 +306,19 @@ static void delete_cb(lv_event_t *event) {
 	free(globe);
 }
 
-lv_obj_t *globe_create(lv_obj_t *parent, uint16_t size) {
-	if (size < 24 || size > 400) return NULL;
+lv_obj_t *globe_create(lv_obj_t *parent, uint16_t size, uint16_t width, uint16_t height) {
+	if (size < 24 || size > 400 || !width || width > size || !height || height > size) return NULL;
 	globe_t *globe = calloc(1, sizeof(*globe));
 	if (!globe) return NULL;
 	globe->image = lv_image_create(parent);
 	globe->size = size;
+	globe->width = width;
+	globe->height = height;
 	globe->yaw = -17;
 	globe->pitch = 23;
 	globe->daylight_bucket = (time_t)-1;
 	globe->dirty = true;
-	lv_obj_set_size(globe->image, size, size);
+	lv_obj_set_size(globe->image, width, height);
 	lv_image_set_inner_align(globe->image, LV_IMAGE_ALIGN_STRETCH);
 	lv_image_set_antialias(globe->image, false);
 	lv_obj_set_user_data(globe->image, globe);
@@ -363,14 +396,9 @@ void globe_clear_location(lv_obj_t *image) {
 	if (globe->active) queue_frame(globe);
 }
 
-void globe_set_background(lv_obj_t *image, lv_color_t background) {
+void globe_on_tap(lv_obj_t *image, void (*tapped)(void)) {
 	if (!image) return;
-	globe_t *globe = lv_obj_get_user_data(image);
-	uint16_t color = lv_color_to_u16(background);
-	if (globe->background == color) return;
-	globe->background = color;
-	globe->dirty = true;
-	if (globe->active) queue_frame(globe);
+	((globe_t *)lv_obj_get_user_data(image))->tapped = tapped;
 }
 
 void globe_set_active(lv_obj_t *image, bool active) {
@@ -389,9 +417,9 @@ void globe_set_active(lv_obj_t *image, bool active) {
 	}
 
 	globe->frame = (lv_image_dsc_t){
-		.header = {.magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565, .w = globe->size,
-				   .h = globe->size, .stride = globe->size * 2},
-		.data_size = (uint32_t)globe->size * globe->size * 2,
+		.header = {.magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565, .w = globe->width,
+				   .h = globe->height, .stride = globe->width * 2},
+		.data_size = (uint32_t)globe->width * globe->height * 2,
 	};
 	globe->pixels = malloc(globe->frame.data_size);
 	if (!globe->pixels) return;

@@ -13,9 +13,13 @@
 #include "src/gui/shell/morepage.h"
 #include "src/gui/shell/switcher.h"
 #include "src/gui/shell/theme.h"
+#include "src/gui/streaming/globe.h"
+#include "src/gui/streaming/radio_globe.h"
 #include "src/system/core/lang.h"
 #include "src/system/core/utils.h"
+#include "src/system/device/power.h"
 #include "src/system/library/listeningstats.h"
+#include "src/system/streaming/radio.h"
 
 // Room on the left for the album art strip; the words start after it.
 #define METRO_STRIP_W 96
@@ -28,6 +32,7 @@
 // The subtitle sits this far up into the word's line, under its descenders,
 // the way the Zune set them.
 #define METRO_SUBTITLE_PULL 16
+#define METRO_WORD_TAIL 8 // a "g" reaches below its line; what is under it stays put
 
 // Each row holds the word, then the subtitle.
 #define ROW_WORD_CHILD 0
@@ -38,6 +43,7 @@ static lv_obj_t *metro_list;
 static lv_obj_t *metro_screen;
 static lv_obj_t *metro_cover;
 static unsigned cover_shown_revision = ~0u;
+static lv_obj_t *metro_globe; // in its place, for a station
 
 static void action_cb(lv_event_t *e) {
 	if (player_sheet_drag_active() || switcher_back_drag_active()) {
@@ -67,7 +73,7 @@ void metrohome_set_subtitle(lv_obj_t *view, const char *label_tag, const char *t
 	// No subtitle, no blank line under the word.
 	bool shown = text[0] != '\0';
 	lv_obj_set_hidden(subtitle, !shown);
-	lv_obj_set_style_pad_bottom(row, shown ? -METRO_SUBTITLE_PULL : 0, 0);
+	lv_obj_set_style_pad_bottom(row, -METRO_WORD_TAIL - (shown ? METRO_SUBTITLE_PULL : 0), 0);
 }
 
 // "ALL TRACKS ALBUMS ARTISTS ..." from the sections a page shows, in its order.
@@ -196,10 +202,34 @@ static void request_week_total(void) {
 	atomic_store(&stats_busy, false);
 }
 
+// Where the station is, as a small globe. False with no station loaded.
+static bool refresh_globe(void) {
+	if (!metro_globe) return false;
+	static unsigned shown_serial;
+	bool live = radio_is_active();
+	unsigned serial = radio_now_serial();
+	radio_station_t station;
+	if (live && (lv_obj_is_hidden(metro_globe) || serial != shown_serial) && radio_current_station(&station)) {
+		shown_serial = serial;
+		radio_globe_point(metro_globe, &station, false);
+	}
+	lv_obj_set_hidden(metro_globe, !live);
+	globe_set_active(metro_globe, live);
+	if (live && power_screen_is_on()) globe_update_daylight(metro_globe);
+	return live;
+}
+
 // The playing album's art in the strip; hidden when nothing is loaded or the
 // track has none. The image is the player's, borrowed until the next track.
 static void refresh_cover(void) {
 	unsigned revision = player_cover_revision();
+	if (refresh_globe()) {
+		// Under the globe, for its tap: a station has no cover.
+		if (cover_shown_revision != ~0u) lv_image_set_src(metro_cover, NULL); // which draws it again
+		lv_obj_set_hidden(metro_cover, false);
+		cover_shown_revision = ~0u;
+		return;
+	}
 	if (revision == cover_shown_revision) return;
 	cover_shown_revision = revision;
 	const lv_image_dsc_t *art = player_cover_image();
@@ -241,7 +271,7 @@ static bool read_word(lv_obj_t *row, pageflip_word_t *word) {
 	lv_obj_get_coords(metro_view, &view);
 	if (!pageflip_word_read(lv_obj_get_child(row, ROW_WORD_CHILD), view.y1, word)) return false;
 	// The subtitle is drawn over the last rows of the word's line.
-	if (!lv_obj_is_hidden(lv_obj_get_child(row, ROW_SUBTITLE_CHILD))) word->area.y2 -= METRO_SUBTITLE_PULL;
+	if (!lv_obj_is_hidden(lv_obj_get_child(row, ROW_SUBTITLE_CHILD))) word->area.y2 -= METRO_SUBTITLE_PULL + METRO_WORD_TAIL;
 	return word->area.y2 >= word->area.y1;
 }
 
@@ -277,6 +307,9 @@ static void add_row(const grid_entry_t *entry) {
 	metro_lower(tr(entry->label), text, sizeof text);
 	lv_label_set_long_mode(word, LV_LABEL_LONG_CLIP);
 	lv_obj_set_width(word, lv_pct(100));
+	lv_obj_set_style_pad_bottom(word, METRO_WORD_TAIL, 0);
+	lv_obj_set_style_pad_bottom(row, -METRO_WORD_TAIL, 0);
+	lv_obj_set_overflow_visible(row, true);
 	lv_obj_add_style(word, &theme_style_text, 0);
 	set_word(word, text);
 
@@ -286,7 +319,7 @@ static void add_row(const grid_entry_t *entry) {
 	lv_obj_set_width(subtitle, lv_pct(100));
 	lv_obj_add_style(subtitle, &theme_style_text_dim, 0);
 	lv_obj_set_style_text_font(subtitle, fonts_metro(false), 0);
-	lv_obj_set_style_translate_y(subtitle, -METRO_SUBTITLE_PULL, 0);
+	lv_obj_set_style_translate_y(subtitle, -METRO_SUBTITLE_PULL - METRO_WORD_TAIL, 0);
 	lv_obj_set_hidden(subtitle, true);
 
 	lv_obj_add_event_cb(row, word_out_cb, LV_EVENT_CLICKED, NULL);
@@ -344,6 +377,13 @@ lv_obj_t *metrohome_build(lv_obj_t *screen, gui_config_t *cfg) {
 	lv_obj_set_event_bubble(cover, true);
 	lv_obj_add_event_cb(cover, cover_clicked_cb, LV_EVENT_CLICKED, NULL);
 	lv_obj_set_hidden(cover, true);
+
+	metro_globe = globe_create(view, METRO_COVER_SIZE, METRO_COVER_SIZE, METRO_COVER_SIZE);
+	if (metro_globe) {
+		lv_obj_set_pos(metro_globe, METRO_COVER_X, METRO_TOP_PAD + 8);
+		lv_obj_set_clickable(metro_globe, false); // the cover's tap, and the page's swipes
+		lv_obj_set_hidden(metro_globe, true);
+	}
 
 	metro_view = view;
 	metro_list = list;
