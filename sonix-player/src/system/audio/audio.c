@@ -4,6 +4,7 @@
 #include "src/system/decode/decode.h"
 #include "src/system/decode/growfile.h"
 #include "src/system/decode/sndfile.h"
+#include "src/system/audio/crossover.h"
 #include "src/system/audio/replaygain.h"
 #include "src/system/audio/speed.h"
 #include "src/system/audio/swvolume.h"
@@ -439,11 +440,10 @@ bool audio_output_is_bluetooth(void) { return output_is_bluetooth(); }
 // ---------------------------------------------------------------------------
 // "Dissolvenza": the volume ramp at each end of a track.
 //
-// One decoder, one stream: two tracks cannot overlap the way a mixing desk
-// would cross-fade them, so this is the honest version of the effect -- the
-// last seconds of a track ramp down to silence and the first seconds of the
-// next ramp up from it. Back to back, that is what a listener hears as a
-// cross-fade.
+// One track at a time: the last seconds of one ramp down to silence and the
+// first seconds of the next ramp up from it. Back to back, that is what a
+// listener hears as a cross-fade. Where two tracks do sound together
+// (crossover.h) there is no ramp.
 //
 // The gain is Q10 fixed point (1024 = unity): plain integer multiplies on the
 // sample, no floating point anywhere near the per-sample path.
@@ -478,6 +478,11 @@ void audio_set_fade_join(bool in, bool out) {
 	fade_join_in = in;
 	fade_join_out = out;
 }
+
+// Whether the track may go over into another one (audio_set_blend).
+static volatile bool blend_wanted;
+
+void audio_set_blend(bool wanted) { blend_wanted = wanted; }
 
 static void fade_apply_s16(short *samples, int count, int gain) {
 	if (gain >= 1024) {
@@ -514,10 +519,12 @@ void audio_set_silence_at(long long ms) {
 
 // The gain for the buffer about to be written: the ends of the track and the
 // sleep timer, on top of each other.
-static int buffer_gain_q10(double pos_secs, double total_secs, bool pure) {
+//
+// `joined_in` and `joined_out` are for the ends that go through a crossover.
+static int buffer_gain_q10(double pos_secs, double total_secs, bool pure, bool joined_in, bool joined_out) {
 	int gain = 1024;
 	if (fade_enabled && !pure) {
-		gain = fade_gain_q10(pos_secs, total_secs, fade_secs, fade_join_in, fade_join_out);
+		gain = fade_gain_q10(pos_secs, total_secs, fade_secs, fade_join_in || joined_in, fade_join_out || joined_out);
 	}
 
 	pthread_mutex_lock(&audio_mutex);
@@ -1057,9 +1064,52 @@ static void pcm_drain_bounded(snd_pcm_t *pcm) {
 	snd_pcm_drop(pcm);
 }
 
+// Two songs in the middle of going over into each other (crossover.h), held
+// with the PCM for the second of them, and under the same lock.
+static crossover_t *held_crossover;
+
+static crossover_t *held_crossover_take(void) {
+	pthread_mutex_lock(&held_lock);
+	crossover_t *held = held_crossover;
+	held_crossover = NULL;
+	pthread_mutex_unlock(&held_lock);
+	return held;
+}
+
+// Where the second song was when the two were given up at the change from one
+// to the other (the output changed, or could not be held): it was heard that
+// far, so it goes on from there if it is what plays next. Under held_lock.
+#define CUT_OFF_MS 5000
+static char cut_off_path[512];
+static double cut_off_secs;
+static long cut_off_ms;
+
+static void crossover_cut_off(crossover_t *c) {
+	if (!c) {
+		return;
+	}
+	pthread_mutex_lock(&held_lock);
+	snprintf(cut_off_path, sizeof(cut_off_path), "%s", crossover_next(c));
+	cut_off_secs = crossover_seconds(c);
+	cut_off_ms = log_ms();
+	pthread_mutex_unlock(&held_lock);
+	crossover_close(c, NULL);
+}
+
+// Asked once, by whatever plays next.
+static double cut_off_at(const char *path) {
+	pthread_mutex_lock(&held_lock);
+	bool same = strcmp(cut_off_path, path) == 0 && log_ms() - cut_off_ms < CUT_OFF_MS;
+	cut_off_path[0] = '\0';
+	double at = same ? cut_off_secs : 0;
+	pthread_mutex_unlock(&held_lock);
+	return at;
+}
+
 // Closes the held PCM, letting it play out what it still has queued. Playback
 // thread only: nothing else touches held_pcm.
 static void gapless_release(void) {
+	crossover_cut_off(held_crossover_take());
 	pthread_mutex_lock(&held_lock);
 	snd_pcm_t *pcm = held_pcm;
 	held_pcm = NULL;
@@ -2670,7 +2720,7 @@ static void rebuffer_after_short_read(decoder_t *dec, int sample_rate, uint64_t 
 
 // Play routine for uncompressed WAV files: PCM data is streamed straight from
 // the file, no decode step needed.
-static void play_decoded_file(const char *filepath, decode_format_t format);
+static void play_decoded_file(const char *filepath, decode_format_t format, crossover_t *cross);
 
 // What a seek does to the queued audio.
 //
@@ -2697,7 +2747,7 @@ static void play_wav_file(const char *filepath) {
 	// ADPCM, a-law and the rest: libsndfile reads them, and the decoded path
 	// plays what it hands over.
 	if (parsed == WAV_UNSUPPORTED && sndfile_available()) {
-		play_decoded_file(filepath, DECODE_FORMAT_SNDFILE);
+		play_decoded_file(filepath, DECODE_FORMAT_SNDFILE, NULL);
 		return;
 	}
 	if (parsed != WAV_OK) {
@@ -3076,7 +3126,8 @@ static void play_wav_file(const char *filepath) {
 		}
 
 		snd_pcm_uframes_t frames_to_write = (snd_pcm_uframes_t)frames_read;
-		int gain = buffer_gain_q10((double)bytes_played / bytes_per_sec, (double)info.data_size / bytes_per_sec, pure_now());
+		int gain = buffer_gain_q10((double)bytes_played / bytes_per_sec, (double)info.data_size / bytes_per_sec, pure_now(),
+								   false, false);
 		if (gain < 1024) {
 			int samples = (int)frames_to_write * info.channels;
 			if (info.out_bits == 32) {
@@ -3210,8 +3261,13 @@ static int bluetooth_decimation(int sample_rate, int channels, int out_bits, boo
 	return sink_rate ? decimate_factor_for(sample_rate, (int)sink_rate) : 1;
 }
 
-static void play_decoded_file(const char *filepath, decode_format_t format) {
-	decoder_t *dec = decoder_open(filepath, format);
+// `cross` is not NULL when the track is already sounding, together with the end
+// of the one before it.
+static void play_decoded_file(const char *filepath, decode_format_t format, crossover_t *cross) {
+	bool second = cross != NULL; // of the two that sound; false again once it plays alone
+	bool came_in = second;
+	bool missed = false; // the other could not come in: this one ends as it is
+	decoder_t *dec = second ? crossover_decoder(cross) : decoder_open(filepath, format);
 	if (!dec) {
 		// A busy card (a cover decoding, the library scanning) can make the
 		// first open fail transiently; one more try costs nothing and saves
@@ -3265,7 +3321,9 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 	// New track, clean start: the crossfeed delay line still holds half a
 	// millisecond of the previous one, which would be audible over a quiet
 	// opening.
-	crossfeed_reset();
+	if (!second) {
+		crossfeed_reset();
+	}
 
 	// DoP: the frames are DSD bits with a marker byte the DAC watches for, not
 	// audio. Nothing in the chain may touch them -- see decoder_passthrough().
@@ -3275,7 +3333,13 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 	// Hi-res sources go to the DAC at their real depth: a 24-bit FLAC plays
 	// as S32 (samples left-justified, bit-perfect), the way the stock player
 	// flips its stream to "PCM_FORMAT_PCM 32bit". Everything else stays 16.
-	int out_bits = source_bits > 16 ? 32 : 16;
+	//
+	// A track that may go over into another is opened at 32 as well, which 16
+	// bits fit into unchanged: the next one can then be of either depth.
+	int out_bits = source_bits > 16 || (blend_wanted && channels == 2) ? 32 : 16;
+	if (second) {
+		out_bits = held_bits;
+	}
 
 	// The rate the device is opened at. The position, the fade and every
 	// byte count below stay in the track's own frames.
@@ -3298,7 +3362,8 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 
 	pthread_mutex_lock(&audio_mutex);
 	progress_total_secs = (double)total_frames / sample_rate;
-	progress_current_secs = opening_position();
+	progress_current_secs =
+		second && !seek_request ? (double)crossover_position(cross) / sample_rate : opening_position();
 	progress_floor_secs = -1.0;
 	stream_sample_rate = sample_rate;
 	stream_channels = channels;
@@ -3367,6 +3432,7 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 	}
 	if (!pcm_handle) {
 		set_dac_dop(0);
+		crossover_close(cross, dec);
 		decoder_close(dec);
 		pthread_mutex_lock(&audio_mutex);
 		audio_command = AUDIO_CMD_STOP;
@@ -3389,6 +3455,7 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 		fprintf(stderr, "Audio: Out of memory for period buffer\n");
 		snd_pcm_close(pcm_handle);
 		set_dac_dop(0);
+		crossover_close(cross, dec);
 		decoder_close(dec);
 		pthread_mutex_lock(&audio_mutex);
 		audio_command = AUDIO_CMD_STOP;
@@ -3404,7 +3471,7 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 	// progress_current_secs negative and also decides whether a track finished
 	// or was cut short (cut_short, below), so the queue would advance on its
 	// own mid-book.
-	int64_t bytes_played = 0;
+	int64_t bytes_played = second ? crossover_position(cross) * frame_bytes : 0;
 	bool is_paused = false;
 	bool played_to_the_end = false;
 	int route_check = 0;
@@ -3430,6 +3497,9 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 			double target = seek_target_secs;
 			seek_request = false;
 			pthread_mutex_unlock(&audio_mutex);
+			crossover_close(cross, dec); // from there on it plays alone
+			cross = NULL;
+			second = came_in = false;
 
 			uint64_t target_frame = (uint64_t)(target * sample_rate);
 			if (target_frame > total_frames) {
@@ -3545,7 +3615,15 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 					uint64_t played_frames = (uint64_t)(bytes_played / frame_bytes);
 					uint64_t rewind_frames = (uint64_t)(rewind_bytes / frame_bytes);
 					uint64_t resume_frame = played_frames > rewind_frames ? played_frames - rewind_frames : 0;
-					if (decoder_seek_to_frame(dec, resume_frame)) {
+					bool rewound = cross && crossover_rewind(cross, (int64_t)rewind_frames);
+					if (rewound && second) {
+						resume_frame = (uint64_t)crossover_position(cross);
+					} else if (cross && !rewound) {
+						crossover_close(cross, dec); // it was heard to begin only after this
+						cross = NULL;
+						second = false;
+					}
+					if (rewound || decoder_seek_to_frame(dec, resume_frame)) {
 						if (decim_factor > 1) {
 							decimate_reset(&decim);
 						}
@@ -3688,6 +3766,41 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 			rebuffer_if_starved(dec, sample_rate, bytes_played / (uint64_t)frame_bytes);
 		}
 
+		// Halfway into the next song this one is over: the queue moves on, and
+		// the next track takes over both on the same stream.
+		if (cross && !second && crossover_halfway(cross)) {
+			pthread_mutex_lock(&audio_mutex);
+			bool over = audio_command == AUDIO_CMD_PLAY && !play_request && !seek_request;
+			if (over) {
+				audio_command = AUDIO_CMD_STOP;
+				playback_status = AUDIO_STATUS_STOPPED;
+				track_completed = true;
+			}
+			pthread_mutex_unlock(&audio_mutex);
+			if (!over) {
+				continue;
+			}
+			played_to_the_end = true;
+			if (completion_hook) {
+				completion_hook();
+			}
+			break;
+		}
+
+		// Up to the frame where the next song comes in, and there both.
+		uint64_t want_frames = chunk_frames;
+		int64_t at_frame = bytes_played / frame_bytes, due = -1;
+		if (!cross && channels == 2 && !passthrough && decim_factor == 1 && !pure_now()) {
+			due = crossover_due(filepath, sample_rate, out_bits);
+		}
+		if (due > at_frame && (uint64_t)(due - at_frame) < want_frames) {
+			want_frames = (uint64_t)(due - at_frame);
+		} else if (due == at_frame) {
+			cross = crossover_begin(filepath, dec, replaygain_current_q15());
+			missed = !cross;
+		}
+		bool goes_over = missed || due > at_frame || (cross && !second);
+
 		// How many frames came out (what goes to the card) and how many went
 		// in (what the position in the track advances by). The two are the
 		// same at normal speed, and deliberately not at any other.
@@ -3697,9 +3810,29 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 		// the stream (see playback_follow).
 		playback_follow(pcm_handle);
 		health_mark(&health);
+		if (cross) {
+			frames_read = crossover_read(cross, buffer, want_frames, out_bits);
+			if (second) {
+				input_frames = (uint64_t)(crossover_position(cross) - at_frame);
+			} else {
+				input_frames = frames_read;
+			}
+			if (frames_read == 0) {
+				// The first song has gone: from here this is a track like any other.
+				if (second) {
+					bytes_played = crossover_position(cross) * frame_bytes;
+				}
+				crossover_close(cross, dec);
+				cross = NULL;
+				second = false;
+				continue;
+			}
+		}
 		if (out_bits == 32) {
-			frames_read = decoder_read_pcm_frames_s32(dec, chunk_frames, (int32_t *)buffer);
-			input_frames = frames_read;
+			if (!cross) {
+				frames_read = decoder_read_pcm_frames_s32(dec, want_frames, (int32_t *)buffer);
+				input_frames = frames_read;
+			}
 			health_lap(&health, STAGE_READ);
 			if (frames_read != 0 && decim_factor > 1) {
 				frames_read = (uint64_t)decimate_s32(&decim, (int32_t *)buffer, (int)frames_read);
@@ -3713,8 +3846,10 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 			if (frames_read != 0 && !passthrough && !pure_now()) {
 				// ReplayGain first: it is a correction to the source level, so
 				// everything after it works on the level the listener will
-				// actually hear.
-				replaygain_process_s32((int32_t *)buffer, (int)frames_read, channels);
+				// actually hear. A crossover has done it for either song.
+				if (!cross) {
+					replaygain_process_s32((int32_t *)buffer, (int)frames_read, channels);
+				}
 				eq_process_s32((int32_t *)buffer, (int)frames_read, channels, out_rate);
 				soundfield_process_s32((int32_t *)buffer, (int)frames_read, channels);
 				// Crossfeed after soundfield and before balance: one widens the
@@ -3729,17 +3864,21 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 			double want_speed = playback_speed;
 			pthread_mutex_unlock(&audio_mutex);
 
-			if (stretch) {
+			if (cross) {
+				// read above
+			} else if (stretch) {
 				speed_set_factor(stretch, want_speed);
-				frames_read = (uint64_t)speed_pull(stretch, (short *)buffer, (int)chunk_frames, decoder_fill, &fill_ctx,
+				frames_read = (uint64_t)speed_pull(stretch, (short *)buffer, (int)want_frames, decoder_fill, &fill_ctx,
 												   &input_frames);
 			} else {
-				frames_read = decoder_read_pcm_frames_s16(dec, chunk_frames, (short *)buffer);
+				frames_read = decoder_read_pcm_frames_s16(dec, want_frames, (short *)buffer);
 				input_frames = frames_read;
 			}
 			health_lap(&health, STAGE_READ);
 			if (frames_read != 0 && !pure_now()) {
-				replaygain_process((short *)buffer, (int)frames_read, channels);
+				if (!cross) {
+					replaygain_process((short *)buffer, (int)frames_read, channels);
+				}
 				// The graphic EQ, in place on the decoded block. A no-op when off.
 				eq_process((short *)buffer, (int)frames_read, channels, sample_rate);
 				// ...then the stereo width, at the end of the chain.
@@ -3852,7 +3991,7 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 		// The fade is a gain, so it is one more thing a DoP stream cannot have.
 		int gain = passthrough ? 1024
 							   : buffer_gain_q10((double)bytes_played / bytes_per_sec, (double)total_frames / sample_rate,
-												 pure_now());
+												 pure_now(), came_in, goes_over);
 		if (gain < 1024) {
 			int samples = (int)frames_read * channels;
 			if (out_bits == 32) {
@@ -3923,11 +4062,24 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 	// reason behind each.
 	//
 	// Over Bluetooth only while the handle is live: see bt_hold_usable().
-	bool keep_open = pcm_handle && gapless_enabled && played_to_the_end && !is_paused && !passthrough &&
+	bool keep_open = pcm_handle && (gapless_enabled || cross) && played_to_the_end && !is_paused && !passthrough &&
 					 (!pcm_is_bluetooth(pcm_handle) || bt_hold_usable(pcm_handle));
 	if (keep_open) {
+		if (cross) { // first, so that whoever takes the PCM away finds it
+			pthread_mutex_lock(&held_lock);
+			held_crossover = cross; // and with it both songs
+			pthread_mutex_unlock(&held_lock);
+			cross = NULL;
+			dec = NULL;
+		}
 		gapless_hold(pcm_handle, channels, out_rate, out_bits, period_size);
 		pcm_handle = NULL;
+	}
+	if (cross && !second && played_to_the_end) {
+		crossover_cut_off(cross);
+		dec = NULL;
+	} else {
+		crossover_close(cross, dec);
 	}
 
 	if (pcm_handle) {
@@ -4000,6 +4152,22 @@ static void play_file(const char *filepath) {
 	// without going through a stream.
 	crumb_set_track(filepath);
 
+	// The track before may have gone over into this one already.
+	crossover_t *cross = held_crossover_take();
+	if (cross && (alsa_output_key() != held_route || strcmp(crossover_next(cross), filepath) != 0)) {
+		crossover_cut_off(cross);
+		cross = NULL;
+	}
+	double cut_off = cut_off_at(filepath);
+	if (cut_off > 0) {
+		pthread_mutex_lock(&audio_mutex);
+		if (!seek_request && !play_request) {
+			seek_request = true;
+			seek_target_secs = cut_off;
+		}
+		pthread_mutex_unlock(&audio_mutex);
+	}
+
 	decode_format_t format = decode_detect_format(filepath);
 	// The route, applied here: no PCM exists in this thread right now, so
 	// the codec switch can never stall a live stream (decompile: the stock
@@ -4025,9 +4193,10 @@ static void play_file(const char *filepath) {
 	auto_set_output();
 
 	if (format == DECODE_FORMAT_UNKNOWN) {
+		crossover_close(cross, NULL);
 		play_wav_file(filepath);
 	} else {
-		play_decoded_file(filepath, format);
+		play_decoded_file(filepath, format, cross);
 	}
 	// A held stream may still be playing out its last buffer.
 	playback_set_rt(true);
@@ -4438,6 +4607,7 @@ void audio_stop(void) {
 	seek_target_secs = -1.0;
 	track_completed = false; // deliberate stop is not a natural completion
 	pthread_mutex_unlock(&audio_mutex);
+	crossover_want(NULL, NULL, REPLAYGAIN_OFF); // the card may be about to go
 	playback_wake();
 }
 

@@ -88,6 +88,8 @@ with Microsoft or HiBy.
   queue of songs from the card that go with it, by genre, artist and year, and keeps
   adding to it for as long as you listen. Songs heard lately come last. It works
   offline, from the tags alone.
+- **DJ blend** (off at first) lets one song run into the next while both play, with
+  the beats lined up when their tempos are close. It uses more CPU and battery.
 - **search** has its results under three words, **tracks**, **albums** and
   **artists**, each with its count. Every text field looks the same, a white box, over
   a flat keyboard whose keys leave no gaps between them.

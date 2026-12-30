@@ -2,6 +2,7 @@
 
 #include "src/system/audio/alsa-controls.h"
 #include "src/system/audio/audio.h"
+#include "src/system/audio/crossover.h"
 #include "src/system/audio/readahead.h"
 #include "src/system/audio/replaygain.h"
 #include "src/system/core/config.h"
@@ -531,6 +532,12 @@ static double podcast_resume(const char *filepath) {
 	return -1.0;
 }
 
+// Whether a track may sound together with the one before or after it: music
+// only, and only with the setting on.
+static bool blend_may(const char *path) {
+	return config_get_bool("audio", "blend", false) && !audiobook_is_playing() && !podcastcache_is_episode(path);
+}
+
 // Whether the track loaded carries on from the one before it, which leaves its
 // start out of the fade. Said just before every load, as the engine takes the
 // track at once; its end is looked at when it comes near
@@ -540,6 +547,7 @@ static bool fade_joined_in;
 static void fade_join_start(bool joined) {
 	fade_joined_in = joined;
 	audio_set_fade_join(joined, false);
+	audio_set_blend(blend_may(current_metadata_file));
 }
 
 // Loads metadata for `filepath` and starts playback, without touching the
@@ -1445,9 +1453,16 @@ bool device_state_advance_auto(char *out_path, size_t out_size) {
 // not land on the moment a track starts and its output is being opened.
 #define READAHEAD_LEAD_SECS 20.0
 #define READAHEAD_SETTLE_SECS 3.0
+// How long before it the way into the next one is planned (crossover.h): both
+// have to be listened to, half a minute of each.
+#define BLEND_LEAD_SECS 80.0
 
 void device_state_read_ahead(double position, double total) {
-	if (radio_is_active() || total <= 0.0 || total - position > READAHEAD_LEAD_SECS) {
+	bool blend = !radio_is_active() && blend_may(current_metadata_file);
+	if (!blend) {
+		crossover_want(NULL, NULL, REPLAYGAIN_OFF);
+	}
+	if (radio_is_active() || total <= 0.0 || total - position > (blend ? BLEND_LEAD_SECS : READAHEAD_LEAD_SECS)) {
 		return;
 	}
 	// The same ends device_state_advance_auto() stops at. At the end of the
@@ -1457,6 +1472,22 @@ void device_state_read_ahead(double position, double total) {
 	bool known = !(audiobook_is_playing() && !audiobook_has_next_part()) &&
 				 !(playlist_at_end() && playlist_get_mode() != PLAYBACK_MODE_REPEAT_ONE) &&
 				 playlist_peek_auto(next, sizeof(next));
+
+	if (blend) {
+		// The library is asked once for the same two.
+		static char out[512], in[512];
+		static bool apart;
+		if (known && (strcmp(out, current_metadata_file) != 0 || strcmp(in, next) != 0)) {
+			snprintf(out, sizeof(out), "%s", current_metadata_file);
+			snprintf(in, sizeof(in), "%s", next);
+			apart = strcmp(out, in) != 0 && blend_may(in) && !follows_on(out, in);
+		}
+		bool wanted = known && apart && position >= READAHEAD_SETTLE_SECS;
+		crossover_want(wanted ? out : NULL, wanted ? in : NULL, replaygain_mode_now());
+	}
+	if (total - position > READAHEAD_LEAD_SECS) {
+		return;
+	}
 
 	// Asked at every poll, since the queue can still change under the last
 	// seconds. A book that stops at the end of the chapter does not run on.

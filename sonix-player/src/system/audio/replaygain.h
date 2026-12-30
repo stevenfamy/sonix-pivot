@@ -32,6 +32,13 @@ typedef enum {
 replaygain_mode_t replaygain_mode(void);
 void replaygain_set_mode(replaygain_mode_t mode);
 
+// The same with "when shuffled" settled: off, track or album. Interface thread.
+replaygain_mode_t replaygain_mode_now(void);
+
+// The gain for a track with these tags, 32768 for untouched. Any thread.
+int replaygain_gain_q15(const song_metadata_t *meta, replaygain_mode_t mode);
+int replaygain_current_q15(void); // of the track loaded
+
 // Called at each track change with what the tags said. Works out the gain once
 // and hands it to the audio thread; a file with no ReplayGain tags leaves
 // playback untouched, whatever the mode.

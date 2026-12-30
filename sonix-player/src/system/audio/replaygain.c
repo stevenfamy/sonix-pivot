@@ -34,24 +34,20 @@ void replaygain_set_mode(replaygain_mode_t mode) {
 	config_save();
 }
 
-void replaygain_load(const song_metadata_t *meta) {
+replaygain_mode_t replaygain_mode_now(void) {
 	replaygain_mode_t mode = replaygain_mode();
-
-	gain_q15 = 32768;
-	active = 0;
-	current_db = 0;
-
-	if (!meta || mode == REPLAYGAIN_OFF) {
-		return;
-	}
-
 	if (mode == REPLAYGAIN_TRACK_WHEN_SHUFFLED) {
 		playback_mode_t playback_mode = (playback_mode_t)config_get_int("player", "playback_mode", 0);
-		if ( playback_mode == PLAYBACK_MODE_SHUFFLE || playback_mode == PLAYBACK_MODE_SHUFFLE_REPEAT ) {
-			mode = REPLAYGAIN_TRACK;
-		} else {
-			mode = REPLAYGAIN_ALBUM;
-		}
+		mode = playback_mode == PLAYBACK_MODE_SHUFFLE || playback_mode == PLAYBACK_MODE_SHUFFLE_REPEAT
+				   ? REPLAYGAIN_TRACK
+				   : REPLAYGAIN_ALBUM;
+	}
+	return mode;
+}
+
+int replaygain_gain_q15(const song_metadata_t *meta, replaygain_mode_t mode) {
+	if (!meta || mode == REPLAYGAIN_OFF) {
+		return 32768;
 	}
 
 	double db;
@@ -69,7 +65,7 @@ void replaygain_load(const song_metadata_t *meta) {
 		db = meta->album_gain_db;
 		peak = meta->album_peak;
 	} else {
-		return; // nothing to go on
+		return 32768; // nothing to go on
 	}
 
 	if (db > GAIN_MAX_DB) {
@@ -86,7 +82,6 @@ void replaygain_load(const song_metadata_t *meta) {
 	// over, and the fold-over is more audible than the loudness difference.
 	if (peak > 0.0 && factor * peak > 1.0) {
 		factor = 1.0 / peak;
-		db = 20.0 * log10(factor);
 	}
 
 	int q = (int)(factor * 32768.0 + 0.5);
@@ -96,14 +91,21 @@ void replaygain_load(const song_metadata_t *meta) {
 	if (q > 32768 * 4) {
 		q = 32768 * 4; // +12 dB, the ceiling above, expressed in the same units
 	}
-
-	gain_q15 = q;
-	current_db = db;
-	active = (q != 32768);
-
-	printf("replaygain: %s %+.2f dB (peak %.4f)\n", mode == REPLAYGAIN_ALBUM ? "album" : "track", db, peak);
+	return q;
 }
 
+void replaygain_load(const song_metadata_t *meta) {
+	replaygain_mode_t mode = replaygain_mode_now();
+	int q = replaygain_gain_q15(meta, mode);
+	gain_q15 = q;
+	current_db = 20.0 * log10(q / 32768.0);
+	active = (q != 32768);
+	if (active) {
+		printf("replaygain: %s %+.2f dB\n", mode == REPLAYGAIN_ALBUM ? "album" : "track", current_db);
+	}
+}
+
+int replaygain_current_q15(void) { return gain_q15; }
 bool replaygain_active(void) { return active != 0; }
 double replaygain_current_db(void) { return current_db; }
 

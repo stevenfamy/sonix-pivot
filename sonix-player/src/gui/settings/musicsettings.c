@@ -229,6 +229,8 @@ static void mseb_released_cb(lv_event_t *e) {
 // Fade: the volume ramp at each end of a track (see audio.c).
 // ---------------------------------------------------------------------------
 
+static void refresh_active_chevrons(void);
+
 static lv_obj_t *fade_screen;
 static lv_obj_t *fade_switch;
 static lv_obj_t *fade_card, *fade_value, *fade_slider;
@@ -281,6 +283,33 @@ static void fade_slider_cb(lv_event_t *e) {
 	lv_label_set_text_fmt(fade_value, "%d s", seconds);
 }
 
+static lv_obj_t *blend_row, *blend_switch;
+
+static bool blend_enabled(void) { return config_get_bool("audio", "blend", false); }
+
+static void set_blend_enabled(bool enabled) {
+	config_set_bool("audio", "blend", enabled);
+	config_save();
+	if (blend_switch) {
+		lv_obj_set_state(blend_switch, LV_STATE_CHECKED, enabled);
+	}
+	refresh_active_chevrons();
+}
+
+static void blend_toggle_cb(lv_event_t *e) {
+	(void)e;
+	set_blend_enabled(lv_obj_has_state(blend_switch, LV_STATE_CHECKED));
+}
+
+static void fade_page_note(lv_obj_t *container, const char *text) {
+	lv_obj_t *note = lv_label_create(container);
+	lv_label_set_long_mode(note, LV_LABEL_LONG_WRAP);
+	lv_obj_set_width(note, lv_pct(100));
+	lv_obj_add_style(note, &theme_style_text_dim, 0);
+	lv_obj_set_style_text_font(note, fonts_metro_line(), 0);
+	lv_label_set_text(note, tr(text));
+}
+
 static void build_fade_page(gui_config_t *cfg) {
 	fade_screen = lv_obj_create(NULL);
 	lv_obj_t *container = settingsrow_page(fade_screen, cfg, "musicsettings_crossfade_gapless");
@@ -295,16 +324,16 @@ static void build_fade_page(gui_config_t *cfg) {
 		lv_obj_add_state(gapless_switch, LV_STATE_CHECKED);
 	}
 
+	// Two songs at once, on the way from the one to the other (crossover.h).
+	blend_row = settingsrow_toggle(container, "musicsettings_blend", &blend_switch, blend_toggle_cb);
+	lv_obj_set_state(blend_switch, LV_STATE_CHECKED, blend_enabled());
+	fade_page_note(container, "musicsettings_blend_note");
+
 	fade_card = settingsrow_toggle_slider(container, "fade", FADE_STEPS, &fade_switch, &fade_value,
 										  &fade_slider, fade_toggle_cb, fade_slider_cb);
 	lv_slider_set_value(fade_slider, fade_seconds_setting() - FADE_MIN_SECONDS, LV_ANIM_OFF);
 
-	lv_obj_t *note = lv_label_create(container);
-	lv_label_set_long_mode(note, LV_LABEL_LONG_WRAP);
-	lv_obj_set_width(note, lv_pct(100));
-	lv_obj_add_style(note, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(note, fonts_metro_line(), 0);
-	lv_label_set_text(note, tr("musicsettings_fade_note"));
+	fade_page_note(container, "musicsettings_fade_note");
 
 	fade_refresh_labels();
 	switcher_attach_back_gesture(fade_screen);
@@ -1004,7 +1033,7 @@ static void refresh_active_chevrons(void) {
 	settingsrow_state(mseb_row, mseb_get_enabled());
 	settingsrow_state(soundfield_row, soundfield_get_enabled());
 	settingsrow_state(crossfeed_row, crossfeed_get_enabled());
-	settingsrow_state(fade_row, musicsettings_fade_enabled());
+	settingsrow_state(fade_row, musicsettings_fade_enabled() || blend_enabled());
 	settingsrow_state(balance_row, balance_get_enabled());
 	settingsrow_state(vlimit_row, volume_limit_enabled());
 }
@@ -1711,6 +1740,8 @@ static void bit_perfect_paint(void) {
 	bp_dim(soundfield_row, on);
 	bp_dim(crossfeed_row, on);
 	bp_dim(balance_row, on);
+	bp_dim(blend_row, on);
+	bp_disable(blend_switch, on);
 	bp_dim(fade_card, on);
 	bp_disable(fade_switch, on);
 	bp_disable(fade_slider, on);
@@ -1737,6 +1768,7 @@ static void bit_perfect_hold(bool on) {
 		bp_note("balance", balance_get_enabled());
 		bp_note("mono", mono_get_enabled());
 		bp_note("fade", musicsettings_fade_enabled());
+		bp_note("blend", blend_enabled());
 		bp_note("held", 1);
 		config_save();
 	}
@@ -1765,6 +1797,7 @@ static void bit_perfect_hold(bool on) {
 		lv_obj_set_state(mono_switch, LV_STATE_CHECKED, mono_get_enabled());
 	}
 	musicsettings_set_fade_enabled(!on && bp_saved("fade"));
+	set_blend_enabled(!on && bp_saved("blend"));
 
 	bp_note("held", on ? 1 : 0);
 	config_save();

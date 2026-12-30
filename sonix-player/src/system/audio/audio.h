@@ -123,9 +123,8 @@ void audio_set_bit_perfect(bool on);
 bool audio_get_bit_perfect(void);
 
 // Fade: ramp the last seconds of a track down to silence and the first seconds
-// of the next up from it. One decoder means the two cannot truly overlap, so
-// this is the ramp-out/ramp-in version of the effect. `seconds` is clamped to
-// 1..12.
+// of the next up from it, one after the other; for both at once see
+// audio_set_blend(). `seconds` is clamped to 1..12.
 void audio_set_fade(bool enabled, int seconds);
 
 // The ends of the track that are played without that fade, because the music
@@ -133,6 +132,10 @@ void audio_set_fade(bool enabled, int seconds);
 // record, and the end, when the next track does. Set before the track is
 // started; the end may be corrected while it plays.
 void audio_set_fade_join(bool in, bool out);
+
+// Whether the track about to be started is one that may go over into the next
+// (crossover.h). Its output is then opened ready for a song of either depth.
+void audio_set_blend(bool wanted);
 
 // The sleep timer: the sound goes down over the 20 seconds before `ms` on
 // CLOCK_MONOTONIC and stays down, whatever track is playing by then; 0 is
