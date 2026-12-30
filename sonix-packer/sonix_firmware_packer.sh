@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# Builds the HiByOS firmware image that boots Sonix Player instead of the stock
+# Builds the HiByOS firmware image that boots Sonix Pivot instead of the stock
 # music player on the HiBy R1. For that player ONLY: an image has the kernel,
 # the panel and the touch drivers of one model in it, nothing on the player
 # checks that before it is flashed, and nobody has tried this firmware on any
@@ -222,7 +222,7 @@ cleanup() { rm -rf "$WORK_DIR" "$SQUASH_DIR" "$MERGED_SQUASHFS" 2>/dev/null || t
 trap cleanup EXIT
 
 say "${BLUE}###############################################${NC}"
-say "${BLUE}###   SONIX PLAYER -- FIRMWARE PACKER       ###${NC}"
+say "${BLUE}###   SONIX PIVOT -- FIRMWARE PACKER        ###${NC}"
 say "${BLUE}###############################################${NC}"
 say ""
 
