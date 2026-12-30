@@ -929,7 +929,7 @@ sonix-player/
 │   ├── assets/                      
 │   │   ├── gui/                     some of the .png assets the UI loads at runtime - the rest are inside the binary.
 │   │   ├── fonts/                   the faces: default, bold, Japanese, Korean (Hangul from Pretendard, OFL), Thai, Arabic
-│   │   └── icons/                   220 SVGs and PNGs, baked into src/gui/shell/icons.c
+│   │   └── icons/                   176 SVGs and PNGs, baked into src/gui/shell/icons.c
 │   │   
 │   │
 │   ├── launcher/                    sonix_launch.c: runs the player, reboots when it exits
