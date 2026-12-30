@@ -21,9 +21,8 @@ Qobuz, iPod mode, the other themes and all visualisers but one
 > it from [its own page](https://github.com/Tartarus6/sonix-player).
 
 > [!Warning]
-> Work in progress and not released. The Metro home screen and music lists
-> have run on a real R1. Flash at your own risk: nobody here is responsible if
-> it breaks your device.
+> Work in progress and not released. It is tried on one real R1, its maker's.
+> Flash at your own risk: nobody here is responsible if it breaks your device.
 
 <p align="center"><img src="docs/screenshots/metro-home.png" width="200" alt="Metro home screen"> <img src="docs/screenshots/metro-lists.png" width="200" alt="Metro music lists"> <img src="docs/screenshots/metro-stats.png" width="200" alt="Metro stats"> <img src="docs/screenshots/metro-settings.png" width="200" alt="Metro settings"> <img src="docs/screenshots/metro-now-playing.png" width="200" alt="Metro Now Playing"> <img src="docs/screenshots/metro-now-playing-controls.png" width="200" alt="Metro Now Playing controls"> <img src="docs/screenshots/metro-quick-panel.png" width="200" alt="Metro quick panel"> <img src="docs/screenshots/metro-lock-screen.png" width="200" alt="Metro lock screen"></p>
 
@@ -60,6 +59,13 @@ with Microsoft or HiBy.
   Lists have no cards, larger names in Selawik Light, and the playing row's
   name in the accent colour. Every page has a black background. The big
   **music** at the top is the way back to Home; swiping right works too.
+- **Letters**: while a long list scrolls, a square shows the letter you are at. Tap
+  it for all the letters as tiles, and tap one to go there.
+- **search** has its results under three words, **tracks**, **albums** and
+  **artists**, each with its count. Every text field looks the same, a white box, over
+  a flat keyboard whose keys leave no gaps between them.
+- **equaliser**: the presets are words across the top, with the one in use lit, also
+  after a restart. The curve fills the width: drag a point, or tap it and use - and +.
 - **more** is a list of large words, with two words across the top: **apps**, and
   **streaming** for radio and podcasts. The arrows button beside the heading puts
   everything in order, there and on Home, or hides it.
@@ -78,6 +84,9 @@ with Microsoft or HiBy.
   **not found** while they are looked up.
 - **books** has two: **library**, covers three across with the last-read book
   first and the others by title, and **bookmarks**, every mark grouped by book.
+  The menu of an open book is a black band with **chapters**, **text** and **look**.
+- **chapters** lists every chapter of an audiobook, however many there are, each with
+  its start and length, or its number when the book is a folder of files.
 - **files** shows the way to a folder as words: tap one to go back up to it. Moving
   and copying pick their folder the same way, and never write over a file.
 - **dac** shows every sample rate the player offers a computer, with the one in
@@ -110,6 +119,10 @@ with Microsoft or HiBy.
   **sonixlink** and **dlna**. Tap one or swipe between them; each shows its switch,
   and its networks or devices, right there. Holding one of their tiles in the quick
   panel opens that word.
+- **AirPods** show left, right and case as rows with a thin battery bar, over the
+  noise modes. The **Bluetooth receiver** has the same look.
+- **First start**: a welcome in every language in turn, then the language, Wi-Fi, and
+  the date and time on wheels, where a month has only the days it has.
 - **Pop-ups** are blocks: menus are separate flat squares with the chosen one in
   the accent colour, and questions and notices are a band across the screen with
   square buttons.
@@ -174,6 +187,8 @@ with Microsoft or HiBy.
   A radio station has the same controls over a page of its own: its name in large
   words, what is on, where it is, and the world rising over the bottom edge, turned
   to it and lit by the sun of the moment. Drag it round, or tap it for the controls.
+- **A settings value ends at a line break**, so the name of a file on the card can no
+  longer change other settings.
 - Fixes picked from upstream Sonix Player: the audiobook "PART" tag, up to 64
   MP4 freeform tags, the firmware partition size check, OTA and storage
   checks while the card is shared with a computer, the Vancouver time zone,
@@ -891,7 +906,7 @@ sonix-player/
 │   ├── assets/                      
 │   │   ├── gui/                     some of the .png assets the UI loads at runtime - the rest are inside the binary.
 │   │   ├── fonts/                   the faces: default, bold, Japanese, Korean (Hangul from Pretendard, OFL), Thai, Arabic
-│   │   └── icons/                   237 SVGs and PNGs, baked into src/gui/shell/icons.c
+│   │   └── icons/                   220 SVGs and PNGs, baked into src/gui/shell/icons.c
 │   │   
 │   │
 │   ├── launcher/                    sonix_launch.c: runs the player, reboots when it exits
@@ -917,7 +932,7 @@ sonix-player/
 │   │   │   ├── nowplaying/          player screen, cover art, cassette, queue, chapters,
 │   │   │   │                        lyrics search
 │   │   │   ├── settings/            18 files, one page each
-│   │   │   ├── shell/               28 files: theme, screen switcher, status bar, control centre,
+│   │   │   ├── shell/               38 files: theme, screen switcher, status bar, control centre,
 │   │   │   │                        keyboard, popups, toasts, settings rows, first start, icons.c
 │   │   │   ├── streaming/           podcast and radio pages, OPML import
 │   │   │   └── wireless/            Wi-Fi, file transfer, AirPlay, DLNA, SonixLink

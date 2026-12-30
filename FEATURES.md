@@ -16,32 +16,34 @@ This is everything Sonix Pivot can do today, on the **HiBy R1**.
 ## First start
 
 - Choose the language, then connect to Wi-Fi so the date and time are set by themselves. You can skip the Wi-Fi step.
-- If there is no microSD card in the player, a message tells you.
+- If there is no microSD card in the player, the pages that need one say so.
 
 ## Music library
 
 > Scan the library from Settings > Music. You choose which folders of the card are scanned.
 
-- **Home Stats** - Listening time, qualifying plays and charts by week, month, year or all time, plus top artists, albums and tracks. Swipe or tap between the periods. Existing lifetime counts are retained; dated stats start with this firmware. Streaming is now under More.
-- **Main page** - All tracks, Albums, Artists, Album artists, Genres, Years, Favourites, Most played, Playlists and Browse. You can rearrange the tiles and hide the ones you don't use.
+- **Home Stats** - Listening time, qualifying plays and charts by week, month, year or all time, plus top artists, albums and tracks. Swipe or tap between the periods. Play counts from before are kept; stats by date start with this firmware.
+- **Sections** - All tracks, Albums, Artists, Album artists, Genres, Years, Favourites, Most played, Playlists and Browse are the words across the top of Music: tap one or swipe. You can put them in order and hide the ones you don't use.
+- **Album view** - covers four across, or a list.
 - **Browse** - go through the folders of the card as they are.
-- **Search** across tracks, albums and artists.
+- **Search** - results are under three words, tracks, albums and artists, each with its count.
 - **Sorting** - by name, date added or year. Albums can also be grouped by artist A-Z or Z-A, with album titles A-Z within each artist.
-- **Letters** - a long list shows the letter you are at while it scrolls; tap it to jump to another one.
+- **Letters** - a long list shows the letter you are at in a square while it scrolls. Tap it for all the letters, and tap one to go there. The radio's long lists of countries, languages and genres have it too.
 - **Sorting works with every alphabet**, ignores upper and lower case and accents, and skips words like "The" at the start (you can turn that off).
 - **Albums with the same name stay apart** when they belong to different artists or folders.
 - **Split artists and genres** - a track with "A & B" or "A feat. B" shows up under both names. You choose the symbols that split them, and you can add names that must never be split.
-- **Join albums** - tracks of the same album in the same folder become one album, even if the artists are different.
+- **Join albums** - tracks of the same album in the same folder become one album, even if the artists are different. **Merge albums by name** does it across folders.
 - **Detect changes** - new tracks are added by themselves when the player starts, when the microSD goes back in, after USB or after Wi-Fi transfer. It can also pick up tracks you retagged.
 - **Album page** - the artist and album in capitals over the cover, with the year, number of tracks and length beside it and round Play and Shuffle buttons, then the numbered tracks with their length and play count.
 - **Tapping an artist, a genre or a year** can open its albums instead of its tracks.
 - **Show artist** under the title in the lists you choose.
-- **Quality badge** under the title: lossy, CD, Hi-Res or DSD.
+- **Quality badge** and **play count** under the title, each one optional.
 - **Go to current track** - the lists open on what is playing.
 - **Favourites** and **Most played** - the player counts how many times you listen to every track.
+- **Random track** - add one to the queue from the play button of a list.
 - **Selection** - long press a track, album or artist to select more, then add them all to the queue, to the favourites or to a playlist, or remove them from a playlist.
 - **Delete tracks** from the card, after asking (turn it on in the settings first).
-- **Playlists** - one of the words of the Music page, each with the covers of its first four albums. Create, rename, reorder and delete. You can back them up to the card as `.m3u` files that other players can read, and import `.m3u` playlists back, even when some files were moved.
+- **Playlists** - one of the words of the Music page, each with the covers of its first four albums. Create, rename, reorder and delete. An empty one says how to fill it. You can back them up to the card as `.m3u` files that other players can read, and import `.m3u` playlists back, even when some files were moved.
 
 ## Playback
 
@@ -51,42 +53,47 @@ This is everything Sonix Pivot can do today, on the **HiBy R1**.
 - **Add to queue** - as the next track or at the end.
 - **Queue** - reorder it, select tracks in it, and see the **history** of what you played today, yesterday and before.
 - **Gapless** - no silence between tracks of the same album, also over Bluetooth.
-- **Fade** - the end of a track fades into the next one, from 1 to 12 seconds.
-- **ReplayGain** - off, by track or by album, read from the tags.
+- **Fade** - the end of a track fades into the next one, from 1 to 10 seconds.
+- **ReplayGain** - off, by track, by album, or by track only when shuffled, read from the tags.
 - **Remember track** - the queue and the position are still there after a restart. You can also open Now Playing straight away at startup.
 - **Sleep timer** - set a time and the playback pauses by itself when it runs out. There is one for music, one for audiobooks and one for podcasts.
 
 ## Now Playing
 
 - The cover with the artist and album in capitals over it and the next songs under it, on a photo of the artist or the blurred cover. A tap brings up play, skip, volume and the menu.
+- Swipe the cover left for the next song, right for the previous one. Hold it for the menu. Tap the artist's name for everything by them.
+- **Artist photos** - from an `artist.jpg` beside the music, or downloaded once over Wi-Fi and kept on the card. **Artist photo** in the menu lets you pick another one, or none.
+- **HI-RES** shows with the controls on a lossless file of more than 16 bits or 48 kHz, and on DSD.
+- **Cassette** - the song as a tape, its reels turning while it plays.
 - **Cover colour** - the progress bar and the sung line take the main colour of the cover.
-- **Queue**, **Details** (format, bitrate, size, ReplayGain and more) and **Show album** from the menu.
+- **Queue**, **Cassette**, **Show album**, **Artist photo** and **Details** (the tags, and the file's format, bitrate, size and ReplayGain) from the menu.
 - **Chapters** and **speed** when an audiobook or a podcast is playing.
 
 ## Lyrics
 
-- Swipe on the cover to show the lyrics. Synced lyrics follow the song line by line, and the screen stays on while you read them.
+- Tap the microphone beside the cover to show the lyrics, or swipe left next to the cover. The ring in the corner goes back to the cover. Synced lyrics follow the song line by line, tapping a line plays from there, and the screen stays on while you read them.
 - Lyrics are read from a `.lrc` or `.txt` file with the same name as the track, or from the tags of the file.
 - **Download from LRCLIB** - when a track has no lyrics, the player can look for them online: those with the song's length come first, and you can read one before applying it (synced or text only). If Wi-Fi is off, it asks to turn it on and starts the search by itself.
 
 ## Sound
 
-- **Graphic EQ** - 10 bands, ±12 dB, with 10 presets (Flat, Rock, Pop, Jazz, Classical, Dance, Bass, Treble, Vocal, Acoustic) and as many of your own as you like.
+- **Graphic EQ** - 10 bands, ±12 dB, with 10 presets (Flat, Rock, Pop, Jazz, Classical, Dance, Bass, Treble, Vocal, Acoustic) and as many of your own as you like. The presets are words to tap across the top, and the one in use stays lit. Drag a point of the curve, or tap it and use - and + for half a dB. The bands can be wide, normal or narrow.
 - **Parametric EQ (PEQ)** - 10 bands, each with its own frequency, gain, Q and shape (peak, low shelf, high shelf, low pass, high pass), plus a preamp. The graph shows the real curve. Tap a number to type it on a keypad.
   > PEQ presets are `.txt` files in the `PEQ` folder of the card, in the Equalizer APO format.
 - **AutoEq** - type the name of your headphones and the player downloads their correction over Wi-Fi.
 - **MSEB** - the same sound tuning as the stock HiBy player, with 10 sliders (Temperature, Extended bass, Bass texture, Note thickness, Vocals, Female overtones, Male vocal, Female vocal, Instruments, Air).
+- **Bit-perfect** - one switch that holds off ReplayGain, the EQ, PEQ and MSEB, the effects and the fade, and puts them back as they were.
 - **Soundfield** - make the stereo image narrower (down to mono) or wider.
 - **Crossfeed** - mixes a bit of each channel into the other, like speakers do.
 - **Channel balance** and **Mono audio**.
 - The EQ, PEQ and MSEB also work on radio and streaming.
-- **DAC settings** - 4 digital filters, DRE, NOS, high gain, and gain compensation for DSD.
+- **DAC settings** - 4 digital filters, NOS, high gain, and gain compensation for DSD.
 - **DSD** - played natively, or converted to PCM when the output cannot take it (for example over Bluetooth).
 
 ## Volume and outputs
 
 - **The same volume curve** as the stock player.
-- **Remember volume** - one level for each output: 3.5 mm, 4.4 mm, USB-C and Bluetooth.
+- **Remember volume** - one level for each output: 3.5 mm, USB-C and Bluetooth.
 - **Volume limit** - a maximum volume for each output.
 - **Volume steps** - how much one press of the volume key changes the volume.
 - **Line out** - the jack goes to a fixed level for an amplifier, and your volume comes back when you turn it off.
@@ -99,11 +106,11 @@ This is everything Sonix Pivot can do today, on the **HiBy R1**.
 
 - **Radio** - thousands of stations by country, language or genre, plus search, favourites and recently played. MP3, AAC and FLAC stations.
   > **My stations** - write your own list in a `radio.txt` file in the root of the card, one station per line: `name, address`.
-- **Last.fm** - scrobbles what you listen to. Without Wi-Fi the plays are kept and sent the next time the player connects.
+- **Last.fm** - scrobbles what you listen to, and without Wi-Fi keeps the plays for the next time the player connects. It only works in a build with your own Last.fm API key in it ([how](README.md#streaming-keys)); without one its page says Unavailable.
 
 ## Podcasts
 
-- **Search** and **Trending** from the Podcast Index catalogue, or add a podcast by its feed address.
+- **Search** and **Trending** from Apple Podcasts, or add a podcast by its feed address. No account or key is needed.
 - **Follow** up to 100 podcasts.
 - **Download** episodes to the card, one at a time or many together, and listen to them without Wi-Fi.
 - **Podcasts on the card** - your own podcasts are played too.
@@ -119,9 +126,9 @@ This is everything Sonix Pivot can do today, on the **HiBy R1**.
 
 > Audiobooks go in the `Audiobooks` folder, in any subfolder. `Audiobooks/Author/Series/...` is used for the author and the series when the tags don't say.
 
-- **Library, Series, Authors and Continue**, each sortable. Continue shows the books you started, with the finished ones one tap away.
+- **Continue, Library, Authors, Series, Finished and Bookmarks** are the words across the top. Continue shows the books you started.
 - **A book can be one file or a whole folder** - an `.m4b`, an `.mp3` or any other file with chapters, or a folder of files (with `CD 1`, `Disc 2` subfolders too).
-- **Chapters** are read from the file, and the position is remembered for every book.
+- **Chapters** are read from the file, as many as there are, each with its start and length (in a folder of files, its number). The position is remembered for every book.
 - **Speed** from 0.5x to 2.0x without changing the pitch.
 - **Skip buttons** - choose how far back and forward they jump: 10, 30 or 60 seconds.
 - **Rewind after pause** by a few seconds, so you don't lose the thread.
@@ -135,7 +142,7 @@ This is everything Sonix Pivot can do today, on the **HiBy R1**.
 
 - EPUB 2 and 3, with covers, pictures, headings, lists, quotes and the table of contents.
 - Japanese books that are written vertically are shown vertically.
-- Text size, line spacing, word spacing and margins.
+- Hold the middle of a page for the menu: chapters, text (size, line spacing, word spacing and margins) and look.
 - Three reading themes (Paper, Sepia, Night) and three page-turn animations.
 - **Bookmarks** - double tap the top of a page. Up to 64 per book.
 - **Reading bar** at the bottom with chapter, page, progress, battery and clock, each one optional.
@@ -153,7 +160,7 @@ This is everything Sonix Pivot can do today, on the **HiBy R1**.
 
 - **Wi-Fi** - see the networks around you, connect, forget, and see the details of the one you are on.
 - **Bluetooth headphones and speakers** - pair, connect and forget. The best codec your device supports is chosen by itself, and you can see the list. The volume can be synced with the headphones, and you can rename your paired devices.
-- **AirPods** - battery for each earbud and the case, and noise control (off, noise cancellation, transparency, adaptive). You choose which modes the stem switches between.
+- **AirPods** - battery for each earbud and the case, as bars that turn red when low, and noise control (off, noise cancellation, transparency, adaptive). You choose which modes the stem switches between.
 - **Bluetooth receiver** - a phone or a computer connects to the player and plays through it, like a speaker. The codec and the quality of what comes in are shown.
 - **AirPlay** - play from an iPhone, iPad or Mac on the player.
 - **DLNA** - send music to the player from an app on your phone (needs a microSD card).
@@ -163,7 +170,7 @@ This is everything Sonix Pivot can do today, on the **HiBy R1**.
 
 ## Control centre and status bar
 
-- Pull down from the status bar (or tap it) to open the **Control centre**: what is playing, brightness, and buttons for Wi-Fi, Bluetooth, AirPlay, DLNA, SonixLink, Wi-Fi transfer, EQ, PEQ, MSEB, Fade, Gapless, Gain, Line out and the three sleep timers.
+- Pull down from the status bar to open the **Control centre**: what is playing, brightness, and buttons for Wi-Fi, Bluetooth, AirPlay, DLNA, SonixLink, Wi-Fi transfer, EQ, PEQ, MSEB, Soundfield, Fade, Gapless, Gain, Line out and the three sleep timers.
 - Tap the title or the artist of what is playing to open **Now Playing**.
 - Choose which buttons are shown and in what order.
 - The status bar shows the clock, Wi-Fi, Bluetooth, play or pause and the battery percentage, on the right, over Now Playing as well.
@@ -181,7 +188,7 @@ This is everything Sonix Pivot can do today, on the **HiBy R1**.
 
 - **Metro** look: black pages, large lowercase words, a big back ring in the corner, and six accent colours.
 - **Text size** normal or large, and **rounded corners**.
-- **Brightness** down to 1%, **screen-off time**, **double tap to wake**, and **rotate the screen** by 180°.
+- **Brightness** down to 1%, **screen-off time**, and **rotate the screen** by 180°.
 - **Screensaver** - the lock screen: a large clock, what is playing and the line being sung, over a photo of the artist, the cover, or pictures from the `Screensaver` folder. Swipe up to unlock.
   > Pictures must be JPEG (not progressive), portrait, and no larger than 480x800.
 - **Boot logo** - the default one follows your accent colour, or pick your own picture.
@@ -191,16 +198,16 @@ This is everything Sonix Pivot can do today, on the **HiBy R1**.
 
 - **Standby** after the time you choose, and **auto power-off** when nothing is playing.
 - **Battery screen when off** - plug in the charger with the player off and you see the battery level. Press the power button to see it again, hold it to start the player.
-- **Charge limit** - stop charging before 100% to make the battery last longer: at 80%. You can also limit the charging current to 500 mA.
+- **Charge limit** - stop charging at about 80% to make the battery last longer. You can also limit the charging current to 500 mA.
 - **Low battery** - a warning at 5%, and at 1% the player turns itself off with a 10 second countdown, also in standby.
 - **LED** - on or off, and off in standby.
 - **Power menu** - slide to power off or restart.
 
 ## System
 
-- **Date and time** - automatic over Wi-Fi (the time zone is found by itself) or set by hand, with 24-hour or AM/PM clock and daylight saving time.
+- **Date and time** - automatic over Wi-Fi (the time zone is found by itself) or set by hand on wheels, with 24-hour or AM/PM clock and daylight saving time.
 - **Languages** - English, Italiano, Deutsch, Español, Français, Nederlands, Polski, Português BR, Čeština, Russian, Chinese and Japanese. Titles in Korean, Thai and Arabic are shown too.
-- **Firmware update** - over the internet with the full list of changes, or from a `.upt` file on the card.
+- **Firmware update** - from a `.upt` file on the card. **Via internet** still looks at the Sonix Visualiser releases, so it would replace Sonix Pivot: don't use it.
 - **About** - device, serial number, card space and version.
 - **Factory reset** - settings, Wi-Fi networks and Bluetooth devices are erased. The music on the card is not touched.
 - **Developer options** - tap "Build number" five times in About: ADB, log to the microSD, database log, Bluetooth log, and running processes and memory.
