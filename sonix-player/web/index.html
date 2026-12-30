@@ -3,27 +3,25 @@
   sonix_player -- Trasferimento Wi-Fi
 
   TEMPLATE. This is not the page that gets served: tools/web_to_c.py assembles
-  it, replacing three placeholders, and writes both the finished page
+  it, replacing two placeholders, and writes both the finished page
   (web/build/index.html, openable in a browser) and the C string the player
-  carries (src/system/webpage.h).
+  carries (src/system/net/webpage.h).
 
-  The placeholders are HTML comments named ICONS, LOGO and FAVICON. They are
+  The placeholders are HTML comments named ICONS and FAVICON. They are
   spelled out below without their comment markers on purpose -- writing one of
   them here in full would close THIS comment at that point and spill the rest
   of it onto the page, which is exactly what happened the first time.
 
       ICONS      every web/icons/*.svg, inlined as one <symbol> each,
                  id = the filename without the "-web" suffix
-      LOGO       web/img/logo-web.png, as a data: URL
       FAVICON    web/img/favicon-web.png, as a data: URL
 
   Assembled rather than linked so the page itself stays a single file: the
   player writes one file into thttpd's document root, and a page with no
   stylesheet or script to fetch cannot half-load on a flaky link.
 
-  The one subresource is the typeface -- see the @font-face below. It is
-  deliberately not inlined: it is 6.5 MB, the page is perfectly readable
-  without it, and the browser caches it.
+  The one subresource is the typeface -- see the @font-face below. The page is
+  perfectly readable without it, so it may come late or not at all.
 
   It talks to the firmware's own six CGI programs, whose paths and parameter
   names are compiled into them and cannot be changed:
@@ -37,456 +35,205 @@
     POST move                 -> urlencoded: "oldPath", "newPath"
     POST delete               -> urlencoded: "path"
     GET  hostname             -> the device name, as text
+
+  How the last three answer matters. `move` and `delete` hand their path to a
+  shell (see forShell below) and say "done" whatever the mv or rm in it said,
+  and so does `upload` about its own last step. A refusal -- a path they do not
+  like, a name that is taken, a full card -- is no answer at all: the connection
+  just closes. So this page looks at the card again before it says anything.
 -->
-<html lang="it">
+<html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#1e1e1e">
+<meta name="theme-color" content="#000000">
 <meta http-equiv="cache-control" content="no-cache">
 <title>{{Trasferimento Wi-Fi}}</title>
 <link rel="icon" type="image/png" href="<!--FAVICON-->">
 <style>
-/* ---------------------------------------------------------------------------
-   The device's own typeface.
-
-   /usr/resource/fonts holds the faces the player itself draws with -- the same
-   files src/gui/fonts/fonts.c opens. The player symlinks them into thttpd's
-   document root when it starts the server, so the page renders in the face of
-   the screen it came from.
-
-   Two names for each, because the container is not the same on every firmware:
-   some ship .ttf, some .otf. A `src` list is exactly the right tool for that --
-   the browser tries each in turn and keeps the first that loads and parses.
-
-   Not inlined: the regular face alone is 6.5 MB of full CJK coverage. `swap`
-   means the page draws immediately in the system font and changes over when the
-   file lands; if it never lands -- a firmware without it, or the page opened
-   from somewhere else -- the system font is simply what stays.
-
-   The bold is a family of its own rather than weight 700 of this one, and that
-   is deliberate. As weight 700 of "HiBy UI", a missing bold file would send
-   every heading to the system font while the body stayed in MiSans: half the
-   page in one face, half in another. As a separate family it just falls through
-   to the regular, and the browser synthesises the weight -- so the headings
-   look like headings either way.
-   --------------------------------------------------------------------------- */
+/* The player's own light face, 44 KB, linked next to the page by the player.
+   A name in a script it lacks (Japanese, Cyrillic) is drawn by the system of
+   whoever is looking: the player's 6.5 MB CJK face is not fetched for it. */
 @font-face {
-  font-family: "HiBy UI";
-  src: url("fonts/default.ttf") format("truetype"),
-       url("fonts/default.otf") format("opentype");
-  font-weight: 400;
-  font-style: normal;
+  font-family: "Selawik";
+  src: url("fonts/selawik-light.ttf") format("truetype");
+  font-weight: 300;
   font-display: swap;
 }
 @font-face {
-  font-family: "HiBy UI Bold";
-  src: url("fonts/bold.ttf") format("truetype"),
-       url("fonts/bold.otf") format("opentype");
+  font-family: "Selawik";
+  src: url("fonts/selawik-regular.ttf") format("truetype");
   font-weight: 400;
-  font-style: normal;
   font-display: swap;
 }
 
-/* ---------------------------------------------------------------------------
-   The player's palette, straight out of src/gui/theme.c (Adwaita dark).
-   --------------------------------------------------------------------------- */
 :root {
-  --screen-bg: #242424;
-  --surface: #303030;
-  --surface-pressed: #404040;
-  --panel: #1e1e1e;
   --text: #ffffff;
-  --text-dim: #a0a0a0;
-  /* These two are rewritten byte-for-byte by the player when it installs the
-     page (see install_page() in src/system/wifitransfer.c), so the browser
-     gets the accent colour the device is actually wearing. Both must stay
-     exactly seven characters of "#rrggbb" and appear exactly once. */
+  --text-dim: #8f8f8f;
+  /* Rewritten byte for byte by the player (install_page() in
+     src/system/net/wifitransfer.c): each stays "#rrggbb" and appears once. */
   --accent: #3584e4;
   --accent-pressed: #2b6fc4;
-  --danger: #e01b24;
-  --success: #2ec27e;
-  --line: #3a3a3a;
-  --radius-card: 12px;
-  --radius-panel: 16px;
-
-  /* The device's face first, then whatever this system calls its own. Nothing
-     is fetched from the internet: a page served off a player on a local network
-     has no business waiting for a webfont from somewhere else. */
-  --font-ui: "HiBy UI", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
-             Roboto, Ubuntu, Cantarell, "Noto Sans", "Helvetica Neue", Arial, sans-serif;
-  --font-ui-bold: "HiBy UI Bold", var(--font-ui);
+  --danger: #d13438;
+  --band: #212121;
+  --menu: #4a505c;
+  --edge: 24px;
 }
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 
 html, body {
   margin: 0;
-  padding: 0;
-  background: var(--screen-bg);
+  background: #000;
   color: var(--text);
-  font-family: var(--font-ui);
-  font-size: 16px;
-  line-height: 1.4;
+  font: 300 18px/1.35 "Selawik", "Segoe UI Light", "Segoe UI", system-ui, -apple-system,
+        BlinkMacSystemFont, Roboto, "Helvetica Neue", Arial, sans-serif;
   -webkit-font-smoothing: antialiased;
+  -webkit-text-size-adjust: 100%;
 }
 
-body.dragging { outline: 3px solid var(--accent); outline-offset: -3px; }
+body.dragging { outline: 6px solid var(--accent); outline-offset: -6px; }
 
-/* ---------------------------------------------------------------------------
-   Layout
-   Phone: one column, big rows, buttons collapse to their glyphs.
-   Desktop (>= 900px): the same column, wider, with size and date columns and
-   tighter rows -- a file list, rather than a phone page stretched sideways.
-   --------------------------------------------------------------------------- */
+button { -webkit-appearance: none; appearance: none; border: 0; margin: 0; padding: 0; border-radius: 0;
+         background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+:focus { outline: 2px solid var(--accent); outline-offset: 2px; }
+:focus:not(:focus-visible) { outline: 0; }
 
-.masthead {
-  position: sticky;
-  top: 0;
-  z-index: 20;
-  background: var(--panel);
-  border-bottom: 1px solid var(--line);
-  padding: 10px 16px;
-  padding-top: max(10px, env(safe-area-inset-top));
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-.masthead b {
-  font-family: var(--font-ui-bold);
-  font-size: 17px;
-  font-weight: 600;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.masthead .logo { margin-left: auto; height: 26px; width: auto; display: block; flex: 0 0 auto; }
+/* The firmware's own words are lowercase; names off the card keep their case. */
+.brand, .label, .count, .colhead, .btn, .popover button, .card h2 { text-transform: lowercase; }
 
-.shell { max-width: 1000px; margin: 0 auto; padding: 18px 16px 90px; }
-
-.head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
-.head .where { min-width: 0; }
-.head .where h1 {
-  margin: 0;
-  font-family: var(--font-ui-bold);
-  font-size: 22px;
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.head .count { color: var(--text-dim); font-size: 13px; }
-.head .tools { margin-left: auto; display: flex; gap: 8px; flex: 0 0 auto; }
-
-.crumbs {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 2px;
-  margin: 0 0 12px;
-  color: var(--text-dim);
-  font-size: 13px;
-}
-.crumbs:empty { display: none; }
-.crumbs a { color: var(--accent); text-decoration: none; cursor: pointer; }
-.crumbs a:hover { text-decoration: underline; }
-.crumbs .sep { opacity: .45; display: inline-flex; }
-.crumbs .sep .svgicon { width: 13px; height: 13px; }
-.crumbs .here { color: var(--text); }
-
-/* --- buttons --- */
-.btn {
-  appearance: none;
-  border: 0;
-  background: var(--surface);
-  color: var(--text);
-  font: inherit;
-  font-size: 15px;
-  border-radius: 10px;
-  padding: 11px 15px;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  cursor: pointer;
-  transition: background .12s;
-  white-space: nowrap;
-}
-.btn:hover { background: var(--surface-pressed); }
-.btn:active { transform: translateY(1px); }
-.btn.accent { background: var(--accent); }
-.btn.accent:hover { background: var(--accent-pressed); }
-.btn.danger { background: var(--danger); }
-.btn:disabled { opacity: .4; cursor: default; }
-.btn:disabled:hover { background: var(--surface); }
-
-.btn-icon {
-  width: 44px;
-  height: 44px;
-  padding: 0;
-  justify-content: center;
-  border-radius: 12px;
-  background: transparent;
-}
-.btn-icon:hover { background: var(--surface); }
-
-.svgicon {
-  width: 20px;
-  height: 20px;
-  flex: 0 0 auto;
-  display: block;
-  /* The glyphs are Lucide: outlines, not filled shapes. These properties are
-     inheritable, so setting them here reaches into the <use> content -- which
-     is why the symbols carry no presentation attributes and one rule dresses
-     all of them. */
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-.svgicon.big { width: 24px; height: 24px; }
-
+.svgicon { width: 24px; height: 24px; flex: 0 0 auto; display: block; fill: none; stroke: currentColor;
+           stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .hidden-input { display: none; }
 
-/* --- the listing --- */
-.list { display: flex; flex-direction: column; gap: 8px; }
+/* --- heading, corner icons, app bar --- */
+.shell { max-width: 1080px; margin: 0 auto; padding: 0 var(--edge) 120px; position: relative; }
+/* sized so that the longest translation ("trasferimento") still fits */
+.brand { font-size: 17vw; line-height: 1; padding: 44px 0 4px; margin-left: -4px; letter-spacing: -1px; white-space: nowrap; }
+.corner { position: absolute; top: 8px; right: 12px; display: flex; }
+.btn-icon { width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; }
+.btn-icon:hover { color: var(--accent); }
+.btn-icon:disabled { opacity: .35; cursor: default; color: inherit; }
 
-.row {
-  background: var(--surface);
-  border-radius: var(--radius-card);
-  min-height: 66px;
-  display: grid;
-  grid-template-columns: 24px minmax(0, 1fr) auto 44px;
-  align-items: center;
-  gap: 14px;
-  padding: 0 8px 0 18px;
-}
+.appbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; background: #000; display: flex;
+          justify-content: space-around; align-items: flex-start; padding: 10px 8px; padding-bottom: max(10px, env(safe-area-inset-bottom)); }
+.round { width: 33%; font-size: 14px; line-height: 1.2; font-weight: 400; text-align: center; }
+.round .svgicon { width: 48px; height: 48px; padding: 11px; margin: 0 auto 6px; border: 2px solid #fff; border-radius: 50%; }
+.round:hover .svgicon { background: #333; }
+.round:active .svgicon { background: var(--accent-pressed); }
+.round.accent .svgicon { background: var(--accent); border-color: transparent; background-clip: border-box; }
+
+/* --- where we are: the way here in grey, the folder itself lit --- */
+.trail { margin: 6px 0 2px; }
+.crumbs { display: inline; font-size: 18px; color: var(--text-dim); }
+.crumbs .here, .crumbs .sep .svgicon { display: none; }
+.crumbs .sep::before { content: "/"; margin: 0 8px; }
+.crumbs button:hover { color: #fff; }
+.trail h1 { outline: 0; margin: 0; font-size: 36px; line-height: 1.15; font-weight: 300; overflow-wrap: anywhere; word-break: break-word; }
+.count { color: var(--text-dim); font-size: 16px; font-weight: 400; min-height: 22px; margin-bottom: 14px; }
+
+/* --- the listing: flat rows, a grey line under the name --- */
+.colhead { display: none; }
+.row { display: grid; grid-template-columns: 40px auto minmax(0, 1fr) 44px; align-items: center; padding: 9px 0; }
 .row.tappable { cursor: pointer; }
-.row.tappable:hover { background: var(--surface-pressed); }
+.row .glyph { grid-row: 1 / 3; align-self: start; padding-top: 4px; }
+.row .name { grid-column: 2 / 4; grid-row: 1; font-size: 22px; line-height: 1.25; min-width: 0; overflow-wrap: anywhere; word-break: break-word; }
+.row .size, .row .date { grid-row: 2; color: var(--text-dim); font-size: 15px; font-weight: 400; white-space: nowrap; }
+.row .size { grid-column: 2; }
+.row .size:not(:empty) { margin-right: 16px; }
+.row .date { grid-column: 3; }
+.row .menu { grid-column: 4; grid-row: 1 / 3; position: relative; margin-right: -12px; }
+.row.tappable:hover .name { color: var(--accent); }
+.empty, .loading { color: var(--text-dim); font-size: 24px; padding: 24px 0; }
 
-.row .glyph { color: var(--text-dim); display: flex; }
-.row .glyph.folder { color: var(--accent); }
+/* --- the row menu: the player's flat plates --- */
+.popover { position: absolute; right: 12px; top: 44px; z-index: 40; width: 216px; }
+.popover.up { top: auto; bottom: 44px; }
+.popover button { display: block; width: 100%; background: var(--menu); font-size: 22px; padding: 11px 16px; margin-bottom: 3px; }
+.popover .svgicon { display: none; }
+.popover button:hover, .popover button:focus { background: var(--accent); }
 
-.row .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 17px; }
-.row .size { color: var(--text-dim); font-size: 13px; white-space: nowrap; text-align: right; }
-.row .date { display: none; }
-.row .menu { position: relative; }
-
-.empty, .loading { color: var(--text-dim); text-align: center; padding: 44px 10px; font-size: 16px; }
-.loading .svgicon { margin: 0 auto; }
-
-/* --- the row menu, the player's popover --- */
-.popover {
-  position: absolute;
-  right: 0;
-  top: 46px;
-  z-index: 40;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-card);
-  padding: 6px;
-  min-width: 196px;
-  display: flex;
-  flex-direction: column;
-}
-.popover.up { top: auto; bottom: 46px; }
-.popover button {
-  appearance: none;
-  border: 0;
-  background: transparent;
-  color: var(--text);
-  font: inherit;
-  font-size: 16px;
-  text-align: left;
-  padding: 12px 14px;
-  border-radius: 8px;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  cursor: pointer;
-}
-.popover button:hover { background: var(--surface); }
-.popover button.danger { color: #ff7b7b; }
-
-/* --- uploads --- */
-.uploads { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
-.uploads:empty { display: none; }
-.upload { background: var(--surface); border-radius: var(--radius-card); padding: 12px 8px 14px 18px; }
-.upload .head2 { display: flex; align-items: center; gap: 12px; }
-.upload .head2 .name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; }
-.upload .head2 .pct { color: var(--text-dim); font-size: 13px; font-variant-numeric: tabular-nums; }
-.bar { height: 6px; border-radius: 3px; background: var(--panel); margin-top: 10px; overflow: hidden; }
+/* --- an upload: the number is the news --- */
+.upload { padding: 4px 0 22px; }
+.upload .head2 { display: flex; align-items: center; }
+.upload .head2 > .svgicon { display: none; }
+.upload .pct { order: -1; font-size: 64px; line-height: 1.1; min-width: 2.35em; letter-spacing: -1px; }
+.upload .name { flex: 1 1 auto; min-width: 0; font-size: 18px; line-height: 1.3; overflow-wrap: anywhere; word-break: break-word; }
+.upload .nth { display: block; color: var(--text-dim); font-size: 15px; font-weight: 400; }
+.upload .nth:empty { display: none; }
+.upload .btn-icon { margin: 0 -12px 0 8px; flex: 0 0 auto; }
+.bar { height: 4px; background: #444; margin-top: 8px; }
 .bar > span { display: block; height: 100%; width: 0; background: var(--accent); transition: width .15s linear; }
 
-/* --- veil, cards, toasts: the same shapes as the player's own --- */
-.veil {
-  position: fixed;
-  inset: 0;
-  z-index: 100;
-  background: rgba(0, 0, 0, .6);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 20px;
-}
+/* --- questions: a band across the top, clear of a phone's keyboard --- */
+.veil { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 100; background: rgba(0, 0, 0, .65); }
 .veil[hidden] { display: none; }
+.card { background: var(--band); padding: 36px var(--edge) 28px; }
+.card > * { max-width: 1000px; margin-left: auto; margin-right: auto; }
+.card h2 { margin-top: 0; margin-bottom: 8px; font-size: 40px; line-height: 1.15; font-weight: 300; }
+.card p { margin-top: 0; margin-bottom: 18px; color: #b0b0b0; overflow-wrap: anywhere; word-break: break-word; }
+.card input { display: block; width: 100%; border: 0; border-radius: 0; background: #fff; color: #000; font: inherit; font-size: 22px; padding: 10px 12px; }
+.card .actions { display: flex; margin-top: 22px; }
+.card .btn { flex: 1 1 0; max-width: 260px; margin-right: 12px; border: 2px solid #fff; padding: 11px 14px; font-size: 20px; text-align: center; }
+.card .btn:last-child { margin-right: 0; }
+.card .btn:hover { background: #444; }
+.card .btn.accent { background: var(--accent); border-color: transparent; background-clip: border-box; }
+.card .btn.danger { background: var(--danger); border-color: var(--danger); }
 
-.card {
-  background: var(--surface);
-  border-radius: var(--radius-panel);
-  padding: 24px;
-  width: 100%;
-  max-width: 430px;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-.card h2 { margin: 0; font-family: var(--font-ui-bold); font-size: 20px; font-weight: 600; text-align: center; }
-.card p { margin: 0; color: var(--text-dim); font-size: 15px; text-align: center; word-break: break-all; }
-.card input[type=text] {
-  appearance: none;
-  border: 0;
-  background: var(--panel);
-  color: var(--text);
-  font: inherit;
-  font-size: 17px;
-  border-radius: 10px;
-  padding: 14px;
-  width: 100%;
-}
-.card input[type=text]:focus { outline: 2px solid var(--accent); }
-.card .actions { display: flex; gap: 10px; margin-top: 4px; }
-.card .actions .btn { flex: 1 1 0; justify-content: center; }
-.card.wide { max-width: 540px; }
+/* where a move goes: a page of its own, as on the player */
+.card.wide { background: #000; height: 100%; display: flex; flex-direction: column; }
+.card.wide > * { width: 100%; }
+.pickhere { color: var(--text-dim); }
+.pickhere .here { color: #fff; }
+.pickhere .sep .svgicon { display: none; }
+.pickhere .sep::before { content: "/"; margin: 0 8px; }
+.picker { flex: 1 1 0; overflow-y: auto; margin-top: 14px; }
+.picker button { display: flex; align-items: center; width: 100%; padding: 12px 0; font-size: 24px; }
+.picker button .svgicon { margin-right: 16px; }
+.picker button span { min-width: 0; overflow-wrap: anywhere; word-break: break-word; }
+.picker .none { color: var(--text-dim); padding: 16px 0; }
 
-/* --- the folder picker ---------------------------------------------------
-   Where a move goes is a place, and places are chosen by looking at them. The
-   list below is the same shape as the page's own rows, one step in per tap.
-   ------------------------------------------------------------------------- */
-.pickhere {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 2px;
-  color: var(--text-dim);
-  font-size: 13px;
-  min-height: 20px;
-}
-.pickhere a { color: var(--accent); text-decoration: none; cursor: pointer; }
-.pickhere a:hover { text-decoration: underline; }
-.pickhere .sep { opacity: .45; display: inline-flex; }
-.pickhere .sep .svgicon { width: 13px; height: 13px; }
-.pickhere .here { color: var(--text); }
-
-.picker {
-  background: var(--panel);
-  border-radius: 10px;
-  padding: 6px;
-  max-height: min(46vh, 320px);
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.picker button {
-  appearance: none;
-  border: 0;
-  background: transparent;
-  color: var(--text);
-  font: inherit;
-  font-size: 16px;
-  text-align: left;
-  padding: 12px 12px;
-  border-radius: 8px;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  cursor: pointer;
-  min-width: 0;
-}
-.picker button:hover { background: var(--surface); }
-.picker button .svgicon { color: var(--accent); }
-.picker button span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.picker .none { color: var(--text-dim); font-size: 14px; padding: 16px 12px; text-align: center; }
-
-.toasts {
-  position: fixed;
-  left: 0; right: 0;
-  bottom: max(16px, env(safe-area-inset-bottom));
-  z-index: 200;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  padding: 0 14px;
-  pointer-events: none;
-}
-.toast {
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-card);
-  padding: 14px 18px;
-  max-width: 560px;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  font-size: 15px;
-  pointer-events: auto;
-}
-.toast.error .svgicon { color: var(--danger); }
-.toast.ok .svgicon { color: var(--success); }
+/* --- notices: a flat strip along the top edge --- */
+.toasts { position: fixed; left: 0; right: 0; top: 0; z-index: 200; pointer-events: none; }
+.toast { display: flex; align-items: center; padding: 14px var(--edge); background: var(--danger); font-weight: 400; overflow-wrap: anywhere; word-break: break-word; }
+.toast.ok { background: var(--accent); }
+.toast .svgicon { margin-right: 14px; }
 
 .spin { animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
-/* --- phone --- */
-@media (max-width: 460px) {
-  .row { padding-left: 14px; gap: 10px; grid-template-columns: 24px minmax(0, 1fr) auto 40px; }
-  .row .name { font-size: 16px; }
-  .btn .label { display: none; }
-  .btn { padding: 11px 13px; }
-  .head .where h1 { font-size: 20px; }
-}
-
-/* --- desktop: columns and tighter rows --- */
+/* --- computer: the way here in large words, columns, app bar by the heading --- */
+@media (min-width: 560px) { .brand { font-size: 96px; } }
 @media (min-width: 900px) {
-  .shell { padding-top: 24px; }
-  .masthead { padding: 12px 24px; }
-  .masthead .logo { height: 30px; }
+  :root { --edge: 40px; }
+  .shell { padding-bottom: 60px; }
+  .brand { font-size: 11vw; padding-top: 16px; margin-left: -7px; }
+  .corner { top: 8px; right: 28px; }
+  .appbar { position: absolute; left: auto; right: 26px; top: 62px; bottom: auto; padding: 0; background: transparent; }
+  .round { width: 92px; }
+  .trail { margin: 10px 0 2px; font-size: 42px; line-height: 1.2; }
+  .crumbs { font-size: 42px; }
+  .crumbs button { margin-right: 22px; color: #7a7a7a; }
+  .crumbs .sep { display: none; }
+  .trail h1 { display: inline; font-size: 42px; line-height: 1.2; }
+  .count { font-size: 18px; margin-bottom: 18px; }
 
-  .list { gap: 6px; }
-  .row {
-    min-height: 54px;
-    grid-template-columns: 24px minmax(0, 1fr) 110px 170px 44px;
-    border-radius: 10px;
-  }
-  .row .name { font-size: 16px; }
-  .row .date {
-    display: block;
-    color: var(--text-dim);
-    font-size: 13px;
-    white-space: nowrap;
-    font-variant-numeric: tabular-nums;
-  }
-
-  /* A header line over the columns, so the two numbers on the right are
-     labelled rather than left to be guessed at. */
-  .colhead {
-    display: grid;
-    grid-template-columns: 24px minmax(0, 1fr) 110px 170px 44px;
-    gap: 14px;
-    padding: 0 8px 8px 18px;
-    color: var(--text-dim);
-    font-size: 12px;
-    letter-spacing: .05em;
-    text-transform: uppercase;
-  }
-  .colhead .size { text-align: right; }
+  .row, .colhead { display: grid; grid-template-columns: 44px minmax(0, 1fr) 110px 170px 44px; align-items: center; }
+  .colhead { color: var(--accent); font-size: 18px; padding-bottom: 6px; }
+  .colhead .size { text-align: right; padding-right: 24px; }
+  .row { padding: 3px 0; }
+  .row .glyph, .row .name, .row .size, .row .date, .row .menu { grid-row: 1; padding: 0; }
+  .row .glyph { align-self: center; }
+  .row .name { grid-column: 2; font-size: 24px; }
+  .row .size { grid-column: 3; text-align: right; font-size: 16px; }
+  .row .size, .row .size:not(:empty) { margin-right: 24px; }
+  .row .date { grid-column: 4; font-size: 16px; }
+  .row .menu { grid-column: 5; }
+  .upload .pct { font-size: 84px; }
+  .upload .name { font-size: 24px; }
+  .toast { padding-left: 40px; }
 }
-@media (max-width: 899px) {
-  .colhead { display: none; }
-}
+@media (min-width: 1164px) { .brand { font-size: 128px; } }
 </style>
 </head>
 <body>
@@ -496,40 +243,36 @@ body.dragging { outline: 3px solid var(--accent); outline-offset: -3px; }
 <!--ICONS-->
 </svg>
 
-<!-- No back arrow here. Going up is what the trail over the list is for, and two
-     ways to do the same thing in the same corner is one too many. -->
-<header class="masthead">
-  <b>{{Trasferimento Wi-Fi}}</b>
-  <img class="logo" src="<!--LOGO-->" alt="Sonix">
-</header>
-
 <div class="shell">
 
-  <div class="head">
-    <div class="where">
-      <h1 id="title">{{Trasferimento}}</h1>
-      <div class="count" id="count"></div>
-    </div>
-    <div class="tools">
-      <button class="btn accent" id="pick">
-        <svg class="svgicon"><use href="#upload"/></svg><span class="label">{{Carica file}}</span>
-      </button>
-      <button class="btn" id="pick-folder">
-        <svg class="svgicon"><use href="#folder"/></svg><span class="label">{{Carica cartella}}</span>
-      </button>
-      <button class="btn" id="mkdir">
-        <svg class="svgicon"><use href="#folder-new"/></svg><span class="label">{{Nuova cartella}}</span>
-      </button>
-      <button class="btn btn-icon" id="hidden" title="{{Mostra file nascosti}}" aria-label="{{Mostra file nascosti}}">
-        <svg class="svgicon big"><use href="#eye-off"/></svg>
-      </button>
-      <button class="btn btn-icon" id="reload" title="{{Aggiorna}}" aria-label="{{Aggiorna}}">
-        <svg class="svgicon big"><use href="#refresh"/></svg>
-      </button>
-    </div>
+  <div class="brand">{{Trasferimento}}</div>
+
+  <div class="corner">
+    <button class="btn-icon" id="hidden" title="{{Mostra file nascosti}}" aria-label="{{Mostra file nascosti}}">
+      <svg class="svgicon"><use href="#eye-off"/></svg>
+    </button>
+    <button class="btn-icon" id="reload" title="{{Ricarica}}" aria-label="{{Ricarica}}">
+      <svg class="svgicon"><use href="#refresh"/></svg>
+    </button>
   </div>
 
-  <nav class="crumbs" id="crumbs"></nav>
+  <div class="appbar">
+    <button class="round accent" id="pick">
+      <svg class="svgicon"><use href="#upload"/></svg><span class="label">{{Carica file}}</span>
+    </button>
+    <button class="round" id="pick-folder">
+      <svg class="svgicon"><use href="#folder"/></svg><span class="label">{{Carica cartella}}</span>
+    </button>
+    <button class="round" id="mkdir">
+      <svg class="svgicon"><use href="#folder-new"/></svg><span class="label">{{Nuova cartella}}</span>
+    </button>
+  </div>
+
+  <div class="trail">
+    <nav class="crumbs" id="crumbs"></nav>
+    <h1 id="title" tabindex="-1">{{Trasferimento}}</h1>
+  </div>
+  <div class="count" id="count"></div>
 
   <input class="hidden-input" type="file" id="files" multiple>
   <!-- The folder picker. `webkitdirectory` is the only way a browser will hand
@@ -548,11 +291,11 @@ body.dragging { outline: 3px solid var(--accent); outline-offset: -3px; }
 </div>
 
 <!-- prompt: create folder, rename, move -->
-<div class="veil" id="prompt-veil" hidden>
+<div class="veil" id="prompt-veil" role="dialog" aria-modal="true" aria-labelledby="prompt-title" hidden>
   <div class="card">
     <h2 id="prompt-title"></h2>
     <p id="prompt-note" hidden></p>
-    <input type="text" id="prompt-input" autocomplete="off" spellcheck="false">
+    <input type="text" id="prompt-input" aria-labelledby="prompt-title" autocomplete="off" spellcheck="false">
     <div class="actions">
       <button class="btn" data-close="prompt">{{Annulla}}</button>
       <button class="btn accent" id="prompt-ok">{{OK}}</button>
@@ -561,9 +304,9 @@ body.dragging { outline: 3px solid var(--accent); outline-offset: -3px; }
 </div>
 
 <!-- the folder picker: where a move goes -->
-<div class="veil" id="picker-veil" hidden>
+<div class="veil" id="picker-veil" role="dialog" aria-modal="true" aria-labelledby="picker-title" hidden>
   <div class="card wide">
-    <h2>{{Sposta}}</h2>
+    <h2 id="picker-title">{{Sposta}}</h2>
     <p id="picker-note"></p>
     <div class="pickhere" id="picker-crumbs"></div>
     <div class="picker" id="picker-list"></div>
@@ -575,7 +318,7 @@ body.dragging { outline: 3px solid var(--accent); outline-offset: -3px; }
 </div>
 
 <!-- confirm: delete -->
-<div class="veil" id="confirm-veil" hidden>
+<div class="veil" id="confirm-veil" role="dialog" aria-modal="true" aria-labelledby="confirm-title" hidden>
   <div class="card">
     <h2 id="confirm-title"></h2>
     <p id="confirm-note"></p>
@@ -586,7 +329,7 @@ body.dragging { outline: 3px solid var(--accent); outline-offset: -3px; }
   </div>
 </div>
 
-<div class="toasts" id="toasts"></div>
+<div class="toasts" id="toasts" role="status" aria-live="polite"></div>
 
 <script>
 "use strict";
@@ -633,6 +376,7 @@ var showHidden = false;
 // older player, a document root the symlink could not be made in), the stock one
 // answers and the eye simply has nothing to reveal.
 var lister = "sonix-list";
+var listerWorks = false;
 var deviceName = "";
 
 var $ = function (id) { return document.getElementById(id); };
@@ -724,6 +468,8 @@ function toast(message, kind) {
   el.innerHTML = icon(kind === "ok" ? "check" : "alert") + "<span></span>";
   el.lastChild.textContent = message;
   $("toasts").appendChild(el);
+  // A lost connection fails a whole queue at once; four say it as well as forty.
+  if ($("toasts").children.length > 4) { $("toasts").firstChild.remove(); }
   setTimeout(function () { el.remove(); }, kind === "ok" ? 2200 : 5000);
 }
 
@@ -752,6 +498,7 @@ function askConfirm(title, note, okLabel, done) {
   $("confirm-note").textContent = note || "";
   $("confirm-ok").textContent = okLabel || "{{js|Elimina}}";
   $("confirm-veil").hidden = false;
+  $("confirm-veil").querySelector("[data-close]").focus();
   $("confirm-ok").onclick = function () {
     $("confirm-veil").hidden = true;
     done();
@@ -790,7 +537,7 @@ function askFolder(note, start, forbidden, done) {
         span.textContent = label;
         el.appendChild(span);
       } else {
-        var a = document.createElement("a");
+        var a = document.createElement("button");
         a.textContent = label;
         a.onclick = function () { go(target); };
         el.appendChild(a);
@@ -808,7 +555,7 @@ function askFolder(note, start, forbidden, done) {
   };
 
   var go = function (target) {
-    here = normalise(target);
+    var mine = here = normalise(target);
     drawHere();
 
     var box = $("picker-list");
@@ -816,6 +563,7 @@ function askFolder(note, start, forbidden, done) {
 
     listing(here)
       .then(function (data) {
+        if (here !== mine) { return; } // another folder was tapped meanwhile
         var dirs = (data || []).filter(function (f) {
           var isDir = f.size === undefined || f.size === null;
           return isDir && f.path !== forbidden;
@@ -838,13 +586,15 @@ function askFolder(note, start, forbidden, done) {
         });
       })
       .catch(function (err) {
+        if (here !== mine) { return; }
         box.innerHTML = '<div class="none">{{Impossibile leggere questa cartella.}}</div>';
-        toast(fill("{{js|Lettura di {1} non riuscita ({2})}}", here, err.message));
+        toast(fill("{{js|Lettura di {1} non riuscita ({2})}}", mine, err.message));
       });
   };
 
   $("picker-note").textContent = note || "";
   $("picker-veil").hidden = false;
+  $("picker-veil").querySelector("[data-close]").focus();
   go(start);
 
   $("picker-ok").onclick = function () {
@@ -855,17 +605,60 @@ function askFolder(note, start, forbidden, done) {
 
 $("prompt-input").addEventListener("keydown", function (e) {
   if (e.key === "Enter") { $("prompt-ok").click(); }
-  if (e.key === "Escape") { $("prompt-veil").hidden = true; }
 });
 
 document.addEventListener("keydown", function (e) {
   if (e.key !== "Escape") { return; }
+  if (openMenu) { openMenu.parentNode.firstChild.focus(); }
   closeMenu();
+  $("prompt-veil").hidden = true;
   $("confirm-veil").hidden = true;
   $("picker-veil").hidden = true;
 });
 
 /* --- talking to the CGIs ------------------------------------------------- */
+
+var NETWORK = "{{js|rete}}";
+
+// No answer. The browser's own words for it are English and differ from one
+// browser to the next.
+function unanswered() { throw new Error(NETWORK); }
+
+/* `move`, `delete` and `upload` build a command line and put a backslash before
+   most of what a shell would act on, but not before these. Left alone, deleting
+   the folder "$NOT" deletes the folder it is in ($NOT is a variable, and empty),
+   and "CD [12]" stands for "CD 1" and "CD 2". */
+function forShell(p) { return p.replace(/[$`\\\[\]?\t]/g, "\\$&"); }
+
+/* The path to move FROM cannot be helped that way: `move` looks for the file
+   under exactly the name it was given before the shell gets it. So what the
+   shell would misread is not sent, and that goes for every folder on the way:
+   brackets only matter when they fit something else beside them. Goes on with
+   go(), or says why not. */
+function readRight(entry, failed, go) {
+  var bad = entry.path.match(/[$`\\\t]/);
+  if (bad) { toast(fill(failed, bad[0])); return; }
+
+  var parts = entry.path.replace(/\/$/, "").split("/");
+  Promise.all(parts.map(function (part, i) {
+    // A pair of brackets stands for one character; which one is not looked at,
+    // since shells differ in how they read the rarer ones.
+    var plain = part.split(/\[[!^]?.[^\]]*\]/);
+    if (plain.length < 2) { return false; }
+    var pattern = new RegExp("^" + plain.map(function (p) {
+      return p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    }).join(".") + "$", "u");
+    return listing(parts.slice(0, i).join("/") + "/", true).then(function (data) {
+      return (data || []).some(function (f) { return pattern.test(f.name); });
+    });
+  })).then(function (fits) {
+    if (fits.indexOf(true) < 0) { go(); } else { toast(fill(failed, "[ ]")); }
+  }).catch(function (err) { toast(fill(failed, err.message)); });
+}
+
+/* A name a card can hold: FAT and exFAT take none of these, nor a dot or a space
+   at the end, and other computers send them. */
+function forCard(name) { return name.replace(/[<>:"\\|?*\x00-\x1f]/g, "_").replace(/[. ]+$/, "") || "_"; }
 
 function post(endpoint, fields) {
   var body = Object.keys(fields).map(function (k) {
@@ -876,37 +669,45 @@ function post(endpoint, fields) {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: body
-  }).then(function (res) {
+  }).catch(unanswered).then(function (res) {
     if (!res.ok) { throw new Error("HTTP " + res.status); }
     return res;
   });
 }
 
-// One directory, from whichever lister is answering. The first failure of
-// sonix-list is taken as "this player does not have it" and the firmware's own is
-// used from then on -- one probe, not one per navigation.
-function listing(target) {
+// One directory, from whichever lister is answering. A sonix-list that fails
+// before it has ever worked is taken as "this player does not have it" and the
+// firmware's own is used from then on -- one probe, not one per navigation. Later
+// on, a failure is about the folder: it is gone, or the card is.
+function listing(target, all) {
   var url = lister + "?path=" + encodeURIComponent(target) +
-            (lister === "sonix-list" && showHidden ? "&hidden=1" : "");
+            (lister === "sonix-list" && (all || showHidden) ? "&hidden=1" : "");
 
-  return fetch(url, { cache: "no-store" }).then(function (res) {
-    if (res.ok) { return res.json(); }
-    if (lister === "sonix-list") {
+  return fetch(url, { cache: "no-store" }).catch(unanswered).then(function (res) {
+    if (res.ok) {
+      listerWorks = listerWorks || lister === "sonix-list";
+      return res.json();
+    }
+    if (lister === "sonix-list" && !listerWorks) {
       lister = "list";
       updateHiddenButton();
-      return listing(target);
+      return listing(target, all);
     }
     throw new Error("HTTP " + res.status);
   });
 }
 
+/* Shows a folder. The promise says whether it could be read. */
 function load(target) {
-  path = normalise(target);
+  var mine = normalise(target);
+  var moved = mine !== path;
+  path = mine;
   closeMenu();
   $("list").innerHTML = '<div class="loading">' + icon("loader", "big spin") + "</div>";
 
-  listing(path)
+  return listing(path)
     .then(function (data) {
+      if (path !== mine) { return true; } // another folder was opened meanwhile
       entries = (data || []).map(function (f) {
         return {
           name: f.name,
@@ -925,12 +726,19 @@ function load(target) {
       });
 
       draw();
+      // The row that was opened is gone and the focus with it. The folder's name
+      // is where a keyboard goes on from, and what a screen reader reads out.
+      if (moved && document.activeElement === document.body) { $("title").focus(); }
+      return true;
     })
     .catch(function (err) {
+      if (path !== mine) { return false; }
       entries = [];
+      $("count").textContent = "";
       $("list").innerHTML = '<div class="empty">{{Impossibile leggere questa cartella.}}</div>';
       drawCrumbs();
       toast(fill("{{js|Lettura di {1} non riuscita ({2})}}", path, err.message));
+      return false;
     });
 }
 
@@ -939,6 +747,9 @@ function load(target) {
 function drawCrumbs() {
   var el = $("crumbs");
   el.innerHTML = "";
+  $("title").textContent = isCard(path)
+    ? rootLabel()
+    : (path.replace(/\/$/, "").split("/").pop() || rootLabel());
 
   // At the top there is nothing to walk back through, so there is no trail.
   if (isCard(path)) { return; }
@@ -956,7 +767,7 @@ function drawCrumbs() {
       here.textContent = label;
       el.appendChild(here);
     } else {
-      var a = document.createElement("a");
+      var a = document.createElement("button");
       a.textContent = label;
       a.onclick = function () { load(target); };
       el.appendChild(a);
@@ -977,10 +788,6 @@ function drawCrumbs() {
 function draw() {
   drawCrumbs();
 
-  $("title").textContent = isCard(path)
-    ? rootLabel()
-    : (path.replace(/\/$/, "").split("/").pop() || rootLabel());
-
   var dirs = entries.filter(function (e) { return e.dir; }).length;
   var files = entries.length - dirs;
   var bits = [];
@@ -991,7 +798,6 @@ function draw() {
   // singular can be a string of its own with nothing to fill.
   if (files) { bits.push(files === 1 ? "{{js|1 file}}" : fill("{{js|{1} file}}", files)); }
   $("count").textContent = bits.join(", ");
-
 
   var list = $("list");
   list.innerHTML = "";
@@ -1007,7 +813,7 @@ function draw() {
 
     row.innerHTML =
       '<span class="glyph' + (entry.dir ? " folder" : "") + '">' + icon(glyphFor(entry), "big") + "</span>" +
-      '<span class="name"></span>' +
+      (entry.dir ? '<button class="name"></button>' : '<span class="name"></span>') +
       '<span class="size">' + (entry.dir ? "" : humanSize(entry.size)) + "</span>" +
       '<span class="date">' + humanDate(entry.ctime) + "</span>" +
       '<span class="menu">' +
@@ -1063,7 +869,14 @@ function showMenu(anchor, entry) {
     item("open", "{{js|Apri}}", null, function () { load(entry.path); });
   } else {
     item("download", "{{js|Scarica}}", null, function () {
-      window.location = "download?path=" + encodeURIComponent(entry.path);
+      // A link rather than a new address: a file that is gone gets no answer, and
+      // that would put the browser's own error in place of this page.
+      var a = document.createElement("a");
+      a.href = "download?path=" + encodeURIComponent(entry.path);
+      a.download = entry.name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
     });
   }
 
@@ -1086,29 +899,78 @@ function showMenu(anchor, entry) {
 
 /* --- the actions -------------------------------------------------------- */
 
+/* Refuses a name that is taken: `move` would put the thing inside a folder of
+   that name, and `create` calls it created. Upper and lower case are one name on
+   a card. `self` is the one being renamed, which may keep its own. */
+function whenFree(dir, name, self, failed, go) {
+  if (name.indexOf("/") >= 0) { toast(fill(failed, "/")); return; }
+
+  listing(dir, true).then(function (data) {
+    var taken = (data || []).some(function (f) {
+      return f.path !== self && f.name.toLowerCase() === name.toLowerCase();
+    });
+    if (taken) { toast(fill("{{js|{1} esiste già}}", name)); } else { go(); }
+  }).catch(function (err) {
+    toast(fill("{{js|Lettura di {1} non riuscita ({2})}}", dir, err.message));
+  });
+}
+
+/* One change to the card, the folder again, and only then what became of it.
+   `leaves` is the path that has to be gone from the folder, if one has. */
+function change(endpoint, fields, name, leaves, ok, failed) {
+  var dir = path;
+
+  post(endpoint, fields).then(function () { return ""; }, function (err) { return err.message; })
+    .then(function (why) {
+      return load(path).then(function (read) {
+        // Another folder may have been opened meanwhile.
+        var seen = !leaves ? [] : path === dir ? entries : listing(dir, true).catch(function () { return []; });
+        return Promise.resolve(seen).then(function (found) {
+          return { read: read, still: (found || []).some(function (e) { return e.path === leaves; }) };
+        });
+      }).then(function (now) {
+        var read = now.read;
+        if (!why && !now.still) {
+          if (read) { toast(ok, "ok"); } // if not, load() has said what is wrong
+          return;
+        }
+        // No reason given, or unanswered by a player that is there: it refused.
+        toast(fill(failed, !why || (read && why === NETWORK) ? name : why));
+      });
+    });
+}
+
 function rename(entry) {
   askText("{{js|Rinomina}}", entry.name, entry.name, "{{js|Rinomina}}", function (value) {
+    value = value.indexOf("/") < 0 ? forCard(value) : value;
     if (value === entry.name) { return; }
+    var failed = "{{js|Rinomina non riuscita ({1})}}";
     var from = entry.path.replace(/\/$/, "");
-    post("move", { oldPath: from, newPath: path + value })
-      .then(function () { toast("{{js|Rinominato}}", "ok"); })
-      .catch(function (err) { toast(fill("{{js|Rinomina non riuscita ({1})}}", err.message)); })
-      .then(function () { load(path); });
+    var dir = path;
+    readRight(entry, failed, function () {
+      whenFree(dir, value, entry.path, failed, function () {
+        change("move", { oldPath: from, newPath: forShell(dir + value) }, entry.name, entry.path,
+               "{{js|Rinominato}}", failed);
+      });
+    });
   });
 }
 
 function move(entry) {
+  var failed = "{{js|Spostamento non riuscito ({1})}}";
   var from = entry.path.replace(/\/$/, "");
 
-  askFolder(entry.name, path, entry.dir ? entry.path : null, function (dest) {
-    if (dest === path) {
-      return; // already where it is
-    }
+  readRight(entry, failed, function () {
+    askFolder(entry.name, path, entry.dir ? entry.path : null, function (dest) {
+      if (dest === path) {
+        return; // already where it is
+      }
 
-    post("move", { oldPath: from, newPath: dest + entry.name })
-      .then(function () { toast("{{js|Spostato}}", "ok"); })
-      .catch(function (err) { toast(fill("{{js|Spostamento non riuscito ({1})}}", err.message)); })
-      .then(function () { load(path); });
+      whenFree(dest, entry.name, null, failed, function () {
+        change("move", { oldPath: from, newPath: forShell(dest + entry.name) }, entry.name, entry.path,
+               "{{js|Spostato}}", failed);
+      });
+    });
   });
 }
 
@@ -1116,19 +978,19 @@ function remove(entry) {
   askConfirm(entry.dir ? "{{js|Eliminare la cartella?}}" : "{{js|Eliminare il file?}}",
              entry.dir ? fill("{{js|{1} e tutto il suo contenuto.}}", entry.name) : entry.name,
              "{{js|Elimina}}", function () {
-    post("delete", { path: entry.path })
-      .then(function () { toast("{{js|Eliminato}}", "ok"); })
-      .catch(function (err) { toast(fill("{{js|Eliminazione non riuscita ({1})}}", err.message)); })
-      .then(function () { load(path); });
+    change("delete", { path: forShell(entry.path) }, entry.name, entry.path,
+           "{{js|Eliminato}}", "{{js|Eliminazione non riuscita ({1})}}");
   });
 }
 
 $("mkdir").onclick = function () {
   askText("{{js|Nuova cartella}}", null, "{{js|Nuova cartella}}", "{{js|Crea}}", function (name) {
-    post("create", { path: path + name })
-      .then(function () { toast("{{js|Cartella creata}}", "ok"); })
-      .catch(function (err) { toast(fill("{{js|Creazione non riuscita ({1})}}", err.message)); })
-      .then(function () { load(path); });
+    var failed = "{{js|Creazione non riuscita ({1})}}";
+    var dir = path;
+    name = name.indexOf("/") < 0 ? forCard(name) : name;
+    whenFree(dir, name, null, failed, function () {
+      change("create", { path: dir + name }, name, null, "{{js|Cartella creata}}", failed);
+    });
   });
 };
 
@@ -1142,6 +1004,8 @@ function updateHiddenButton() {
   button.title = !can
     ? "{{js|Il firmware di questo player non può mostrare i file nascosti}}"
     : (showHidden ? "{{js|Nascondi i file nascosti}}" : "{{js|Mostra i file nascosti}}");
+
+  button.setAttribute("aria-label", button.title);
 
   button.querySelector("use").setAttribute("href", showHidden ? "#eye-on" : "#eye-off");
   button.querySelector(".svgicon").style.color = showHidden ? "var(--accent)" : "";
@@ -1159,6 +1023,9 @@ $("reload").onclick = function () { load(path); };
 
 var queue = [];
 var uploading = false;
+var total = 0;     // of this run, and how many of them have had their turn
+var turn = 0;
+var landed = {};   // folder -> the uploads the player said it had put there
 
 /* Folders that have been created (or found already there) during this run, so
    a hundred files out of one album cost one `create` and not a hundred. */
@@ -1169,7 +1036,7 @@ var madeDirs = {};
    last component of it is the file itself. */
 function jobDir(job) {
   if (!job.rel) { return job.dir; }
-  var parts = job.rel.split("/").filter(Boolean);
+  var parts = job.rel.split("/").filter(Boolean).map(forCard);
   parts.pop();
   return parts.length ? job.dir + parts.join("/") + "/" : job.dir;
 }
@@ -1180,7 +1047,7 @@ function jobDir(job) {
    moment later as a failed upload with a message of its own, so there is
    nothing useful to say here. */
 function ensureDirs(job) {
-  var parts = job.rel ? job.rel.split("/").filter(Boolean) : [];
+  var parts = job.rel ? job.rel.split("/").filter(Boolean).map(forCard) : [];
   parts.pop();
 
   var here = job.dir;
@@ -1213,7 +1080,9 @@ function enqueue(files, fromFolder) {
       }
     }
     queue.push({ file: file, dir: path, rel: rel });
+    total++;
   });
+  drawTurn(); // of the one on its way, if there is one
 
   if (fromFolder && unknown) {
     toast(fill(unknown === 1
@@ -1224,35 +1093,66 @@ function enqueue(files, fromFolder) {
   pump();
 }
 
+function drawTurn() {
+  var el = document.querySelector(".upload .nth");
+  if (el) { el.textContent = total > 1 ? turn + " / " + total : ""; }
+}
+
+/* "Done" from `upload` means that the file reached the player, not that it is
+   under its name: the last step is an mv nobody looks at. So each folder is read
+   once at the end. By size alone, since a card may spell a name its own way. */
+function checkLanded(sent) {
+  return Object.keys(sent).reduce(function (chain, dir) {
+    return chain.then(function () { return listing(dir, true); }).then(function (data) {
+      sent[dir].forEach(function (file) {
+        if (!(data || []).some(function (f) { return Number(f.size) === file.size; })) {
+          toast(fill("{{js|Caricamento di {1} non riuscito}}", file.name));
+        }
+      });
+    }).catch(function () {}); // not readable now: load() says so
+  }, Promise.resolve());
+}
+
 function pump() {
   if (uploading) { return; }
   var job = queue.shift();
-  if (!job) { madeDirs = {}; load(path); return; }
+  if (!job) {
+    var sent = landed;
+    landed = {};
+    madeDirs = {};
+    total = turn = 0;
+    checkLanded(sent).then(function () { load(path); });
+    return;
+  }
 
   uploading = true;
+  turn++;
 
   var card = document.createElement("div");
   card.className = "upload";
   card.innerHTML =
     '<div class="head2">' +
       icon("upload", "big") +
-      '<span class="name"></span>' +
+      '<span class="name"><span></span><span class="nth"></span></span>' +
       '<span class="pct">0%</span>' +
       '<button class="btn btn-icon" aria-label="{{Annulla}}">' + icon("close", "big") + "</button>" +
     "</div>" +
     '<div class="bar"><span></span></div>';
   // The relative path, when there is one: with a folder on the way up, "03.mp3"
   // on its own does not say which of the four "03.mp3" is being sent.
-  card.querySelector(".name").textContent = job.rel || job.file.name;
+  card.querySelector(".name").firstChild.textContent = job.rel || job.file.name;
   $("uploads").appendChild(card);
+  drawTurn();
 
   ensureDirs(job).then(function () { send(job, card); });
 }
 
 function send(job, card) {
   var form = new FormData();
-  form.append("path", jobDir(job));
-  form.append("files[]", job.file, job.file.name);
+  var dir = jobDir(job);
+  form.append("path", forShell(dir));
+  // The name alone is also URL-decoded over there, where a plus is a space.
+  form.append("files[]", job.file, forShell(forCard(job.file.name)).replace(/[%+\\]/g, encodeURIComponent));
 
   var xhr = new XMLHttpRequest();
   xhr.open("POST", "upload", true);
@@ -1268,16 +1168,25 @@ function send(job, card) {
     card.remove();
     uploading = false;
     if (ok) {
+      (landed[dir] = landed[dir] || []).push(job.file);
       toast(fill("{{js|{1} caricato}}", job.file.name), "ok");
+    } else if (why === NETWORK) {
+      // The player gives no reason for a refusal, a full card above all: it hangs
+      // up. If it still answers, it was that and not the network.
+      listing(dir, true).then(function () {
+        toast(fill("{{js|Caricamento di {1} non riuscito}}", job.file.name));
+      }, function (err) {
+        toast(fill("{{js|Caricamento di {1} non riuscito ({2})}}", job.file.name, err.message));
+      }).then(pump);
+      return;
     } else if (why !== "abort") {
-      toast(why ? fill("{{js|Caricamento di {1} non riuscito ({2})}}", job.file.name, why)
-                : fill("{{js|Caricamento di {1} non riuscito}}", job.file.name));
+      toast(fill("{{js|Caricamento di {1} non riuscito ({2})}}", job.file.name, why));
     }
     pump();
   };
 
   xhr.onload = function () { finish(xhr.status >= 200 && xhr.status < 300, "HTTP " + xhr.status); };
-  xhr.onerror = function () { finish(false, "{{js|rete}}"); };
+  xhr.onerror = function () { finish(false, NETWORK); };
   xhr.onabort = function () { finish(false, "abort"); };
 
   card.querySelector(".head2 button").onclick = function () { xhr.abort(); };
@@ -1381,7 +1290,7 @@ fetch("hostname", { cache: "no-store" })
   .then(function (res) { return res.ok ? res.text() : ""; })
   .then(function (name) {
     deviceName = (name || "").trim().toUpperCase();
-    if (deviceName) { draw(); } // the title and the first crumb are its name
+    if (deviceName) { drawCrumbs(); } // the title and the first crumb are its name
   })
   .catch(function () { /* the name is decoration; the page works without it */ });
 

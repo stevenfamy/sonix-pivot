@@ -242,17 +242,14 @@ static void unbind_card(void) {
 // whatever HiBy shipped, in Chinese. Everything still works.
 // ---------------------------------------------------------------------------
 
-// The player draws with /usr/resource/sonix/fonts/default.otf (MiSans Regular, see
-// src/gui/fonts/fonts.c). The page asks for it as fonts/default.otf so it can
-// render in the same face as the screen it came from.
+// The page is set in the player's own light face, so it asks for it as
+// fonts/selawik-light.ttf (and the regular, for the small grey text).
 //
-// Symlinked, not copied: it is 6.5 MB of full CJK coverage and there is no
-// reason to have two of it on a device with ten megabytes free. thttpd follows
-// symlinks -- nosymlink is off unless it is chrooted, and it is not.
-//
-// Regular and bold, in whichever container this firmware ships them: some have
-// them as .ttf, some as .otf. Both names get linked when both are there, and the
-// page's @font-face lists both URLs so the browser keeps the one that loads.
+// Symlinked, not copied: there is no reason to have two of them on a device with
+// ten megabytes free. thttpd follows symlinks -- nosymlink is off unless it is
+// chrooted, and it is not. It is a Latin face, and the page leaves the names it
+// cannot write to whatever the browser's own system has: the player's CJK face
+// is 6.5 MB, which is a long wait for something every phone already has.
 //
 // Nothing here is fatal. The page declares the faces with font-display: swap
 // behind a system-font fallback, so a name that is not there costs it the
@@ -309,7 +306,7 @@ static void link_self_as_cgi(const char *web_root) {
 }
 
 static void link_fonts(const char *web_root) {
-	static const char *const faces[] = {"default.ttf", "default.otf", "bold.ttf", "bold.otf"};
+	static const char *const faces[] = {"selawik-light.ttf", "selawik-regular.ttf"};
 
 	char dir[512];
 	snprintf(dir, sizeof(dir), "%s/fonts", web_root);

@@ -3,9 +3,9 @@
 Assembles the Wi-Fi transfer page and turns it into a C string the player can
 write out at runtime.
 
-    web/index.html      the template, with three placeholders
+    web/index.html      the template, with two placeholders
     web/icons/*.svg     one Lucide glyph per file
-    web/img/*.png       the logo and the favicon
+    web/img/*.png       the favicon
         |
         v
     web/build/index.html        the finished page -- open this in a browser
@@ -125,7 +125,6 @@ def main() -> None:
         page = f.read()
 
     for placeholder, value in (("<!--ICONS-->", inline_icons()),
-                               ("<!--LOGO-->", data_url("logo-web.png")),
                                ("<!--FAVICON-->", data_url("favicon-web.png"))):
         # Exactly one of each, or the page silently loses an icon set or an
         # image.
