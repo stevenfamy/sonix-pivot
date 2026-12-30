@@ -32,6 +32,7 @@ void wavpackdec_close(wavpackdec_t *w);
 int wavpackdec_channels(const wavpackdec_t *w);
 int wavpackdec_sample_rate(const wavpackdec_t *w);
 int wavpackdec_bits(const wavpackdec_t *w); // the file's depth, 24 for float
+bool wavpackdec_is_lossy(const wavpackdec_t *w); // a hybrid file without its .wvc
 uint64_t wavpackdec_total_frames(const wavpackdec_t *w);
 
 // Interleaved frames. The 32-bit form is left-justified, like every other

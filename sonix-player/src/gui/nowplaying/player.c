@@ -68,6 +68,7 @@ static lv_obj_t *play_btn_icon;
 static lv_obj_t *song_title_label;
 static lv_obj_t *song_artist_label;
 static lv_obj_t *format_label; // e.g. "16/44.1 FLAC"
+static lv_obj_t *hires_badge;  // under it, on what is better than a CD
 static lv_obj_t *fav_btn_obj;  // the button it sits on, hidden on a book
 static lv_obj_t *zune_shuffle; // the Metro page's: shuffling has a button of its own there
 
@@ -1471,6 +1472,15 @@ static void lyrics_commit(bool on) {
 	}
 }
 
+bool player_lyrics_close(void) {
+	if (!lyrics_now) {
+		return false;
+	}
+	zune_ctl_show(false); // they may be up over the words
+	lyrics_commit(false);
+	return true;
+}
+
 // The words for the file playing have been read: a page wanted and up stays
 // up if there are any and goes if there are none; one wanted and put away for
 // a track without words comes back on the first track that has some.
@@ -2005,6 +2015,7 @@ static void zune_place(void) {
 	lv_obj_align(zune_volume, LV_ALIGN_LEFT_MID, 20, -up);
 	lv_obj_align(zune_volume_word, LV_ALIGN_CENTER, 0, up + 30);
 	lv_obj_align(format_label, LV_ALIGN_LEFT_MID, ZUNE_LEFT, up + 30);
+	lv_obj_align(hires_badge, LV_ALIGN_LEFT_MID, ZUNE_LEFT, up + 58);
 	lv_obj_align(queue_position_label, LV_ALIGN_RIGHT_MID, -ZUNE_LEFT, up + 30);
 	lv_obj_align(zune_ctl_artist, LV_ALIGN_BOTTOM_LEFT, ZUNE_LEFT, -54);
 	lv_obj_align(zune_ctl_title, LV_ALIGN_BOTTOM_LEFT, ZUNE_LEFT, -14);
@@ -2731,12 +2742,13 @@ static void fav_btn_event_cb(lv_event_t *e) {
 	update_fav_button();
 }
 
-// The format line, the way the stock player writes it: "16/44.1 FLAC".
-static void update_format_label(const device_state_t *state) {
-	if (!format_label) {
-		return;
-	}
+// More than a CD holds, in depth or in rate. 16 bits at 48 kHz is what a video
+// has, and nobody sells that as more.
+static bool is_hires(int bits, int rate) { return bits > 16 || rate > 48000; }
 
+// The format line, the way the stock player writes it: "16/44.1 FLAC". True
+// when that is high resolution.
+static bool write_format(const device_state_t *state) {
 	if (state->live) {
 		// A lossy station is quoted by its bitrate, a lossless one by depth and
 		// rate like a track from the card ("16/44.1 FLAC"). The codec is the
@@ -2746,6 +2758,7 @@ static void update_format_label(const device_state_t *state) {
 		radio_get_now(&now);
 		if (now.bits > 0 && now.sample_rate > 0 && now.codec[0]) {
 			lv_label_set_text_fmt(format_label, "%d/%g %s", now.bits, now.sample_rate / 1000.0, now.codec);
+			return is_hires(now.bits, now.sample_rate);
 		} else if (now.bitrate > 0) {
 			lv_label_set_text_fmt(format_label, "%d kbps %s", now.bitrate, now.codec[0] ? now.codec : "MP3");
 		} else if (now.codec[0]) {
@@ -2753,12 +2766,12 @@ static void update_format_label(const device_state_t *state) {
 		} else {
 			lv_label_set_text(format_label, "");
 		}
-		return;
+		return false;
 	}
 
 	if (state->stream_sample_rate <= 0 || !state->current_file[0]) {
 		lv_label_set_text(format_label, "");
-		return;
+		return false;
 	}
 
 	// Nothing on a podcast. "16/44.1 MP3" is true and useless: an episode is
@@ -2767,7 +2780,7 @@ static void update_format_label(const device_state_t *state) {
 	// knowing.
 	if (podcastcache_is_episode(state->current_file)) {
 		lv_label_set_text(format_label, "");
-		return;
+		return false;
 	}
 
 	const char *dot = strrchr(state->current_file, '.');
@@ -2786,7 +2799,7 @@ static void update_format_label(const device_state_t *state) {
 	int dsd = audio_get_dsd_multiple();
 	if (dsd > 0) {
 		lv_label_set_text_fmt(format_label, "DSD%d", dsd);
-		return;
+		return true;
 	}
 
 	// The codec name comes from the decoder, not the extension: an .m4a holds
@@ -2814,16 +2827,27 @@ static void update_format_label(const device_state_t *state) {
 
 		if (kbps > 0) {
 			lv_label_set_text_fmt(format_label, "%d kbps %s", kbps, name);
-			return;
+			return false;
 		}
 		// Neither one: the format name alone beats quoting a bit depth the
 		// file does not have.
 		lv_label_set_text(format_label, name);
-		return;
+		return false;
 	}
 
 	int bits = audio_get_stream_bits();
 	lv_label_set_text_fmt(format_label, "%d/%g %s", bits > 0 ? bits : 16, state->stream_sample_rate / 1000.0, name);
+	return is_hires(bits, state->stream_sample_rate);
+}
+
+static void update_format_label(const device_state_t *state) {
+	if (!format_label) {
+		return;
+	}
+	bool hidden = !write_format(state);
+	if (hidden != lv_obj_is_hidden(hires_badge)) {
+		lv_obj_set_hidden(hires_badge, hidden);
+	}
 }
 
 // The speed setting of what is playing: an episode has its own, apart from the
@@ -3410,6 +3434,14 @@ static void zune_build(void) {
 	lv_label_set_text(format_label, "");
 	lv_obj_add_style(format_label, &theme_style_text_dim, 0);
 	lv_obj_set_style_text_font(format_label, &font_ui_18, 0);
+	hires_badge = lv_label_create(zune_ctl);
+	lv_label_set_text(hires_badge, "HI-RES");
+	lv_obj_set_style_text_font(hires_badge, fonts_metro_caption(), 0);
+	lv_obj_set_style_text_color(hires_badge, lv_color_black(), 0);
+	lv_obj_set_style_bg_color(hires_badge, lv_color_white(), 0);
+	lv_obj_set_style_bg_opa(hires_badge, LV_OPA_COVER, 0);
+	lv_obj_set_style_pad_hor(hires_badge, 7, 0);
+	lv_obj_set_hidden(hires_badge, true);
 	lv_obj_t **const words[] = {&zune_volume, &zune_volume_word, &zune_ctl_artist, &zune_ctl_title};
 	for (int i = 0; i < 4; i++) {
 		*words[i] = lv_label_create(zune_ctl);

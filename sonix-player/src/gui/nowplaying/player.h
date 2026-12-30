@@ -29,6 +29,9 @@ void player_refresh_artist(void);
 // brings their page in when it is the file playing.
 void player_lyrics_reload(const char *path);
 
+// Puts the page of words away and shows the sleeve. False when it was not up.
+bool player_lyrics_close(void);
+
 // Reapplies the lyric display preference to the loaded lines.
 void player_lyrics_refresh_text(void);
 

@@ -633,9 +633,11 @@ void back_btn_cb(lv_event_t *e) {
 	(void)e;
 
 	// The player sits on top of everything else, so it is what the chevron
-	// dismisses first.
+	// dismisses first. In it, the words are a step in from the sleeve.
 	if (player_sheet_is_open()) {
-		player_sheet_close(true);
+		if (!player_lyrics_close()) {
+			player_sheet_close(true);
+		}
 		return;
 	}
 

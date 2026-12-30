@@ -12,6 +12,7 @@ struct wavpackdec {
 	int sample_rate;
 	int bits;
 	bool is_float;
+	bool lossy;
 	uint64_t frames;
 
 	// Only the 16-bit read needs this: WavpackUnpackSamples writes int32 and
@@ -71,6 +72,7 @@ wavpackdec_t *wavpackdec_open(const char *filepath) {
 	w->channels = channels;
 	w->sample_rate = rate;
 	w->is_float = (WavpackGetMode(wpc) & MODE_FLOAT) != 0;
+	w->lossy = (WavpackGetMode(wpc) & MODE_LOSSLESS) == 0;
 	// A floating-point file has no integer depth; 24 bit is what it is
 	// converted to and what gets reported.
 	w->bits = w->is_float ? 24 : bits;
@@ -97,6 +99,7 @@ void wavpackdec_close(wavpackdec_t *w) {
 int wavpackdec_channels(const wavpackdec_t *w) { return w ? w->channels : 0; }
 int wavpackdec_sample_rate(const wavpackdec_t *w) { return w ? w->sample_rate : 0; }
 int wavpackdec_bits(const wavpackdec_t *w) { return w ? w->bits : 16; }
+bool wavpackdec_is_lossy(const wavpackdec_t *w) { return w && w->lossy; }
 uint64_t wavpackdec_total_frames(const wavpackdec_t *w) { return w ? w->frames : 0; }
 
 // ---------------------------------------------------------------------------

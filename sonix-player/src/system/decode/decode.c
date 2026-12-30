@@ -2407,6 +2407,8 @@ bool decoder_is_lossy(const decoder_t *dec) {
 	case DECODE_FORMAT_AAC_ADTS:
 	case DECODE_FORMAT_OPUS:
 		return true;
+	case DECODE_FORMAT_WAVPACK:
+		return wavpackdec_is_lossy(dec->impl.wv);
 	default:
 		return false;
 	}
