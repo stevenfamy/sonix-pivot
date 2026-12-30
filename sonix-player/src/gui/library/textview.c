@@ -18,6 +18,7 @@ lv_obj_t *textview_screen;
 // kilobytes in one label would be slow to scroll.
 #define CHUNK_BYTES 1500
 
+static gui_config_t *g_cfg;
 static lv_obj_t *title_label;
 static lv_obj_t *page;
 
@@ -177,7 +178,7 @@ static lv_obj_t *add_label(const char *text, bool dim) {
 	lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
 	lv_obj_set_width(label, lv_pct(100));
 	lv_obj_add_style(label, dim ? &theme_style_text_dim : &theme_style_text, 0);
-	lv_obj_set_style_text_font(label, &font_ui_22, 0);
+	lv_obj_set_style_text_font(label, fonts_metro_line(), 0);
 	lv_label_set_text(label, text);
 	return label;
 }
@@ -251,6 +252,7 @@ bool textview_open(const char *path) {
 
 	const char *slash = strrchr(path, '/');
 	lv_label_set_text(title_label, slash ? slash + 1 : path);
+	settingsrow_title_corner_slots(title_label, g_cfg, 0); // in the size that fits this name
 
 	lv_obj_clean(page);
 	if (text[0]) {
@@ -270,8 +272,8 @@ bool textview_open(const char *path) {
 
 void textview_init(gui_config_t *cfg) {
 	lv_obj_add_style(textview_screen, &theme_style_screen, 0);
+	g_cfg = cfg;
 	title_label = settingsrow_title(textview_screen, cfg, "");
-	settingsrow_title_corner_slots(title_label, cfg, 0);
 
 	int content_top = settingsrow_content_top(cfg);
 
@@ -281,7 +283,7 @@ void textview_init(gui_config_t *cfg) {
 	lv_obj_set_style_bg_opa(page, 0, 0);
 	lv_obj_set_style_border_width(page, 0, 0);
 	lv_obj_set_style_radius(page, 0, 0);
-	lv_obj_set_style_pad_hor(page, cfg->padding, 0);
+	lv_obj_set_style_pad_hor(page, SETTINGSROW_LEFT, 0);
 	lv_obj_set_style_pad_top(page, 0, 0);
 	lv_obj_set_style_pad_bottom(page, cfg->padding * 2, 0);
 	lv_obj_set_style_pad_row(page, 0, 0);

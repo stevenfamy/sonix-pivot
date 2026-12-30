@@ -27,8 +27,6 @@
 #define LRCLIB_FREE_TIMEOUT_SECS 15
 // A search answers with up to twenty records, each with both kinds of lyrics.
 #define LRCLIB_MAX_BYTES (1024 * 1024)
-// What /api/get itself allows between the length asked for and the record's.
-#define LRCLIB_DURATION_SLACK 2
 
 // The query string of a search by tags; false when it does not fit.
 static bool build_query(char *out, size_t size, const char *title, const char *artist) {

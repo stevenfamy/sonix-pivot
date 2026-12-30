@@ -27,7 +27,6 @@
 #include "src/gui/library/audiobookextras.h"
 #include "src/gui/library/audiobooks.h"
 #include "src/gui/settings/devoptions.h"
-#include "src/gui/ebook/ebookmarkspage.h"
 #include "src/gui/ebook/ebookpage.h"
 #include "src/gui/ebook/ebookreader.h"
 #include "src/gui/ebook/ebooksettings.h"
@@ -640,9 +639,7 @@ void gui_init(gui_config_t *cfg) {
 	// before morepage: the books tile opens the shelf, and the shelf opens the
 	// reader.
 	ebookreader_init(cfg);
-	// before ebookpage: its corner button opens the bookmarks
-	ebookmarkspage_init(cfg);
-	ebooksettings_init(cfg); // likewise: the other corner button opens this
+	ebooksettings_init(cfg); // before ebookpage: its corner button opens this
 	ebookpage_init(cfg);
 	morepage_init(cfg);
 	textview_init(cfg);	 // before filespage: a text file tapped there opens here

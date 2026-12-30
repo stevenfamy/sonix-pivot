@@ -1534,7 +1534,7 @@ static void lyrics_fetched(void *user) {
 		device_state_t state;
 		device_state_get(&state);
 		if (sheet_open && strcmp(state.current_file, job->path) == 0) {
-			lyricsearch_open(job->path, job->records, job->count);
+			lyricsearch_open(job->path, job->title, job->duration, job->records, job->count);
 			job->records = NULL;
 		}
 		break;
@@ -4363,6 +4363,7 @@ void player_init(gui_config_t *cfg) {
 	update_speed_button();
 	lyrics_build();
 	zune_place();
+	lyrics_layout();
 	zune_cover_refresh();
 	apply_playback_status(AUDIO_STATUS_STOPPED); // start on the play glyph
 	update_fav_button();

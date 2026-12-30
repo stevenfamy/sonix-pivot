@@ -1,6 +1,7 @@
 #include "filespage.h"
 
 #include <dirent.h>
+#include <errno.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdint.h>
@@ -11,15 +12,20 @@
 
 #include "lvgl/lvgl.h"
 
-#include "src/gui/shell/confirm.h"
 #include "src/gui/fonts/fonts.h"
+#include "src/gui/library/imageview.h"
+#include "src/gui/library/textview.h"
+#include "src/gui/nowplaying/player.h"
+#include "src/gui/shell/confirm.h"
+#include "src/gui/shell/dialog.h"
+#include "src/gui/shell/gridpage.h"
 #include "src/gui/shell/gui.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/shell/keyboard.h"
-#include "src/gui/library/imageview.h"
-#include "src/gui/library/textview.h"
-#include "src/gui/nowplaying/coverflow.h"
-#include "src/gui/nowplaying/player.h"
+#include "src/gui/shell/metrolist.h"
+#include "src/gui/shell/metrotext.h"
+#include "src/gui/shell/pagetimer.h"
+#include "src/gui/shell/pivothead.h"
 #include "src/gui/shell/popover.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/switcher.h"
@@ -28,18 +34,11 @@
 #include "src/system/core/lang.h"
 #include "src/system/core/utils.h"
 #include "src/system/device/system.h"
+#include "src/system/library/filetree.h"
 #include "src/system/library/library.h"
 #include "src/system/playback/playlist.h"
 
 lv_obj_t *filespage_screen;
-
-// The tap a gesture ends with is not a tap. LVGL sends CLICKED to whatever the
-// finger was on when it lifted, and for a swipe-back that is the row the swipe
-// began on, so a tap handler has to ignore a click that closed a drag. Same
-// guard the browser, the media lists and the grid pages use.
-static bool gesture_not_tap(void) {
-	return player_sheet_drag_active() || switcher_back_drag_active() || coverflow_drag_active();
-}
 
 // How deep the page will follow a path, and how many entries it will list from
 // one folder. Both are limits against a pathological card rather than against
@@ -48,107 +47,78 @@ static bool gesture_not_tap(void) {
 // drops entries without saying so is worse than one with a limit.
 #define MAX_ENTRIES 2000
 #define PATH_MAX_LEN 640
+#define FULL_PATH_LEN (PATH_MAX_LEN + NAME_MAX + 2) // a folder and a name in it
 
-// The listing is built a screenful at a time, for the reason the chapter list
-// gives in ebookreader.c: every row is a card with a glyph and two labels, and
-// LVGL measures all of them before it can draw the first. What the reader is
-// waiting for is the first six.
-//
-// It matters more here than there, because a row also costs a stat() on the
-// card to find out how big the file is -- and a stat on a slow card, two
-// thousand times, is a folder that takes seconds to open. Built this way, it is
-// a stat for each row that is actually on screen.
-#define ROWS_FIRST 14
-#define ROWS_MORE 14
+// The list is windowed like every other long list here: a fixed pool of rows
+// rides the scroll position. It matters more here than elsewhere, because a row
+// also costs a stat() on the card to find out how big the file is: this way it
+// is one for each row that is really on screen.
+#define DIR_PITCH 64 // a folder has no second line
+#define FILE_PITCH 92
+#define ROW_POOL 12
 
-#define ROW_HEIGHT 76
+#define PATH_LINE_HEIGHT 38 // under the words, down to the first row
+#define NAME_FIELD_Y 26		// under where the words begin
+#define FOOT_HEIGHT 158		// what is being moved, and the button that says "here"
+#define MENU_WIDTH 52		// metrolist_row_menu()
+#define GLYPH_WIDTH 32
 
 typedef struct {
-	char *name;	 // in the pool
+	char *name;
 	bool dir;
+	long long size; // SIZE_UNREAD until a row has asked for it
 } entry_t;
 
-static char root_path[PATH_MAX_LEN];  // the card, which is as far up as this goes
-static char path[PATH_MAX_LEN];		  // the folder on screen
+#define SIZE_UNREAD (-1)
+#define SIZE_UNKNOWN (-2)
 
-static entry_t *entries;
+// The page is a list of a folder, and the same list, of folders alone, is where
+// a destination is chosen. A name is typed over it.
+typedef enum { MODE_BROWSE, MODE_PICK, MODE_NAME } page_mode_t;
+static page_mode_t mode;
+
+static gui_config_t *g_cfg;
+static char root_path[PATH_MAX_LEN]; // the card, which is as far up as this goes
+static char path[PATH_MAX_LEN];		 // the folder on screen
+
+static entry_t *entries; // folders first
 static int entry_count;
-static int entries_built;  // how many rows are on the list
-static int skipped;		   // entries the cap left out
+static int dir_count;
 
-// Set while rebuild() is pulling the list apart and putting it back.
-//
-// Emptying a scrolling list changes how much there is to scroll, and LVGL says
-// so with an LV_EVENT_SCROLL -- delivered from inside lv_obj_clean(), while the
-// entries still belong to the folder being left. Taken as "scrolled near the
-// end, build some more", that would append rows of the outgoing folder to the
-// list of the incoming one.
-static bool rebuilding;
+typedef struct {
+	lv_obj_t *button, *glyph, *name, *line, *menu;
+	int index;
+} row_t;
+static row_t rows[ROW_POOL];
 
-static lv_obj_t *file_list;
-static lv_obj_t *empty_label;
-static lv_obj_t *title_label;
+static pivothead_t head; // the folders down to this one are its words
+static lv_obj_t *path_line;
+static lv_obj_t *newdir_btn;
+static lv_obj_t *close_btn; // in its place while choosing or naming
+static lv_obj_t *file_list, *list_body, *empty_label;
+static int list_top;
+static int row_width;
+static lv_obj_t *nothing_panel; // no card
 
+// The folder the row menu, the name and the destination belong to is the one on
+// screen; this is the entry in it.
+// Three bytes a character: the card counts a name in those, not in bytes.
+static char acting_on[3 * NAME_MAX + 1];
 
-// The name dialog, in the shape the playlist page uses: a full-screen layer
-// with the field at the top and the shared keyboard at the bottom.
 static lv_obj_t *name_layer;
-static lv_obj_t *name_heading;
 static lv_obj_t *name_field;
 static keyboard_t *name_keyboard;
+static bool naming_new_folder; // or the entry above is getting another name
 
-// What the dialog is naming: a folder being created, or the entry below.
-static bool naming_new_folder;
-static char acting_on[NAME_MAX + 1];
+typedef enum { OP_MOVE, OP_COPY, OP_DELETE } op_t;
 
-// ---------------------------------------------------------------------------
-// Moving and copying
-//
-// Both need a second thing the rest of the page does not: somewhere to put it.
-// That is the picker layer -- the same walk as the page itself, folders only,
-// with the button that says "here" at the bottom.
-//
-// And both can take a while. A copy is bounded by how big the file is, which on
-// a music card is half a gigabyte often enough, and a move across the card is a
-// rename and instant -- until it is not, and then it is a copy. So the work
-// happens on a thread with the modal up, and the page hears about it through
-// gui_post(): the alternative is an interface frozen for a minute, which on a
-// single core is what doing it here would mean.
-// ---------------------------------------------------------------------------
+// Choosing a destination: what for, and where the page was.
+static op_t pick_op;
+static char pick_from[PATH_MAX_LEN];
+static int pick_from_scroll;
+static lv_obj_t *pick_foot, *pick_name, *pick_here;
 
-typedef enum {
-	OP_NONE = 0,
-	OP_MOVE,
-	OP_COPY,
-} op_t;
-
-static op_t pending_op;
-static char op_source[PATH_MAX_LEN + NAME_MAX + 2];	 // what is being moved or copied
-static char op_target[PATH_MAX_LEN + NAME_MAX + 2];	 // where it is going, name and all
-static bool op_ok;
-
-// How far along it is, in bytes rather than in files: a folder holding one
-// album and a hundred cover thumbnails would otherwise stand at 1% and then
-// jump to the end.
-//
-// The total is counted by the worker and not by op_start(), because a move
-// within the card is a rename and has no length worth counting -- it is only
-// when the rename fails and the move becomes a copy that there is anything to
-// measure. A total of zero means "no bar", which is exactly right for both the
-// rename and the moment before the walk has finished.
-static pthread_mutex_t op_lock = PTHREAD_MUTEX_INITIALIZER;
-static uint64_t op_total_bytes;
-static uint64_t op_done_bytes;
-static lv_timer_t *op_progress_timer;
-
-static lv_obj_t *pick_layer;
-static lv_obj_t *pick_list;
-static lv_obj_t *pick_title;
-static lv_obj_t *pick_here_btn;
-static lv_obj_t *pick_here_label;
-static char pick_path[PATH_MAX_LEN];
-
-static void rebuild(void);
+static void page_draw(int scroll);
 
 // ---------------------------------------------------------------------------
 // what a file is
@@ -219,6 +189,9 @@ static const lv_image_dsc_t *glyph_for(const entry_t *entry) {
 // folder of eight hundred tracks from being eight hundred stats.
 static bool ext_is_known(const char *name) {
 	const char *ext = ext_of(name);
+	if (strcasecmp(ext, "t") == 0) {
+		return false; // or a folder called "E.T"
+	}
 	return ext[0] && (ext_in(ext, EXT_AUDIO) || ext_in(ext, EXT_AUDIOBOOK) || ext_in(ext, EXT_PLAYLIST) ||
 					  ext_in(ext, EXT_IMAGE) || ext_in(ext, EXT_TEXT) || ext_in(ext, EXT_FIRMWARE) ||
 					  ext_in(ext, EXT_GAME) || ext_in(ext, EXT_BOOK));
@@ -251,6 +224,13 @@ static bool child_path(const char *name, char *out, size_t size) {
 	return true;
 }
 
+static bool exists(const char *full) {
+	struct stat st;
+	return lstat(full, &st) == 0;
+}
+
+static bool at_root(void) { return strcmp(path, root_path) == 0; }
+
 // ---------------------------------------------------------------------------
 // reading a folder
 // ---------------------------------------------------------------------------
@@ -262,8 +242,7 @@ static void entries_free(void) {
 	free(entries);
 	entries = NULL;
 	entry_count = 0;
-	entries_built = 0;
-	skipped = 0;
+	dir_count = 0;
 }
 
 // Folders first, then by name, the way every list on this device is ordered.
@@ -289,6 +268,7 @@ static void read_folder(void) {
 		return;
 	}
 
+	int skipped = 0;
 	struct dirent *de;
 	while ((de = readdir(dir)) != NULL) {
 		if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0) {
@@ -296,9 +276,10 @@ static void read_folder(void) {
 		}
 		// Unlike the music browser, a dot file is shown: a file manager that
 		// hides files is not one, and .local is exactly the kind of folder
-		// somebody opens this page to look inside. What stays out is the junk a
-		// desktop leaves behind, which is not the user's and never was.
-		if (playlist_is_junk_name(de->d_name)) {
+		// somebody opens this page to look inside. It is no place to put
+		// things, though. What stays out is the junk a desktop leaves behind,
+		// which is not the user's and never was.
+		if (playlist_is_junk_name(de->d_name) || (mode == MODE_PICK && de->d_name[0] == '.')) {
 			continue;
 		}
 
@@ -310,22 +291,26 @@ static void read_folder(void) {
 		bool is_dir;
 		if (de->d_type == DT_DIR) {
 			is_dir = true;
-		} else if (de->d_type == DT_REG || de->d_type == DT_LNK) {
-			is_dir = false;
-		} else if (ext_is_known(de->d_name)) {
+		} else if (de->d_type != DT_UNKNOWN || ext_is_known(de->d_name)) {
 			is_dir = false;
 		} else {
-			char full[PATH_MAX_LEN + NAME_MAX + 2];
+			// A link to a folder is not one: it may lead off the card.
+			char full[FULL_PATH_LEN];
 			struct stat st;
-			is_dir = child_path(de->d_name, full, sizeof(full)) && stat(full, &st) == 0 && S_ISDIR(st.st_mode);
+			is_dir = child_path(de->d_name, full, sizeof(full)) && lstat(full, &st) == 0 && S_ISDIR(st.st_mode);
+		}
+		// Nothing but a folder can be a destination, and a list of every track
+		// on the card would bury the three that can.
+		if (mode == MODE_PICK && !is_dir) {
+			continue;
 		}
 
-		entries[entry_count].name = strdup(de->d_name);
-		if (!entries[entry_count].name) {
+		char *name = strdup(de->d_name);
+		if (!name) {
 			break;
 		}
-		entries[entry_count].dir = is_dir;
-		entry_count++;
+		entries[entry_count++] = (entry_t){name, is_dir, SIZE_UNREAD};
+		dir_count += is_dir;
 	}
 	closedir(dir);
 
@@ -337,78 +322,77 @@ static void read_folder(void) {
 }
 
 // ---------------------------------------------------------------------------
-// the actions
+// moving, copying and deleting
+//
+// All three can take a while. A copy is bounded by how big the file is, which
+// on a music card is half a gigabyte often enough; a folder of a thousand files
+// is a thousand to delete. So the work happens on a thread with the modal up:
+// the alternative is an interface frozen for a minute.
+//
+// The page asks after it on a timer instead of being told through gui_post().
+// That queue can be full, and the modal has nothing else to take it down.
 // ---------------------------------------------------------------------------
 
-// Deletes a folder and everything in it. Written out rather than shelling out
-// to `rm -rf`: there is no shell on the device worth trusting with a path the
-// user typed, and this way a name with a quote in it is just a name.
-static bool remove_tree(const char *target) {
-	struct stat st;
-	if (lstat(target, &st) != 0) {
-		return false;
-	}
-	if (!S_ISDIR(st.st_mode)) {
-		return unlink(target) == 0;
-	}
+// Written before the thread starts and read by it and by op_finished().
+static struct {
+	op_t op;
+	char source[FULL_PATH_LEN];
+	char target[FULL_PATH_LEN]; // name and all; empty for a delete
+} job;
 
-	DIR *dir = opendir(target);
-	if (!dir) {
-		return false;
+// How far along it is, in bytes rather than in files: a folder holding one
+// album and a hundred cover thumbnails would otherwise stand at 1% and then
+// jump to the end. A total of zero means "no bar", which is right for a rename,
+// for a delete, and for the moment before the bytes have been counted.
+static pthread_mutex_t op_lock = PTHREAD_MUTEX_INITIALIZER;
+static uint64_t op_total_bytes;
+static uint64_t op_done_bytes;
+static bool op_over, op_ok;
+
+static lv_timer_t *op_timer; // there for as long as a job runs
+
+#define OP_POLL_MS 200
+
+static void op_finished(bool ok) {
+	gui_modal_hide();
+	static const char *const DONE[] = {"files_moved", "files_copied", "files_deleted"};
+	static const char *const FAILED[] = {"files_could_not_move_it", "files_could_not_copy_it",
+										 "files_could_not_delete_it"};
+	if (ok) {
+		toast_success(DONE[job.op]);
+	} else {
+		gui_notify_popup(FAILED[job.op]);
 	}
-	bool ok = true;
-	struct dirent *de;
-	while ((de = readdir(dir)) != NULL) {
-		if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0) {
-			continue;
-		}
-		char child[PATH_MAX_LEN + NAME_MAX + 2];
-		snprintf(child, sizeof(child), "%s/%s", target, de->d_name);
-		if (!remove_tree(child)) {
-			ok = false;
-		}
+	// One of the player's databases, or the folder holding them, may be gone
+	// from where it was: the open copy has to let go of it.
+	storage_card_files_recheck();
+	if (lv_screen_active() == filespage_screen) {
+		page_draw(lv_obj_get_scroll_y(file_list));
 	}
-	closedir(dir);
-	return rmdir(target) == 0 && ok;
 }
 
-// ---------------------------------------------------------------------------
-// copying
-// ---------------------------------------------------------------------------
+static void op_modal(void) {
+	static const char *const DOING[] = {"moving", "copying", "deleting"};
+	gui_modal_show(NULL, theme()->accent, DOING[job.op], strrchr(job.source, '/') + 1);
+}
 
-#define COPY_CHUNK (64 * 1024)
+static void op_poll_cb(lv_timer_t *timer) {
+	pthread_mutex_lock(&op_lock);
+	uint64_t total = op_total_bytes, done = op_done_bytes;
+	bool over = op_over, ok = op_ok;
+	pthread_mutex_unlock(&op_lock);
 
-// What the whole job amounts to. lstat, not stat: a symlink counts as the few
-// bytes of its own name and not as whatever it points at, which is also how it
-// will be copied.
-static uint64_t tree_bytes(const char *target) {
-	struct stat st;
-	if (lstat(target, &st) != 0) {
-		return 0;
+	if (over) {
+		lv_timer_delete(timer);
+		op_timer = NULL;
+		op_finished(ok);
+		return;
 	}
-	if (!S_ISDIR(st.st_mode)) {
-		return (uint64_t)st.st_size;
+	// The low battery notice uses the same modal, and takes it down after.
+	if (!gui_modal_visible()) {
+		op_modal();
 	}
-
-	DIR *dir = opendir(target);
-	if (!dir) {
-		return 0;
-	}
-	uint64_t total = 0;
-	struct dirent *de;
-	while ((de = readdir(dir)) != NULL) {
-		if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0) {
-			continue;
-		}
-		char child[PATH_MAX_LEN + NAME_MAX + 2];
-		int wrote = snprintf(child, sizeof(child), "%s/%s", target, de->d_name);
-		if (wrote < 0 || (size_t)wrote >= sizeof(child)) {
-			continue; // too deep to name: copy_tree will not copy it either
-		}
-		total += tree_bytes(child);
-	}
-	closedir(dir);
-	return total;
+	gui_modal_progress(total > 0 ? (int)(done * 100 / total) : -1);
 }
 
 static void op_advance(size_t bytes) {
@@ -417,468 +401,410 @@ static void op_advance(size_t bytes) {
 	pthread_mutex_unlock(&op_lock);
 }
 
-static bool copy_file(const char *from, const char *to) {
-	FILE *in = fopen(from, "rb");
-	if (!in) {
-		return false;
-	}
-	FILE *out = fopen(to, "wb");
-	if (!out) {
-		fclose(in);
-		return false;
-	}
-
-	char *buffer = malloc(COPY_CHUNK);
-	if (!buffer) {
-		fclose(in);
-		fclose(out);
-		unlink(to);
-		return false;
-	}
-
-	bool ok = true;
-	size_t got;
-	while ((got = fread(buffer, 1, COPY_CHUNK, in)) > 0) {
-		if (fwrite(buffer, 1, got, out) != got) {
-			ok = false;
-			break;
-		}
-		op_advance(got);
-	}
-	if (ferror(in)) {
-		ok = false;
-	}
-
-	free(buffer);
-	fclose(in);
-	if (fclose(out) != 0) {
-		ok = false;
-	}
-	// A half-written copy is worse than none: it looks like a file and plays
-	// like a corrupt one.
-	if (!ok) {
-		unlink(to);
-	}
-	return ok;
+static bool op_copy(void) {
+	uint64_t total = filetree_bytes(job.source);
+	pthread_mutex_lock(&op_lock);
+	op_total_bytes = total;
+	pthread_mutex_unlock(&op_lock);
+	return filetree_copy(job.source, job.target, op_advance);
 }
 
-static bool copy_tree(const char *from, const char *to) {
-	struct stat st;
-	if (lstat(from, &st) != 0) {
+static bool op_move(void) {
+	// Looked at again right before: rename() takes the place of what is there.
+	if (exists(job.target)) {
 		return false;
 	}
-	if (!S_ISDIR(st.st_mode)) {
-		return copy_file(from, to);
+	// Within one card a move is a rename and costs nothing. Across a boundary
+	// there is no shortcut: it becomes a copy and then a delete, in that order,
+	// so a failure halfway leaves the original where it was.
+	if (rename(job.source, job.target) == 0) {
+		return true;
 	}
-
-	if (mkdir(to, 0777) != 0) {
-		return false;
-	}
-
-	DIR *dir = opendir(from);
-	if (!dir) {
-		return false;
-	}
-	bool ok = true;
-	struct dirent *de;
-	while ((de = readdir(dir)) != NULL) {
-		if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0) {
-			continue;
-		}
-		char child_from[PATH_MAX_LEN + NAME_MAX + 2];
-		char child_to[PATH_MAX_LEN + NAME_MAX + 2];
-		int a = snprintf(child_from, sizeof(child_from), "%s/%s", from, de->d_name);
-		int b = snprintf(child_to, sizeof(child_to), "%s/%s", to, de->d_name);
-		if (a < 0 || (size_t)a >= sizeof(child_from) || b < 0 || (size_t)b >= sizeof(child_to)) {
-			ok = false; // too deep to name, so too deep to copy
-			continue;
-		}
-		if (!copy_tree(child_from, child_to)) {
-			ok = false;
-		}
-	}
-	closedir(dir);
-	return ok;
+	return errno == EXDEV && op_copy() && filetree_remove(job.source);
 }
 
-// ---------------------------------------------------------------------------
-// the thread that does it, and the way back
-// ---------------------------------------------------------------------------
-
-// Reads the two counters and moves the bar. It runs on the interface thread and
-// the worker never touches LVGL, which is the whole reason for the counters:
-// the alternative is a gui_post() per chunk, and a 64 KB chunk of a gigabyte is
-// sixteen thousand of them.
-#define OP_PROGRESS_MS 200
-
-static void op_progress_cb(lv_timer_t *timer) {
-	(void)timer;
+static void *op_worker(void *threaded) {
+	if (threaded) {
+		thread_be_background("filesop");
+	}
+	bool ok;
+	if (job.op == OP_DELETE) {
+		ok = filetree_remove(job.source);
+		// Music that was in the library leaves it with the files, at once,
+		// rather than at the next look for changes. Asked even after a failure:
+		// what did go, went. Only tracks the index holds are touched, which
+		// means only what is in the folders chosen for the scan.
+		const char *const gone[] = {job.source};
+		library_forget_deleted(gone, 1);
+	} else {
+		ok = job.op == OP_MOVE ? op_move() : op_copy();
+	}
+	filetree_set_busy(false);
 
 	pthread_mutex_lock(&op_lock);
-	uint64_t total = op_total_bytes;
-	uint64_t done = op_done_bytes;
+	op_ok = ok;
+	op_over = true;
 	pthread_mutex_unlock(&op_lock);
-
-	// Nothing to show until the walk has a total: a rename never gets one, and
-	// a bar at nought over a job that has already finished is a lie.
-	gui_modal_progress(total > 0 ? (int)((done * 100) / total) : -1);
-}
-
-static void op_progress_stop(void) {
-	if (op_progress_timer) {
-		lv_timer_delete(op_progress_timer);
-		op_progress_timer = NULL;
-	}
-}
-
-static void op_finished(void *user) {
-	(void)user;
-
-	op_progress_stop();
-	gui_modal_hide();
-	if (op_ok) {
-		toast_success(pending_op == OP_MOVE ? "files_moved" : "files_copied");
-	} else {
-		gui_notify_popup(pending_op == OP_MOVE ? "files_could_not_move_it" : "files_could_not_copy_it");
-	}
-	pending_op = OP_NONE;
-	storage_card_files_recheck(); // a database may have been moved away
-	rebuild();
-}
-
-static void *op_worker(void *arg) {
-	(void)arg;
-	thread_be_background("filesop");
-
-	if (pending_op == OP_MOVE) {
-		// Within one card a move is a rename and costs nothing. Across a
-		// boundary the kernel says EXDEV and there is no shortcut: it becomes a
-		// copy and then a delete, in that order, so a failure halfway leaves the
-		// original where it was.
-		op_ok = rename(op_source, op_target) == 0;
-		if (!op_ok) {
-			// Only now is there anything to count, and the count is worth its
-			// own walk of the tree: without it the bar has no scale, and a walk
-			// costs one stat per file against a read and a write of every byte.
-			uint64_t total = tree_bytes(op_source);
-			pthread_mutex_lock(&op_lock);
-			op_total_bytes = total;
-			pthread_mutex_unlock(&op_lock);
-
-			op_ok = copy_tree(op_source, op_target) && remove_tree(op_source);
-		}
-	} else {
-		uint64_t total = tree_bytes(op_source);
-		pthread_mutex_lock(&op_lock);
-		op_total_bytes = total;
-		pthread_mutex_unlock(&op_lock);
-
-		op_ok = copy_tree(op_source, op_target);
-	}
-
-	if (!gui_post(op_finished, NULL)) {
-		// The queue was full, which leaves the modal up over a finished job.
-		// Nothing else can take it down, so it is taken down from here and the
-		// list is left to the next thing that rebuilds it.
-		op_ok = false;
-		pending_op = OP_NONE;
-	}
 	return NULL;
 }
 
-static void op_start(void) {
-	pthread_mutex_lock(&op_lock);
-	op_total_bytes = 0;
-	op_done_bytes = 0;
-	pthread_mutex_unlock(&op_lock);
-
-	gui_modal_show(NULL, theme()->accent, pending_op == OP_MOVE ? "moving" : "copying", NULL);
-
-	pthread_t thread;
-	if (pthread_create(&thread, NULL, op_worker, NULL) != 0) {
-		// No thread to be had: do it here rather than not at all, and accept
-		// the pause. No timer either: nothing would run it, since the interface
-		// thread is the one inside the copy.
-		op_worker(NULL);
+// `target` is empty for a delete. The last look at the paths before anything
+// changes on the card, whoever built them: both under the card's root and
+// neither the root itself, and nothing into itself.
+static void op_start(op_t op, const char *source, const char *target) {
+	bool source_fits = filetree_within(source, root_path) && strcmp(source, root_path) != 0;
+	bool target_fits = op == OP_DELETE || (filetree_within(target, root_path) && strcmp(target, root_path) != 0 &&
+										   !filetree_within(target, source));
+	if (op_timer || !source_fits || !target_fits) {
+		fprintf(stderr, "files: refused to touch '%s' -> '%s'\n", source, target);
 		return;
 	}
-	pthread_detach(thread);
 
-	op_progress_stop();
-	op_progress_timer = lv_timer_create(op_progress_cb, OP_PROGRESS_MS, NULL);
+	// In this order: see storage_export().
+	filetree_set_busy(true);
+	if (!gui_card_available()) {
+		filetree_set_busy(false);
+		gui_notify_no_card();
+		return;
+	}
+
+	job.op = op;
+	snprintf(job.source, sizeof(job.source), "%s", source);
+	snprintf(job.target, sizeof(job.target), "%s", target);
+	op_total_bytes = 0;
+	op_done_bytes = 0;
+	op_over = false;
+
+	op_modal();
+	op_timer = lv_timer_create(op_poll_cb, OP_POLL_MS, NULL);
+
+	pthread_t thread;
+	if (pthread_create(&thread, NULL, op_worker, &job) == 0) {
+		pthread_detach(thread);
+	} else {
+		op_worker(NULL); // here rather than not at all, and accept the pause
+	}
 }
+
+// ---------------------------------------------------------------------------
+// the words: the way down from the card
+// ---------------------------------------------------------------------------
+
+// Goes to a folder. One above the folder on screen opens with the way back down
+// in view, rather than at the top of a list of five hundred artists.
+static void folder_go(const char *to) {
+	char left[NAME_MAX + 1] = "";
+	size_t n = strlen(to);
+	if (filetree_within(path, to) && path[n] == '/') {
+		const char *name = path + n + 1;
+		snprintf(left, sizeof(left), "%.*s", (int)strcspn(name, "/"), name);
+	}
+	snprintf(path, sizeof(path), "%s", to);
+	page_draw(0);
+
+	for (int i = 0; left[0] && i < dir_count; i++) {
+		if (strcmp(entries[i].name, left) == 0) {
+			if ((i + 1) * DIR_PITCH > lv_obj_get_height(file_list)) {
+				lv_obj_scroll_to_y(file_list, (i - 1) * DIR_PITCH, LV_ANIM_OFF);
+			}
+			break;
+		}
+	}
+}
+
+// The first `length` bytes of the path are the folder a word stands for.
+static void word_clicked_cb(lv_event_t *e) {
+	size_t length = (size_t)(uintptr_t)lv_event_get_user_data(e);
+	if (metrolist_dragged() || length >= strlen(path)) {
+		return;
+	}
+	char to[PATH_MAX_LEN];
+	snprintf(to, sizeof(to), "%.*s", (int)length, path);
+	folder_go(to);
+}
+
+static void word_add(const char *text, size_t length) {
+	pivothead_add_word(&head, word_clicked_cb, (void *)(uintptr_t)length);
+	lv_obj_t *word = lv_obj_get_child(head.strip, -1);
+	lv_label_set_text(word, text);
+	lv_obj_set_style_text_color(word, length == strlen(path) ? theme()->text_primary : PIVOTHEAD_QUIET, 0);
+}
+
+static void words_draw(void) {
+	char card[128];
+	metro_lower(tr("system_sd_card"), card, sizeof(card));
+
+	// The same twice: large, a word for every folder, and small, all of it.
+	static char line[sizeof(card) + 3 * PATH_MAX_LEN];
+	size_t used = (size_t)snprintf(line, sizeof(line), "%s", card);
+	lv_obj_clean(head.strip);
+	word_add(card, strlen(root_path));
+	for (const char *at = path + strlen(root_path); *at == '/';) {
+		const char *name = at + 1;
+		size_t length = strcspn(name, "/");
+		char text[NAME_MAX + 1];
+		snprintf(text, sizeof(text), "%.*s", (int)length, name);
+		at = name + length;
+		word_add(text, (size_t)(at - path));
+		used += (size_t)snprintf(line + used, sizeof(line) - used, " / %s", text);
+	}
+
+	// The strip stands at its end, with as much of the way there as has room;
+	// a name wider than the page is read from its beginning.
+	lv_obj_t *strip = head.strip;
+	lv_obj_set_style_pad_right(strip, SETTINGSROW_LEFT, 0);
+	lv_obj_update_layout(strip);
+	lv_obj_t *last = lv_obj_get_child(strip, -1);
+	int32_t start = lv_obj_get_x(last);
+	int32_t end = start + lv_obj_get_width(last) + 2 * SETTINGSROW_LEFT - lv_obj_get_width(strip);
+	lv_obj_scroll_to_x(strip, LV_MAX(LV_MIN(start, end), 0), LV_ANIM_OFF);
+
+	// Too long, it loses its first folders: the last ones say where one is.
+	const lv_font_t *font = fonts_metro(false);
+	const char *from = line;
+	static char shown[sizeof(line) + 8];
+	snprintf(shown, sizeof(shown), "%s", line);
+	for (;;) {
+		lv_point_t size;
+		lv_text_get_size(&size, shown, font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+		const char *next = strstr(from, " / ");
+		if (size.x <= row_width || !next) {
+			break;
+		}
+		from = next + 3;
+		snprintf(shown, sizeof(shown), "\xE2\x80\xA6 / %s", from);
+	}
+	lv_label_set_text(path_line, at_root() ? "" : shown);
+}
+
+// ---------------------------------------------------------------------------
+// the rows
+// ---------------------------------------------------------------------------
+
+static int entry_y(int index) {
+	return index < dir_count ? index * DIR_PITCH : dir_count * DIR_PITCH + (index - dir_count) * FILE_PITCH;
+}
+
+static int entry_at(int y) {
+	int dirs = dir_count * DIR_PITCH;
+	return y < dirs ? y / DIR_PITCH : dir_count + (y - dirs) / FILE_PITCH;
+}
+
+static void row_bind(row_t *row, int index) {
+	if (row->index == index) {
+		return;
+	}
+	row->index = index;
+	bool there = index >= 0 && index < entry_count;
+	lv_obj_set_hidden(row->button, !there);
+	if (!there) {
+		return;
+	}
+
+	entry_t *entry = &entries[index];
+	lv_obj_set_y(row->button, entry_y(index));
+	lv_obj_set_height(row->button, entry->dir ? DIR_PITCH : FILE_PITCH);
+
+	lv_image_set_src(row->glyph, glyph_for(entry));
+	// What can be entered stands out from what cannot.
+	lv_obj_set_style_image_recolor(row->glyph, entry->dir ? theme()->text_primary : theme()->text_secondary, 0);
+	lv_obj_set_style_image_recolor_opa(row->glyph, LV_OPA_COVER, 0);
+
+	bool menu = mode != MODE_PICK;
+	lv_obj_set_hidden(row->menu, !menu);
+	metrolist_name(row->name, entry->name,
+				   row_width - GLYPH_WIDTH - METROLIST_GAP - (menu ? MENU_WIDTH + METROLIST_GAP : 0), 2);
+
+	if (!entry->dir && entry->size == SIZE_UNREAD) {
+		char full[FULL_PATH_LEN];
+		struct stat st;
+		bool known = child_path(entry->name, full, sizeof(full)) && lstat(full, &st) == 0 && !S_ISDIR(st.st_mode);
+		entry->size = known ? (long long)st.st_size : SIZE_UNKNOWN;
+	}
+	lv_obj_set_hidden(row->line, entry->size < 0);
+	if (entry->size >= 0) {
+		char text[24];
+		human_size(entry->size, text, sizeof(text));
+		lv_label_set_text(row->line, text);
+	}
+}
+
+static void rows_window(void) {
+	int first = entry_at(lv_obj_get_scroll_y(file_list)) - 1; // one of overdraw above
+	first = LV_MAX(LV_MIN(first, entry_count - ROW_POOL), 0);
+	for (int i = first; i < first + ROW_POOL; i++) {
+		row_bind(&rows[i % ROW_POOL], i < entry_count ? i : -1);
+	}
+}
+
+static void list_scrolled_cb(lv_event_t *e) {
+	(void)e;
+	if (entries) { // not while the page is left, with its rows as they were
+		rows_window();
+	}
+}
+
+static entry_t *row_entry(const row_t *row) {
+	return metrolist_dragged() || row->index < 0 || row->index >= entry_count ? NULL : &entries[row->index];
+}
+
+static void row_clicked_cb(lv_event_t *e) {
+	const entry_t *entry = row_entry(lv_event_get_user_data(e));
+	if (!entry) {
+		return;
+	}
+
+	char full[PATH_MAX_LEN];
+	if (!child_path(entry->name, full, sizeof(full))) {
+		gui_notify_popup("files_too_deep");
+		return;
+	}
+	// A folder may be called "Live.wav", which was taken for a file unasked.
+	struct stat st;
+	if (entry->dir || (lstat(full, &st) == 0 && S_ISDIR(st.st_mode))) {
+		folder_go(full);
+		return;
+	}
+
+	// A text file opens to be read and a picture to be looked at. Any other
+	// file has nothing to open into, and the tap does nothing: the menu is what
+	// the three dots are for, and a row that opens a menu when pressed anywhere
+	// is a row that opens one every time a scroll ends on it.
+	const char *ext = ext_of(entry->name);
+	if (ext_in(ext, EXT_TEXT)) {
+		if (!textview_open(full)) {
+			gui_notify_popup("files_text_unreadable");
+		}
+	} else if (ext_in(ext, EXT_IMAGE)) {
+		imageview_open(full);
+	}
+}
+
+// ---------------------------------------------------------------------------
+// what can be done with an entry
+// ---------------------------------------------------------------------------
 
 static void delete_confirmed(void *user) {
 	(void)user;
+	char full[FULL_PATH_LEN];
 	if (!acting_on[0]) {
-		return;
+		return; // the card it was on is gone
 	}
-
-	char full[PATH_MAX_LEN + NAME_MAX + 2];
-	bool named = child_path(acting_on, full, sizeof(full));
-	bool ok = named && remove_tree(full);
-	acting_on[0] = '\0';
-
-	// Music that was in the library leaves it with the files, at once, rather
-	// than at the next look for changes. Asked even after a failure: what did
-	// go, went. Only tracks the index holds are touched, which means only what
-	// is in the folders chosen for the scan.
-	if (named) {
-		const char *const gone[] = {full};
-		library_forget_deleted(gone, 1);
-	}
-
-	if (ok) {
-		toast_success("files_deleted");
+	if (child_path(acting_on, full, sizeof(full))) {
+		op_start(OP_DELETE, full, "");
 	} else {
-		gui_notify_popup("files_could_not_delete_it");
+		gui_notify_popup("files_too_deep");
 	}
-	// Whatever was deleted, if it was one of the player's databases -- or the
-	// folder holding them -- the open copy has to let go of it.
-	storage_card_files_recheck();
-	rebuild();
 }
 
 static void menu_delete_action(void *user) {
 	(void)user;
-	if (!acting_on[0]) {
-		return;
-	}
 	// The name goes in the question, because on a list of forty rows the one the
 	// menu belongs to is not obvious by the time the dialog is up. Formatted
 	// here and passed as the title: confirm_show() puts its message through
 	// tr(), and a file name is not a translation key.
-	char question[NAME_MAX + 64];
+	char question[sizeof(acting_on) + 64];
 	snprintf(question, sizeof(question), tr("files_delete_x_question"), acting_on);
 	confirm_show(question, NULL, "delete", delete_confirmed, NULL);
 }
 
-static void name_layer_show(const char *heading, const char *initial) {
-	settingsrow_set_name(name_heading, heading);
-	lv_textarea_set_text(name_field, initial ? initial : "");
-	keyboard_reset(name_keyboard);
-	keyboard_set_field(name_keyboard, name_field);
-	lv_obj_set_hidden(name_layer, false);
-	lv_obj_move_foreground(name_layer);
-}
-
-static void name_layer_hide(void) {
-	lv_obj_set_hidden(name_layer, true);
-	acting_on[0] = '\0';
-	naming_new_folder = false;
-}
-
-// ---------------------------------------------------------------------------
-// choosing where
-// ---------------------------------------------------------------------------
-
-static void pick_rebuild(void);
-
-static void pick_row_cb(lv_event_t *e) {
-	if (gesture_not_tap()) {
-		return;
-	}
-	const char *name = lv_event_get_user_data(e);
-	char next[PATH_MAX_LEN];
-	int wrote = snprintf(next, sizeof(next), "%s/%s", pick_path, name);
-	if (wrote < 0 || (size_t)wrote >= sizeof(next)) {
-		gui_notify_popup("files_too_deep");
-		return;
-	}
-	snprintf(pick_path, sizeof(pick_path), "%s", next);
-	pick_rebuild();
-	lv_obj_scroll_to_y(pick_list, 0, LV_ANIM_OFF);
-}
-
-// Folders only: nothing else can be a destination, and a list of every track on
-// the card would bury the three folders that can.
-static void pick_rebuild(void) {
-	lv_obj_clean(pick_list);
-
-	const char *slash = strrchr(pick_path, '/');
-	if (strcmp(pick_path, root_path) == 0) {
-		settingsrow_set_name(pick_title, "file_explorer");
-	} else {
-		lv_label_set_text(pick_title, slash ? slash + 1 : pick_path);
-	}
-	lv_label_set_text(pick_here_label, tr(pending_op == OP_MOVE ? "files_move_here" : "files_copy_here"));
-
-	DIR *dir = opendir(pick_path);
-	if (!dir) {
-		return;
-	}
-
-	// Names first, then rows, so they come out in order without a second walk.
-	char (*names)[NAME_MAX + 1] = calloc(MAX_ENTRIES, NAME_MAX + 1);
-	int count = 0;
-	if (names) {
-		struct dirent *de;
-		while ((de = readdir(dir)) != NULL && count < MAX_ENTRIES) {
-			if (de->d_name[0] == '.' || playlist_is_junk_name(de->d_name)) {
-				continue;
-			}
-			char full[PATH_MAX_LEN + NAME_MAX + 2];
-			int wrote = snprintf(full, sizeof(full), "%s/%s", pick_path, de->d_name);
-			if (wrote < 0 || (size_t)wrote >= sizeof(full)) {
-				continue;
-			}
-			struct stat st;
-			if (de->d_type != DT_DIR && !(de->d_type == DT_UNKNOWN && stat(full, &st) == 0 && S_ISDIR(st.st_mode))) {
-				continue;
-			}
-			snprintf(names[count], NAME_MAX + 1, "%s", de->d_name);
-			count++;
-		}
-	}
-	closedir(dir);
-
-	if (!names) {
-		return;
-	}
-
-	for (int i = 0; i < count - 1; i++) {
-		for (int j = i + 1; j < count; j++) {
-			if (strcasecmp(names[i], names[j]) > 0) {
-				char swap[NAME_MAX + 1];
-				snprintf(swap, sizeof(swap), "%s", names[i]);
-				snprintf(names[i], NAME_MAX + 1, "%s", names[j]);
-				snprintf(names[j], NAME_MAX + 1, "%s", swap);
-			}
-		}
-	}
-
-	for (int i = 0; i < count; i++) {
-		lv_obj_t *row = lv_btn_create(pick_list);
-		lv_obj_set_size(row, lv_pct(100), ROW_HEIGHT);
-		lv_obj_add_style(row, &theme_style_card, 0);
-		lv_obj_add_style(row, &theme_style_card_pressed, LV_STATE_PRESSED);
-		lv_obj_set_style_radius(row, 12, 0);
-		lv_obj_set_style_border_width(row, 0, 0);
-		lv_obj_set_style_shadow_width(row, 0, 0);
-		lv_obj_set_style_pad_hor(row, 16, 0);
-		lv_obj_set_style_pad_column(row, 14, 0);
-		lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
-		lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-		// The row owns the copy the callback reads: the array above is freed
-		// before the first tap can happen.
-		char *kept = strdup(names[i]);
-		if (!kept) {
-			break;
-		}
-		lv_obj_add_event_cb(row, pick_row_cb, LV_EVENT_CLICKED, kept);
-
-		lv_obj_t *glyph = lv_image_create(row);
-		lv_image_set_src(glyph, &icon_folder);
-		lv_obj_add_style(glyph, &theme_style_icon, 0);
-		lv_obj_set_style_image_recolor(glyph, theme()->accent, 0);
-		lv_obj_set_style_image_recolor_opa(glyph, LV_OPA_COVER, 0);
-
-		lv_obj_t *label = lv_label_create(row);
-		lv_label_set_text(label, names[i]);
-		lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
-		lv_obj_set_flex_grow(label, 1);
-		lv_obj_set_height(label, 32);
-		lv_obj_add_style(label, &theme_style_text, 0);
-		lv_obj_set_style_text_font(label, &font_ui_22, 0);
-	}
-	free(names);
-}
-
-static void pick_hide(void) {
-	lv_obj_set_hidden(pick_layer, true);
-	pending_op = OP_NONE;
-	acting_on[0] = '\0';
-}
-
-static void pick_cancel_cb(lv_event_t *e) {
-	(void)e;
-	pick_hide();
-}
-
-// True when `inner` is `outer` or lies under it. What it is for: a folder
-// cannot be moved or copied into itself or into one of its own children --
-// a move would make it unreachable, a copy would not end.
-static bool path_is_within(const char *inner, const char *outer) {
-	size_t n = strlen(outer);
-	if (strncmp(inner, outer, n) != 0) {
-		return false;
-	}
-	return inner[n] == '\0' || inner[n] == '/';
-}
-
-static void pick_here_cb(lv_event_t *e) {
-	(void)e;
-	if (pending_op == OP_NONE || !acting_on[0]) {
-		return;
-	}
-
-	char source[PATH_MAX_LEN + NAME_MAX + 2];
-	char target[PATH_MAX_LEN + NAME_MAX + 2];
-	int wrote = snprintf(target, sizeof(target), "%s/%s", pick_path, acting_on);
-	if (!child_path(acting_on, source, sizeof(source)) || wrote < 0 || (size_t)wrote >= sizeof(target)) {
-		gui_notify_popup("files_too_deep");
-		return;
-	}
-
-	if (strcmp(pick_path, path) == 0) {
-		gui_notify_popup("files_it_is_already_there");
-		return;
-	}
-	if (path_is_within(pick_path, source)) {
-		gui_notify_popup("files_move_into_itself");
-		return;
-	}
-	struct stat st;
-	if (lstat(target, &st) == 0) {
-		gui_notify_popup("files_name_taken");
-		return;
-	}
-
-	snprintf(op_source, sizeof(op_source), "%s", source);
-	snprintf(op_target, sizeof(op_target), "%s", target);
-
-	lv_obj_set_hidden(pick_layer, true);
-	acting_on[0] = '\0';
-	op_start();
-}
-
 static void pick_show(op_t op) {
-	pending_op = op;
-	snprintf(pick_path, sizeof(pick_path), "%s", root_path);
-	pick_rebuild();
-	lv_obj_scroll_to_y(pick_list, 0, LV_ANIM_OFF);
-	lv_obj_set_hidden(pick_layer, false);
-	lv_obj_move_foreground(pick_layer);
+	pick_op = op;
+	snprintf(pick_from, sizeof(pick_from), "%s", path);
+	pick_from_scroll = lv_obj_get_scroll_y(file_list);
+	mode = MODE_PICK;
+	snprintf(path, sizeof(path), "%s", root_path);
+	page_draw(0);
 }
 
 static void menu_move_action(void *user) {
 	(void)user;
-	if (acting_on[0]) {
-		pick_show(OP_MOVE);
-	}
+	pick_show(OP_MOVE);
 }
 
 static void menu_copy_action(void *user) {
 	(void)user;
-	if (acting_on[0]) {
-		pick_show(OP_COPY);
-	}
+	pick_show(OP_COPY);
+}
+
+static void name_show(bool new_folder) {
+	naming_new_folder = new_folder;
+	mode = MODE_NAME;
+	lv_textarea_set_text(name_field, new_folder ? "" : acting_on);
+	keyboard_reset(name_keyboard);
+	keyboard_set_field(name_keyboard, name_field);
+	page_draw(lv_obj_get_scroll_y(file_list));
 }
 
 static void menu_rename_action(void *user) {
 	(void)user;
-	if (!acting_on[0]) {
-		return;
-	}
-	naming_new_folder = false;
-	name_layer_show("rename", acting_on);
+	name_show(false);
 }
 
 static void newdir_btn_cb(lv_event_t *e) {
 	(void)e;
-	acting_on[0] = '\0';
-	naming_new_folder = true;
-	name_layer_show("files_new_folder", NULL);
+	if (!metrolist_dragged()) {
+		name_show(true);
+	}
+}
+
+static void row_menu_cb(lv_event_t *e) {
+	const entry_t *entry = row_entry(lv_event_get_user_data(e));
+	if (!entry) {
+		return;
+	}
+	snprintf(acting_on, sizeof(acting_on), "%s", entry->name);
+
+	static const popover_item_t items[] = {
+		{"rename", menu_rename_action, NULL, false},
+		{"files_move_to", menu_move_action, NULL, false},
+		{"files_copy_to", menu_copy_action, NULL, false},
+		{"delete", menu_delete_action, NULL, false},
+	};
+	popover_show(lv_event_get_current_target(e), items, 4);
+}
+
+// Back to the folder as it was, from a name or a destination.
+static void browse_again(void) {
+	int scroll = lv_obj_get_scroll_y(file_list);
+	if (mode == MODE_PICK) {
+		snprintf(path, sizeof(path), "%s", pick_from);
+		scroll = pick_from_scroll;
+	}
+	mode = MODE_BROWSE;
+	page_draw(scroll);
+}
+
+static void close_btn_cb(lv_event_t *e) {
+	(void)e;
+	if (!metrolist_dragged()) {
+		browse_again();
+	}
+}
+
+static void pick_here_cb(lv_event_t *e) {
+	(void)e;
+	char source[FULL_PATH_LEN], target[FULL_PATH_LEN];
+	int wrote = snprintf(source, sizeof(source), "%s/%s", pick_from, acting_on);
+	if (wrote < 0 || (size_t)wrote >= sizeof(source) || !child_path(acting_on, target, sizeof(target))) {
+		gui_notify_popup("files_too_deep");
+		return;
+	}
+	if (strcmp(path, pick_from) == 0) {
+		gui_notify_popup("files_it_is_already_there");
+		return;
+	}
+	// A move would make the folder unreachable, a copy would not end.
+	if (filetree_within(path, source)) {
+		gui_notify_popup("files_move_into_itself");
+		return;
+	}
+	if (exists(target)) {
+		gui_notify_popup("files_name_taken");
+		return;
+	}
+	browse_again();
+	op_start(pick_op, source, target);
 }
 
 // A name that would step outside the folder on screen, or overwrite the parent,
@@ -890,15 +816,14 @@ static bool name_is_usable(const char *name) {
 
 static void name_accept_cb(lv_event_t *e) {
 	(void)e;
-
-	const char *name = lv_textarea_get_text(name_field);
-	if (!name_is_usable(name)) {
-		gui_notify_popup("files_name_invalid");
+	if (!gui_card_available()) {
+		page_draw(0);
 		return;
 	}
 
-	char target[PATH_MAX_LEN + NAME_MAX + 2];
-	if (!child_path(name, target, sizeof(target))) {
+	const char *name = lv_textarea_get_text(name_field);
+	char target[FULL_PATH_LEN];
+	if (!name_is_usable(name) || !child_path(name, target, sizeof(target))) {
 		gui_notify_popup("files_name_invalid");
 		return;
 	}
@@ -906,435 +831,226 @@ static void name_accept_cb(lv_event_t *e) {
 	// Neither a rename nor a new folder may quietly take the place of something
 	// that is already there, which for a rename would be a file deleted by
 	// typing.
-	struct stat st;
-	if (lstat(target, &st) == 0) {
+	if (exists(target)) {
 		gui_notify_popup("files_name_taken");
 		return;
 	}
 
-	bool ok;
 	if (naming_new_folder) {
-		ok = mkdir(target, 0777) == 0;
-		if (!ok) {
+		if (mkdir(target, 0777) != 0) {
 			gui_notify_popup("files_create_failed");
 		}
 	} else {
-		char from[PATH_MAX_LEN + NAME_MAX + 2];
-		ok = child_path(acting_on, from, sizeof(from)) && rename(from, target) == 0;
-		if (!ok) {
+		char from[FULL_PATH_LEN];
+		if (child_path(acting_on, from, sizeof(from)) && rename(from, target) == 0) {
+			storage_card_files_recheck(); // a renamed database is a missing one
+		} else {
 			gui_notify_popup("files_could_not_rename_it");
 		}
 	}
-
-	name_layer_hide();
-	if (ok) {
-		storage_card_files_recheck(); // a renamed database is a missing one
-		rebuild();
-	}
-}
-
-static void name_cancel_cb(lv_event_t *e) {
-	(void)e;
-	name_layer_hide();
+	browse_again();
 }
 
 // ---------------------------------------------------------------------------
-// the rows
+// the page
 // ---------------------------------------------------------------------------
 
-static void entry_menu_cb(lv_event_t *e) {
-	if (gesture_not_tap()) {
-		return;
-	}
-	int index = (int)(intptr_t)lv_event_get_user_data(e);
-	if (index < 0 || index >= entry_count) {
-		return;
-	}
-	snprintf(acting_on, sizeof(acting_on), "%s", entries[index].name);
+static void card_back(void) { page_draw(0); }
 
-	static const popover_item_t items[] = {
-		{"rename", menu_rename_action, NULL, false},
-		{"files_move_to", menu_move_action, NULL, false},
-		{"files_copy_to", menu_copy_action, NULL, false},
-		{"delete", menu_delete_action, NULL, false},
-	};
-	popover_show(lv_event_get_target(e), items, 4);
+static bool card_drawn; // whether the page shows a card
+
+// The list goes with its card, or it would be used on the next one put in.
+static void watch_cb(lv_timer_t *timer) {
+	(void)timer;
+	if (card_drawn && !gui_card_available()) {
+		page_draw(0);
+	}
 }
 
-static void row_clicked_cb(lv_event_t *e) {
-	if (gesture_not_tap()) {
-		return;
+// Reads the folder and draws it, scrolled to `scroll` as far as it goes.
+static void page_draw(int scroll) {
+	bool card = gui_card_available();
+	card_drawn = card;
+	if (!card) {
+		mode = MODE_BROWSE;
+		acting_on[0] = '\0';
+		snprintf(path, sizeof(path), "%s", root_path);
 	}
-	int index = (int)(intptr_t)lv_event_get_user_data(e);
-	if (index < 0 || index >= entry_count) {
-		return;
-	}
-
-	// A text file opens to be read and a picture to be looked at. Any other
-	// file has nothing to open into, and the tap does nothing: the menu is what
-	// the three dots are for, and a row that opens a menu when pressed anywhere
-	// is a row that opens one every time a scroll ends on it.
-	if (!entries[index].dir) {
-		char file[PATH_MAX_LEN];
-		const char *ext = ext_of(entries[index].name);
-		if (ext_in(ext, EXT_TEXT) && child_path(entries[index].name, file, sizeof(file)) && !textview_open(file)) {
-			gui_notify_popup("files_text_unreadable");
-		} else if (ext_in(ext, EXT_IMAGE) && child_path(entries[index].name, file, sizeof(file))) {
-			imageview_open(file);
-		}
-		return;
-	}
-
-	char next[PATH_MAX_LEN];
-	if (!child_path(entries[index].name, next, sizeof(next))) {
-		gui_notify_popup("files_too_deep");
-		return;
-	}
-	snprintf(path, sizeof(path), "%s", next);
-	rebuild();
-	lv_obj_scroll_to_y(file_list, 0, LV_ANIM_OFF);
-}
-
-static void build_row(int index) {
-	const entry_t *entry = &entries[index];
-
-	lv_obj_t *row = lv_btn_create(file_list);
-	lv_obj_set_size(row, lv_pct(100), ROW_HEIGHT);
-	lv_obj_add_style(row, &theme_style_card, 0);
-	lv_obj_add_style(row, &theme_style_card_pressed, LV_STATE_PRESSED);
-	lv_obj_set_style_radius(row, 12, 0);
-	lv_obj_set_style_border_width(row, 0, 0);
-	lv_obj_set_style_shadow_width(row, 0, 0);
-	lv_obj_set_style_pad_hor(row, 16, 0);
-	lv_obj_set_style_pad_column(row, 14, 0);
-	lv_obj_set_event_bubble(row, true);
-	lv_obj_add_event_cb(row, row_clicked_cb, LV_EVENT_CLICKED, (void *)(intptr_t)index);
-	lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
-	lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-
-	lv_obj_t *glyph = lv_image_create(row);
-	lv_image_set_src(glyph, glyph_for(entry));
-	lv_obj_add_style(glyph, &theme_style_icon, 0);
-	// A folder in the accent, everything else in the quiet text colour: the one
-	// thing worth telling apart at a glance is what can be entered.
-	lv_obj_set_style_image_recolor(glyph, entry->dir ? theme()->accent : theme()->text_secondary, 0);
-	lv_obj_set_style_image_recolor_opa(glyph, LV_OPA_COVER, 0);
-
-	lv_obj_t *label = lv_label_create(row);
-	lv_label_set_text(label, entry->name);
-	lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
-	lv_obj_set_flex_grow(label, 1);
-	// One line, then dots. Without a height the label wraps instead, and a long
-	// name then grows past the fixed row it lives in.
-	lv_obj_set_height(label, 32);
-	lv_obj_add_style(label, &theme_style_text, 0);
-	lv_obj_set_style_text_font(label, &font_ui_22, 0);
-
-	// The size, asked of the card only for the rows that are really built.
-	if (!entry->dir) {
-		char full[PATH_MAX_LEN + NAME_MAX + 2];
-		struct stat st;
-		if (child_path(entry->name, full, sizeof(full)) && stat(full, &st) == 0) {
-			char text[24];
-			human_size((long long)st.st_size, text, sizeof(text));
-			lv_obj_t *size_label = lv_label_create(row);
-			lv_label_set_text(size_label, text);
-			lv_obj_add_style(size_label, &theme_style_text_dim, 0);
-			lv_obj_set_style_text_font(size_label, &font_ui_18, 0);
+	// The folder may have gone with whatever changed the card meanwhile.
+	while (card && !at_root() && !exists(path)) {
+		*strrchr(path, '/') = '\0';
+		if (mode == MODE_NAME) {
+			mode = MODE_BROWSE; // the name was for something in there
 		}
 	}
 
-	lv_obj_t *dots = lv_btn_create(row);
-	lv_obj_set_size(dots, 44, 44);
-	lv_obj_set_style_bg_opa(dots, LV_OPA_TRANSP, 0);
-	lv_obj_set_style_border_width(dots, 0, 0);
-	lv_obj_set_style_shadow_width(dots, 0, 0);
-	lv_obj_set_style_pad_all(dots, 0, 0);
-	lv_obj_add_event_cb(dots, entry_menu_cb, LV_EVENT_CLICKED, (void *)(intptr_t)index);
+	pivothead_set_heading(&head, mode == MODE_BROWSE ? "file_explorer"
+						  : mode == MODE_NAME		 ? (naming_new_folder ? "files_new_folder" : "rename")
+						  : pick_op == OP_MOVE		 ? "files_move_to"
+													 : "files_copy_to");
+	words_draw();
+	lv_obj_set_hidden(newdir_btn, !card || mode != MODE_BROWSE);
+	lv_obj_set_hidden(close_btn, mode == MODE_BROWSE);
+	lv_obj_set_hidden(name_layer, mode != MODE_NAME);
+	lv_obj_set_hidden(pick_foot, mode != MODE_PICK);
+	lv_label_set_text(pick_name, acting_on);
+	settingsrow_set_name(pick_here, pick_op == OP_MOVE ? "files_move_here" : "files_copy_here");
 
-	lv_obj_t *dots_glyph = lv_image_create(dots);
-	lv_image_set_src(dots_glyph, &icon_ellipsis_vertical);
-	lv_obj_add_style(dots_glyph, &theme_style_icon, 0);
-	lv_obj_set_style_image_opa(dots_glyph, LV_OPA_60, 0);
-	lv_obj_center(dots_glyph);
-}
-
-static void rows_add(int how_many) {
-	int end = entries_built + how_many;
-	if (end > entry_count) {
-		end = entry_count;
-	}
-	for (; entries_built < end; entries_built++) {
-		build_row(entries_built);
-	}
-}
-
-// Keeps going until there is something below the fold, so a short first batch
-// on a tall list still leaves a scroll to ask for the rest with.
-static void rows_fill(void) {
-	for (int guard = 0; guard < 4 && entries_built < entry_count; guard++) {
-		lv_obj_update_layout(file_list);
-		if (lv_obj_get_scroll_bottom(file_list) > 0) {
-			return;
-		}
-		rows_add(ROWS_MORE);
-	}
-}
-
-static void list_scrolled_cb(lv_event_t *e) {
-	(void)e;
-	if (rebuilding || entries_built >= entry_count) {
+	if (!card) {
+		entries_free();
+		gridpage_show_no_card(file_list, nothing_panel, card_back);
 		return;
 	}
-	if (lv_obj_get_scroll_bottom(file_list) < lv_obj_get_height(file_list)) {
-		rows_add(ROWS_MORE);
-	}
-}
-
-// ---------------------------------------------------------------------------
-
-// The heading is the folder's own name, and the card's is the card's label
-// rather than the last piece of a mount point nobody chose.
-static void title_refresh(void) {
-	if (strcmp(path, root_path) == 0) {
-		settingsrow_set_name(title_label, "file_explorer");
-		return;
-	}
-	const char *slash = strrchr(path, '/');
-	lv_label_set_text(title_label, slash ? slash + 1 : path);
-}
-
-static void rebuild(void) {
-	rebuilding = true;
-	lv_obj_clean(file_list);
-	empty_label = NULL;
+	gridpage_show_empty(file_list, nothing_panel, false);
 
 	read_folder();
-	title_refresh();
-	rebuilding = false;
-
-	if (entry_count == 0) {
-		empty_label = lv_label_create(file_list);
-		lv_label_set_text(empty_label, tr("files_this_folder_is_empty"));
-		lv_obj_set_style_text_align(empty_label, LV_TEXT_ALIGN_CENTER, 0);
-		lv_obj_set_width(empty_label, lv_pct(100));
-		lv_obj_add_style(empty_label, &theme_style_text_dim, 0);
-		lv_obj_set_style_text_font(empty_label, &font_ui_22, 0);
-		lv_obj_set_style_pad_top(empty_label, 80, 0);
-		return;
+	for (int i = 0; i < ROW_POOL; i++) {
+		rows[i].index = -2;
 	}
-
-	rows_add(ROWS_FIRST);
-	rows_fill();
+	lv_label_set_text(empty_label, tr("files_this_folder_is_empty"));
+	lv_obj_set_hidden(empty_label, entry_count > 0 || mode == MODE_PICK);
+	lv_obj_set_height(file_list, g_cfg->screen_height - list_top - (mode == MODE_PICK ? FOOT_HEIGHT : 0));
+	metrolist_set_height(file_list, list_body, entry_y(entry_count));
+	lv_obj_scroll_to_y(file_list, scroll, LV_ANIM_OFF);
+	rows_window();
 }
 
-// The chevron goes up a folder while there is one to go up to, and off the page
-// from the card's root -- which is the same thing the music browser does, and
-// the only way up that does not need a second control.
+// The way back goes up a folder while there is one to go up to, and off the page
+// from the card's root -- which is the same thing the music browser does. From a
+// name it leads to the folder, and so it does from the root of a destination.
 static bool back_guard(void) {
-	if (!name_layer || !lv_obj_is_hidden(name_layer)) {
-		name_layer_hide();
+	if (mode == MODE_NAME || (mode == MODE_PICK && at_root())) {
+		browse_again();
 		return true;
 	}
-	if (pick_layer && !lv_obj_is_hidden(pick_layer)) {
-		// Inside the picker the chevron walks back up it, and closes it from the
-		// card's root -- the same rule as the page underneath.
-		if (strcmp(pick_path, root_path) != 0) {
-			char *slash = strrchr(pick_path, '/');
-			if (slash && slash != pick_path) {
-				*slash = '\0';
-				pick_rebuild();
-				lv_obj_scroll_to_y(pick_list, 0, LV_ANIM_OFF);
-				return true;
-			}
-		}
-		pick_hide();
-		return true;
-	}
-	if (strcmp(path, root_path) == 0) {
+	if (at_root()) {
 		return false;
 	}
-
-	char *slash = strrchr(path, '/');
-	if (!slash || slash == path) {
-		return false;
-	}
-	*slash = '\0';
-	rebuild();
-	lv_obj_scroll_to_y(file_list, 0, LV_ANIM_OFF);
+	char up[PATH_MAX_LEN];
+	snprintf(up, sizeof(up), "%s", path);
+	*strrchr(up, '/') = '\0';
+	folder_go(up);
 	return true;
 }
 
-static bool back_guard_peek(void) {
-	return (name_layer && !lv_obj_is_hidden(name_layer)) ||
-		   (pick_layer && !lv_obj_is_hidden(pick_layer)) || strcmp(path, root_path) != 0;
-}
+static bool back_guard_peek(void) { return mode != MODE_BROWSE || !at_root(); }
+
+static bool just_opened; // drawn by filespage_open(): not again once it is there
 
 static void loaded_cb(lv_event_t *e) {
 	(void)e;
-	rebuild();
+	if (!just_opened) {
+		page_draw(lv_obj_get_scroll_y(file_list));
+	}
+	just_opened = false;
+}
+
+// The rows stay as they are, for the picture a swipe back to them takes.
+static void unloaded_cb(lv_event_t *e) {
+	(void)e;
+	entries_free();
 }
 
 void filespage_open(void) {
+	mode = MODE_BROWSE;
 	snprintf(path, sizeof(path), "%s", root_path);
+	page_draw(0);
+	just_opened = lv_screen_active() != filespage_screen;
 	switch_screen(filespage_screen);
 }
 
-void filespage_init(gui_config_t *cfg) {
-	snprintf(root_path, sizeof(root_path), "%s", cfg->sd_root_path ? cfg->sd_root_path : "/");
-	snprintf(path, sizeof(path), "%s", root_path);
-
-	lv_obj_add_style(filespage_screen, &theme_style_screen, 0);
-	title_label = settingsrow_title(filespage_screen, cfg, "file_explorer");
-	settingsrow_title_corner_slots(title_label, cfg, 1);
-
-	// The one thing on this page that is about the folder rather than about an
-	// entry in it, so it is a corner button and not a row of the menu.
-	lv_obj_t *newdir_btn = lv_btn_create(filespage_screen);
-	lv_obj_set_size(newdir_btn, 56, 56);
-	lv_obj_align(newdir_btn, LV_ALIGN_TOP_RIGHT, -cfg->padding, cfg->padding + cfg->top_bar_height);
-	lv_obj_set_style_bg_opa(newdir_btn, LV_OPA_TRANSP, 0);
-	lv_obj_set_style_border_width(newdir_btn, 0, 0);
-	lv_obj_set_style_shadow_width(newdir_btn, 0, 0);
-	lv_obj_set_style_pad_all(newdir_btn, 0, 0);
-	lv_obj_add_event_cb(newdir_btn, newdir_btn_cb, LV_EVENT_CLICKED, NULL);
-
-	lv_obj_t *newdir_glyph = lv_image_create(newdir_btn);
-	lv_image_set_src(newdir_glyph, &icon_folder_new);
-	lv_obj_add_style(newdir_glyph, &theme_style_icon, 0);
-	lv_obj_set_style_image_recolor_opa(newdir_glyph, LV_OPA_COVER, 0);
-	lv_obj_center(newdir_glyph);
-
-	int content_top = settingsrow_content_top(cfg);
-
-	file_list = lv_obj_create(filespage_screen);
-	lv_obj_set_size(file_list, lv_pct(100), cfg->screen_height - content_top);
-	lv_obj_align(file_list, LV_ALIGN_TOP_LEFT, 0, content_top);
-	lv_obj_set_style_bg_opa(file_list, 0, 0);
-	lv_obj_set_style_border_width(file_list, 0, 0);
-	lv_obj_set_style_radius(file_list, 0, 0);
-	lv_obj_set_style_pad_hor(file_list, cfg->padding, 0);
-	lv_obj_set_style_pad_ver(file_list, 0, 0);
-	lv_obj_set_style_pad_gap(file_list, 8, 0);
-	lv_obj_set_scroll_dir(file_list, LV_DIR_VER);
-	lv_obj_set_flex_flow(file_list, LV_FLEX_FLOW_COLUMN);
-	// Set here and not in the row builder: an empty folder creates no rows, and
-	// the page still has to answer the swipe back.
-	lv_obj_set_event_bubble(file_list, true);
-	lv_obj_add_event_cb(file_list, list_scrolled_cb, LV_EVENT_SCROLL, NULL);
-
-	// --- the naming dialog, in the shape the playlist page uses
+static void build_name_layer(int top) {
 	name_layer = lv_obj_create(filespage_screen);
-	lv_obj_set_size(name_layer, cfg->screen_width, cfg->screen_height);
-	lv_obj_align(name_layer, LV_ALIGN_TOP_LEFT, 0, 0);
+	lv_obj_remove_style_all(name_layer);
+	lv_obj_set_size(name_layer, g_cfg->screen_width, g_cfg->screen_height - top);
+	lv_obj_set_pos(name_layer, 0, top);
 	lv_obj_add_style(name_layer, &theme_style_screen, 0);
 	lv_obj_set_style_bg_opa(name_layer, LV_OPA_COVER, 0);
-	lv_obj_set_style_border_width(name_layer, 0, 0);
-	lv_obj_set_style_radius(name_layer, 0, 0);
-	lv_obj_set_style_pad_all(name_layer, 0, 0);
 	lv_obj_set_scrollable(name_layer, false);
-	lv_obj_set_hidden(name_layer, true);
-
-	name_heading = lv_label_create(name_layer);
-	settingsrow_set_name(name_heading, "files_new_folder");
-	lv_obj_add_style(name_heading, &theme_style_text, 0);
-	lv_obj_set_style_text_font(name_heading, fonts_metro_row(), 0);
-	lv_obj_align(name_heading, LV_ALIGN_TOP_LEFT, BACK_TITLE_X, cfg->padding + cfg->top_bar_height + 10);
-
-	lv_obj_t *cancel = lv_btn_create(name_layer);
-	lv_obj_set_size(cancel, 56, 56);
-	lv_obj_align(cancel, LV_ALIGN_TOP_RIGHT, -cfg->padding, cfg->padding + cfg->top_bar_height);
-	lv_obj_set_style_bg_opa(cancel, LV_OPA_TRANSP, 0);
-	lv_obj_set_style_border_width(cancel, 0, 0);
-	lv_obj_set_style_shadow_width(cancel, 0, 0);
-	lv_obj_set_style_pad_all(cancel, 0, 0);
-	lv_obj_add_event_cb(cancel, name_cancel_cb, LV_EVENT_CLICKED, NULL);
-
-	lv_obj_t *cancel_icon = lv_image_create(cancel);
-	lv_image_set_src(cancel_icon, &icon_close);
-	lv_obj_add_style(cancel_icon, &theme_style_icon, 0);
-	lv_obj_center(cancel_icon);
 
 	name_field = lv_textarea_create(name_layer);
 	lv_textarea_set_one_line(name_field, true);
 	lv_textarea_set_max_length(name_field, NAME_MAX);
 	lv_textarea_set_placeholder_text(name_field, tr("name"));
-	lv_obj_set_size(name_field, cfg->screen_width - 2 * cfg->padding, 62);
+	lv_obj_set_size(name_field, row_width, 62);
 	lv_obj_set_scrollbar_mode(name_field, LV_SCROLLBAR_MODE_OFF);
-	lv_obj_align(name_field, LV_ALIGN_TOP_LEFT, cfg->padding, cfg->padding + cfg->top_bar_height + 60);
+	lv_obj_set_pos(name_field, SETTINGSROW_LEFT, NAME_FIELD_Y);
 	lv_obj_add_style(name_field, &theme_style_card, 0);
 	lv_obj_set_style_radius(name_field, 0, 0);
 	lv_obj_set_style_border_width(name_field, 0, 0);
 	lv_obj_set_style_shadow_width(name_field, 0, 0);
 	lv_obj_set_style_pad_all(name_field, 14, 0);
-	lv_obj_set_style_text_font(name_field, &font_ui_24, 0);
+	lv_obj_set_style_text_font(name_field, fonts_metro_line(), 0);
 	keyboard_style_caret(name_field);
 
-	name_keyboard = keyboard_create(name_layer, cfg->screen_width, 316, name_field, NULL, "ok", name_accept_cb, NULL);
+	switcher_attach_back_gesture(name_layer);
+	name_keyboard = keyboard_create(name_layer, g_cfg->screen_width, 316, name_field, NULL, "ok", name_accept_cb, NULL);
+}
 
-	// --- the destination picker: the same page, folders only, with the button
-	// that says "here" pinned to the bottom.
-	pick_layer = lv_obj_create(filespage_screen);
-	lv_obj_set_size(pick_layer, cfg->screen_width, cfg->screen_height);
-	lv_obj_align(pick_layer, LV_ALIGN_TOP_LEFT, 0, 0);
-	lv_obj_add_style(pick_layer, &theme_style_screen, 0);
-	lv_obj_set_style_bg_opa(pick_layer, LV_OPA_COVER, 0);
-	lv_obj_set_style_border_width(pick_layer, 0, 0);
-	lv_obj_set_style_radius(pick_layer, 0, 0);
-	lv_obj_set_style_pad_all(pick_layer, 0, 0);
-	lv_obj_set_scrollable(pick_layer, false);
-	lv_obj_set_hidden(pick_layer, true);
+static void build_pick_foot(void) {
+	pick_foot = lv_obj_create(filespage_screen);
+	lv_obj_remove_style_all(pick_foot);
+	lv_obj_set_size(pick_foot, row_width, FOOT_HEIGHT);
+	lv_obj_set_pos(pick_foot, SETTINGSROW_LEFT, g_cfg->screen_height - FOOT_HEIGHT);
+	lv_obj_set_scrollable(pick_foot, false);
 
-	pick_title = lv_label_create(pick_layer);
-	settingsrow_set_name(pick_title, "file_explorer");
-	lv_obj_add_style(pick_title, &theme_style_text, 0);
-	lv_obj_set_style_text_font(pick_title, &font_ui_24, 0);
-	lv_obj_align(pick_title, LV_ALIGN_TOP_LEFT, BACK_TITLE_X, cfg->padding + cfg->top_bar_height + 10);
+	pick_name = lv_label_create(pick_foot);
+	lv_label_set_long_mode(pick_name, LV_LABEL_LONG_DOT);
+	lv_obj_set_size(pick_name, lv_pct(100), lv_font_get_line_height(fonts_metro_line()));
+	lv_obj_set_y(pick_name, 20);
+	lv_obj_add_style(pick_name, &theme_style_text_dim, 0);
+	lv_obj_set_style_text_font(pick_name, fonts_metro_line(), 0);
 
-	lv_obj_t *pick_cancel = lv_btn_create(pick_layer);
-	lv_obj_set_size(pick_cancel, 56, 56);
-	lv_obj_align(pick_cancel, LV_ALIGN_TOP_RIGHT, -cfg->padding, cfg->padding + cfg->top_bar_height);
-	lv_obj_set_style_bg_opa(pick_cancel, LV_OPA_TRANSP, 0);
-	lv_obj_set_style_border_width(pick_cancel, 0, 0);
-	lv_obj_set_style_shadow_width(pick_cancel, 0, 0);
-	lv_obj_set_style_pad_all(pick_cancel, 0, 0);
-	lv_obj_add_event_cb(pick_cancel, pick_cancel_cb, LV_EVENT_CLICKED, NULL);
+	lv_obj_t *button = dialog_button(pick_foot, "files_move_here", true, pick_here_cb, NULL);
+	lv_obj_align(button, LV_ALIGN_BOTTOM_LEFT, 0, -SETTINGSROW_LEFT);
+	pick_here = lv_obj_get_child(button, 0);
+}
 
-	lv_obj_t *pick_cancel_icon = lv_image_create(pick_cancel);
-	lv_image_set_src(pick_cancel_icon, &icon_close);
-	lv_obj_add_style(pick_cancel_icon, &theme_style_icon, 0);
-	lv_obj_center(pick_cancel_icon);
+void filespage_init(gui_config_t *cfg) {
+	g_cfg = cfg;
+	snprintf(root_path, sizeof(root_path), "%s", cfg->sd_root_path ? cfg->sd_root_path : "/");
+	snprintf(path, sizeof(path), "%s", root_path);
+	row_width = cfg->screen_width - 2 * SETTINGSROW_LEFT;
+	int page_top = settingsrow_content_top(cfg) + PIVOTHEAD_HEIGHT;
+	list_top = page_top + PATH_LINE_HEIGHT;
 
-	// The button first, so the list can be sized against what it leaves.
-	pick_here_btn = lv_btn_create(pick_layer);
-	lv_obj_set_size(pick_here_btn, cfg->screen_width - 2 * cfg->padding, 64);
-	lv_obj_align(pick_here_btn, LV_ALIGN_BOTTOM_MID, 0, -cfg->padding);
-	lv_obj_set_style_radius(pick_here_btn, 14, 0);
-	lv_obj_set_style_bg_color(pick_here_btn, theme()->accent, 0);
-	lv_obj_set_style_border_width(pick_here_btn, 0, 0);
-	lv_obj_set_style_shadow_width(pick_here_btn, 0, 0);
-	lv_obj_add_event_cb(pick_here_btn, pick_here_cb, LV_EVENT_CLICKED, NULL);
+	lv_obj_set_scrollable(filespage_screen, false); // or a page swiped right takes its heading along
+	lv_obj_add_style(filespage_screen, &theme_style_screen, 0);
+	pivothead_build(&head, filespage_screen, cfg, "file_explorer", cfg->screen_width - cfg->padding - METROLIST_BUTTON);
+	player_sheet_attach_drag(head.heading, true);
 
-	pick_here_label = lv_label_create(pick_here_btn);
-	lv_label_set_text(pick_here_label, tr("files_move_here"));
-	lv_obj_set_style_text_color(pick_here_label, lv_color_white(), 0);
-	lv_obj_set_style_text_font(pick_here_label, &font_ui_24, 0);
-	lv_obj_center(pick_here_label);
+	path_line = lv_label_create(filespage_screen);
+	lv_label_set_long_mode(path_line, LV_LABEL_LONG_DOT);
+	lv_obj_set_size(path_line, row_width, lv_font_get_line_height(fonts_metro(false)));
+	lv_obj_set_pos(path_line, SETTINGSROW_LEFT, page_top);
+	lv_obj_add_style(path_line, &theme_style_text_dim, 0);
+	lv_obj_set_style_text_font(path_line, fonts_metro(false), 0);
 
-	pick_list = lv_obj_create(pick_layer);
-	lv_obj_set_size(pick_list, lv_pct(100), cfg->screen_height - content_top - 64 - 2 * cfg->padding);
-	lv_obj_align(pick_list, LV_ALIGN_TOP_LEFT, 0, content_top);
-	lv_obj_set_style_bg_opa(pick_list, 0, 0);
-	lv_obj_set_style_border_width(pick_list, 0, 0);
-	lv_obj_set_style_radius(pick_list, 0, 0);
-	lv_obj_set_style_pad_hor(pick_list, cfg->padding, 0);
-	lv_obj_set_style_pad_ver(pick_list, 0, 0);
-	lv_obj_set_style_pad_gap(pick_list, 8, 0);
-	lv_obj_set_scroll_dir(pick_list, LV_DIR_VER);
-	lv_obj_set_flex_flow(pick_list, LV_FLEX_FLOW_COLUMN);
+	// The one thing on this page that is about the folder rather than about an
+	// entry in it, so it is a corner button and not a row of the menu.
+	newdir_btn = metrolist_button(filespage_screen, cfg, 0, &icon_folder_new, newdir_btn_cb);
+	close_btn = metrolist_button(filespage_screen, cfg, 0, &icon_close, close_btn_cb);
+
+	file_list = metrolist_create(filespage_screen, cfg, list_top, NULL, list_scrolled_cb, &list_body, &empty_label);
+	for (int i = 0; i < ROW_POOL; i++) {
+		row_t *row = &rows[i];
+		row->button = metrolist_row(list_body, FILE_PITCH, row_clicked_cb, row);
+		row->glyph = lv_image_create(row->button);
+		lv_obj_add_style(row->glyph, &theme_style_icon, 0);
+		metrolist_row_text(row->button, &row->name, &row->line);
+		row->menu = metrolist_row_menu(row->button, row_menu_cb, row);
+		row->index = -1;
+	}
+	nothing_panel = gridpage_empty_panel(filespage_screen, cfg, &icon_sd_card, "sd_card_missing", NULL);
+
+	build_pick_foot();
+	int32_t words_top = lv_obj_get_style_y(head.strip, LV_PART_MAIN);
+	build_name_layer(words_top);
+	lv_obj_move_foreground(head.heading); // whose longer letters reach into that
 
 	lv_obj_add_event_cb(filespage_screen, loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
-	switcher_attach_back_gesture(file_list);
+	lv_obj_add_event_cb(filespage_screen, unloaded_cb, LV_EVENT_SCREEN_UNLOADED, NULL);
+	pagetimer_bind(lv_timer_create(watch_cb, 1000, NULL), filespage_screen, NULL);
 	switcher_set_back_guard(filespage_screen, back_guard);
 	switcher_set_back_guard_peek(filespage_screen, back_guard_peek);
 }

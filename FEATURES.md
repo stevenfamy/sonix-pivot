@@ -68,7 +68,7 @@ This is everything Sonix Player can do today, on the **HiBy R1**.
 
 - Swipe on the cover to show the lyrics. Synced lyrics follow the song line by line, and the screen stays on while you read them.
 - Lyrics are read from a `.lrc` or `.txt` file with the same name as the track, or from the tags of the file.
-- **Download from LRCLIB** - when a track has no lyrics, the player can look for them online and you pick the one you want (synced or text only). If Wi-Fi is off, it asks to turn it on and starts the search by itself.
+- **Download from LRCLIB** - when a track has no lyrics, the player can look for them online: those with the song's length come first, and you can read one before applying it (synced or text only). If Wi-Fi is off, it asks to turn it on and starts the search by itself.
 
 ## Sound
 
@@ -145,7 +145,7 @@ This is everything Sonix Player can do today, on the **HiBy R1**.
 
 ## More
 
-- **File manager** - browse the card, create folders, rename, move, copy and delete. Pictures and text files open right there.
+- **File manager** - browse the card, create folders, rename, move, copy and delete. It never writes over a file. Pictures and text files open right there.
 - **Metronome** - 30 to 250 BPM, up to 7 beats per bar, and tap tempo.
 - **Game Boy** (Gearboy) - plays Game Boy and Game Boy Color games, with their real names, save states, five palettes, shaders and color correction.
   > ROMs go in `Games/GB` and `Games/GBC`. The boot ROMs (optional) go in `Games/Bios`: `dmg_boot.bin` and `cgb_boot.bin`.

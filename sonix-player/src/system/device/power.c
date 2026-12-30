@@ -19,6 +19,7 @@
 #include "src/system/audio/audio.h"
 #include "src/system/audio/headset.h"
 #include "src/system/library/audiobookdb.h"
+#include "src/system/library/filetree.h"
 #include "src/system/device/clock.h"
 #include "src/system/playback/device_state.h"
 #include "src/system/remote/dlna.h"
@@ -706,6 +707,7 @@ static bool player_is_busy(bool playing, uint32_t input_idle) {
 		   audiobookdb_scan_running() || wifitransfer_running() || dlna_running() || airplay_running() ||
 		   sonixlink_is_connected() || // a phone driving the player, not a switch left on
 		   podcastcache_downloading_id() > 0 ||
+		   filetree_busy() || // the file manager, copying, moving or deleting
 		   ota_busy(); // a firmware update being fetched
 }
 
@@ -1287,6 +1289,10 @@ static void suspend_if_idle(uint32_t now, bool playing) {
 	}
 	if (playing) {
 		mem_skip("music is playing");
+		return;
+	}
+	if (filetree_busy()) {
+		mem_skip("the file manager is still at work");
 		return;
 	}
 	// Pause counts as a stopped state: the PCM is already released after five

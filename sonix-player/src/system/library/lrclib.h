@@ -18,6 +18,9 @@ typedef enum {
 	LRCLIB_NETWORK,		 // no answer, or not one that could be read
 } lrclib_result_t;
 
+// Seconds between two lengths that count as the same one, as /api/get has it.
+#define LRCLIB_DURATION_SLACK 2
+
 typedef struct {
 	char track[160];
 	char artist[160];

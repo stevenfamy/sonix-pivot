@@ -227,9 +227,7 @@ ICONS = [
     ("sd-card.svg", "sd_card", 128),
     # Downloading the chosen episodes, on the disc of a podcast's page.
     ("arrow-down-to-line.svg", "download", 34),
-    ("file-down.svg", "file_down", 34),
     # An episode's state in its row, and the play button of the podcast pages.
-    ("check.svg", "check_small", 22),
     ("play.svg", "play_small", 26),
     # The same glyph the podcast rows use, at the size the three the player
     # stands in with are drawn: an episode with no artwork gets this one.
@@ -326,12 +324,9 @@ ICONS = [
     ("fast-turn.svg", "ebook_turn_fast", 34),
     ("scroll-turn.svg", "ebook_turn_slide", 34),
     ("vertical-turn.svg", "ebook_turn_vertical", 34),
-    # The shelf's placeholder, in a 300 px tall tile and beside a row.
-    ("ebook-cover.svg", "ebook_cover", 96),
+    # The shelf's placeholder, in a tile.
     ("ebook-cover.svg", "ebook_cover_small", 40),
-    # Bookmarks: the Books page's corner button, and the glyph in the popup
-    # that confirms a save.
-    ("bookmark.svg", "bookmark", 36),
+    # The glyph in the popup that confirms a bookmark.
     ("bookmark-check.svg", "bookmark_check", 64),
     # The heart that jumps out when the coffee QR code is closed. 160 px
     # because the animation grows it to 1:1 and no further.

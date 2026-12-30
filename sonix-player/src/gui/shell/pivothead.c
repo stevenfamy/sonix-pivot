@@ -17,7 +17,10 @@
 #define SWIPE_START_PX 12
 #define SWIPE_FRACTION 4 // of the width, to change the word
 #define SLIDE_MS 180
-#define HEADS 17 // music, More, audiobooks, radio, podcasts, Stats and its top 50, two of the settings, six of Wireless, details, artist photo
+// music, More, audiobooks, radio, podcasts, Stats and its top 50, two of the
+// settings, six of Wireless, details, artist photo; books, files, the
+// lyrics found, the podcast import and its files, and one to spare.
+#define HEADS 23
 
 static pivothead_t *heads[HEADS];
 

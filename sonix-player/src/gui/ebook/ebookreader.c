@@ -1782,6 +1782,9 @@ static void page_snippet(char *out, size_t out_size) {
 	uint32_t len = sp->length - skip;
 	if (len > out_size - 1) {
 		len = (uint32_t)out_size - 1;
+		while (len > 0 && (pool[sp->offset + skip + len] & 0xC0) == 0x80) {
+			len--; // not in the middle of a character
+		}
 	}
 	memcpy(out, pool + sp->offset + skip, len);
 	out[len] = '\0';
@@ -2662,6 +2665,11 @@ void ebookreader_open(const char *path) {
 		gui_notify_popup("ebookreader_open_failed");
 		return;
 	}
+
+	// Which book was read last, for the shelf. Written out with the position.
+	char key[24];
+	bookmark_key(path, key, sizeof(key));
+	config_store_set(config_ebook_store(), "ebook", "last", key);
 
 	opt_size = (int)config_store_get_int(config_ebook_store(), "ebook", "font_size", 20);
 	opt_line = (int)config_store_get_int(config_ebook_store(), "ebook", "line_space", 4);

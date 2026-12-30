@@ -16,10 +16,9 @@ typedef struct {
 	uint32_t gen;
 	char dir[512];
 	int count;
-	int box_w, box_h;
 	ebookcovers_ready_cb cb;
 	char (*files)[256]; // the worker's own copy; it frees this
-	uint8_t *done;		// one byte per book: asked for and finished with
+	uint8_t *done;		// one byte per book: read since it came into the wanted range
 
 	// What the page wants now. Written by the UI thread under `lock`, read by
 	// the worker, and the condition it waits on when there is nothing to do --
@@ -95,6 +94,10 @@ static int next_index(covers_job_t *job) {
 	}
 }
 
+// One book at a time, whoever asks: a worker told to stop still finishes the one
+// it is at, and changing words quickly would have several covers decoding.
+static pthread_mutex_t reading = PTHREAD_MUTEX_INITIALIZER;
+
 static void *worker_main(void *arg) {
 	covers_job_t *job = arg;
 	thread_be_background("ebookcovers");
@@ -116,11 +119,18 @@ static void *worker_main(void *arg) {
 		result->index = index;
 		result->cb = job->cb;
 
+		pthread_mutex_lock(&reading);
+		if (job->gen != covers_gen) {
+			pthread_mutex_unlock(&reading);
+			free(result);
+			break;
+		}
+
 		// The cache first: a book seen before is one read, not a ZIP opened
 		// and a picture decoded.
 		char title[256];
 		bool has_cover = false;
-		if (cover_book_cached(path, job->box_w, job->box_h, &result->cover, &has_cover, title, sizeof(title))) {
+		if (cover_book_cached(path, EBOOKCOVERS_WIDTH, EBOOKCOVERS_HEIGHT, &result->cover, &has_cover, title, sizeof(title))) {
 			result->has_cover = has_cover;
 		} else {
 			uint32_t size = 0;
@@ -130,21 +140,25 @@ static void *worker_main(void *arg) {
 				// three-thousand pixel cover never exists at three thousand
 				// pixels.
 				result->has_cover =
-					cover_load_image_memory(bytes, size, job->box_w, job->box_h, COVER_FIT_COVER, &result->cover);
+					cover_load_image_memory(bytes, size, EBOOKCOVERS_WIDTH, EBOOKCOVERS_HEIGHT, COVER_FIT_COVER, &result->cover);
 				// A decode that failed is not kept: the budget it ran into is a
 				// share of the memory free at that moment, and a minute later
 				// the same cover may decode.
 				if (result->has_cover) {
-					cover_book_store(path, job->box_w, job->box_h, &result->cover, title);
+					cover_book_store(path, EBOOKCOVERS_WIDTH, EBOOKCOVERS_HEIGHT, &result->cover, title);
 				}
 			} else if (title[0]) {
 				// The book opened and has no cover. An empty title as well is a
 				// book that may not have opened at all, and is asked again.
-				cover_book_store(path, job->box_w, job->box_h, NULL, title);
+				cover_book_store(path, EBOOKCOVERS_WIDTH, EBOOKCOVERS_HEIGHT, NULL, title);
 			}
 			free(bytes);
 		}
-		snprintf(result->title, sizeof(result->title), "%s", title[0] ? title : job->files[index]);
+		pthread_mutex_unlock(&reading);
+
+		// A book without a title is called by its file, which is what the page
+		// has already, and without the extension.
+		snprintf(result->title, sizeof(result->title), "%s", strcmp(title, job->files[index]) == 0 ? "" : title);
 
 		if (job->gen != covers_gen || !gui_post(covers_ready, result)) {
 			// The page went away while this book was being read, or the queue
@@ -186,43 +200,16 @@ void ebookcovers_want(uint32_t token, int from, int to) {
 	pthread_mutex_lock(&current_job->lock);
 	current_job->want_from = from;
 	current_job->want_to = to;
+	for (int i = 0; i < current_job->count; i++) {
+		if (i < from || i > to) {
+			current_job->done[i] = 0;
+		}
+	}
 	pthread_cond_signal(&current_job->wake);
 	pthread_mutex_unlock(&current_job->lock);
 }
 
-void ebookcovers_want_visible(uint32_t token, lv_obj_t *view, lv_obj_t *const *items, int count, int32_t margin) {
-	if (!view || !items || count <= 0) {
-		return;
-	}
-	// The layout has to have happened, or every object is still at its starting
-	// coordinates and the answer is "the first one, always".
-	lv_obj_update_layout(view);
-
-	lv_area_t visible;
-	lv_obj_get_coords(view, &visible);
-
-	int first = -1, last = -1;
-	for (int i = 0; i < count; i++) {
-		if (!items[i]) {
-			continue;
-		}
-		lv_area_t area;
-		lv_obj_get_coords(items[i], &area);
-		if (area.y2 < visible.y1 - margin || area.y1 > visible.y2 + margin) {
-			continue;
-		}
-		if (first < 0) {
-			first = i;
-		}
-		last = i;
-	}
-	if (first >= 0) {
-		ebookcovers_want(token, first, last);
-	}
-}
-
-uint32_t ebookcovers_start(const char *dir, const char (*files)[256], int count, int box_w, int box_h,
-						   ebookcovers_ready_cb cb) {
+uint32_t ebookcovers_start(const char *dir, const char (*files)[256], int count, ebookcovers_ready_cb cb) {
 	ebookcovers_stop(covers_gen); // whatever was running belongs to a page that has moved on
 	if (!dir || !files || count <= 0 || !cb) {
 		return covers_gen;
@@ -244,8 +231,6 @@ uint32_t ebookcovers_start(const char *dir, const char (*files)[256], int count,
 	pthread_cond_init(&job->wake, NULL);
 	job->gen = covers_gen;
 	job->count = count;
-	job->box_w = box_w;
-	job->box_h = box_h;
 	job->cb = cb;
 	// Nothing wanted yet: the page says what is on screen once it has laid
 	// itself out, and until then the worker waits rather than starting at the

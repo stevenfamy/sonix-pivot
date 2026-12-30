@@ -151,7 +151,6 @@ as a word of Podcasts over a block above every list.
   the thin bar for how far an episode has been heard.
 - An answer from the network is only taken by the list that asked last: words change
   faster than it comes.
-- The page to import podcasts from a file still has its old rows.
 - The pictures nothing else used are out of the firmware.
 
 ## A station playing
@@ -169,3 +168,21 @@ a song's and one with the whole globe in the middle.
 - Home has a small globe where a song has its cover, and a tap on it opens the player.
 - The lock screen has the same globe under the clock. A picture from the card stays.
 - Only the part of the globe that shows is drawn. The night side is lighter than it was.
+
+## Books, files, lyrics search and podcast import
+
+The last four pages with the old cards, each picked from two or three pictures.
+
+- **Books**: covers three across, with the words library and bookmarks. The book read
+  last comes first, its name in the accent colour. All the marks are one list grouped by
+  book. Covers well off the screen are let go, so a full shelf holds at most 18.
+- **Files**: the folders on the way down are the words, with the whole path small under
+  them. Choosing where to move or copy to is the same page and list in another mode.
+  Copying, moving and deleting (`filetree.c`) run on a thread and never follow a link or
+  write over anything; a copy cut short is removed. Every job is refused unless both ends
+  are under the card's root. The page asks the job how far it is instead of being told, so
+  the band cannot be left up.
+- **Lyrics search**: "same length" and "other lengths", and then the words of the one
+  tapped with an apply button. The same length means within 2 seconds, as LRCLIB has it.
+- **Podcast import**: followed, found and not found. The page is its own report; following
+  while the lookup still runs is fine, the rest can be followed after.

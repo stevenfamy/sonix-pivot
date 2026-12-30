@@ -15,6 +15,7 @@
 #include <unistd.h>
 
 #include "src/system/library/audiobookdb.h"
+#include "src/system/library/filetree.h"
 #include "src/system/library/library.h"
 #include "src/system/streaming/radio.h"
 #include "src/system/core/logging.h"
@@ -699,6 +700,13 @@ static void storage_export(void) {
 	// snapshot of the filesystem.
 	storage_active = true;
 
+	// Looked at again now that the flag is up: the file manager raises its own
+	// first and then looks at this one, so one of the two always gives way.
+	if (filetree_busy()) {
+		storage_active = false;
+		return;
+	}
+
 	// Playback reads from the card; the library and the audiobook index hold
 	// open databases on it; the log usually *is* on it -- and an open
 	// descriptor makes the unmount fail. Release everything before trying.
@@ -1057,6 +1065,12 @@ static void *usb_thread(void *arg) {
 		// exactly the "track would not start while charging" bug. Only a host
 		// that has enumerated the gadget counts.
 		if (!udc_configured()) {
+			continue;
+		}
+
+		// A file being copied or moved ends first: the unmount below would only
+		// hide the card from it, and it would write on beside the computer.
+		if (filetree_busy()) {
 			continue;
 		}
 

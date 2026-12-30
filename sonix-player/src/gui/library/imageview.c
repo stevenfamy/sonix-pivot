@@ -16,6 +16,7 @@
 
 lv_obj_t *imageview_screen;
 
+static gui_config_t *g_cfg;
 static lv_obj_t *title_label;
 static lv_obj_t *picture;
 static lv_obj_t *busy;
@@ -77,6 +78,7 @@ void imageview_open(const char *path) {
 
 	const char *slash = strrchr(path, '/');
 	lv_label_set_text(title_label, slash ? slash + 1 : path);
+	settingsrow_title_corner_slots(title_label, g_cfg, 0); // in the size that fits this name
 	switch_screen(imageview_screen);
 
 	decode_job_t *job = calloc(1, sizeof(*job));
@@ -105,8 +107,8 @@ static void unloaded_cb(lv_event_t *e) {
 
 void imageview_init(gui_config_t *cfg) {
 	lv_obj_add_style(imageview_screen, &theme_style_screen, 0);
+	g_cfg = cfg;
 	title_label = settingsrow_title(imageview_screen, cfg, "");
-	settingsrow_title_corner_slots(title_label, cfg, 0);
 
 	int content_top = settingsrow_content_top(cfg);
 	box_w = cfg->screen_width - 2 * cfg->padding;
@@ -134,7 +136,7 @@ void imageview_init(gui_config_t *cfg) {
 	lv_obj_set_width(failed, box_w);
 	lv_obj_set_style_text_align(failed, LV_TEXT_ALIGN_CENTER, 0);
 	lv_obj_add_style(failed, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(failed, &font_ui_22, 0);
+	lv_obj_set_style_text_font(failed, fonts_metro_line(), 0);
 	lv_obj_center(failed);
 	lv_obj_set_hidden(failed, true);
 

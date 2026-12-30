@@ -1,475 +1,320 @@
 #include "ebookmarkspage.h"
 
-#include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <strings.h>
 
 #include "src/system/ebook/bookmarks.h"
-#include "src/system/ebook/ebook.h"
-#include "src/gui/nowplaying/cover.h"
 #include "src/gui/ebook/ebookcovers.h"
 #include "src/gui/ebook/ebookreader.h"
 #include "src/gui/fonts/fonts.h"
-#include "src/gui/shell/icons.h"
-#include "src/gui/nowplaying/player.h"
+#include "src/gui/shell/metrolist.h"
+#include "src/gui/shell/metrotext.h"
 #include "src/gui/shell/popover.h"
 #include "src/gui/shell/settingsrow.h"
-#include "src/gui/shell/switcher.h"
 #include "src/gui/shell/theme.h"
 #include "src/gui/shell/toast.h"
 #include "src/system/core/lang.h"
 
-lv_obj_t *ebookmarkspage_screen;
-lv_obj_t *ebookmarkbookpage_screen;
-
 // ---------------------------------------------------------------------------
 // The bookmarks
 //
-// Two pages: the books that have any, and one book's marks.
+// Which books have any is worked out by asking bookmarks.c about each one in
+// the folder, rather than by keeping a list. Nothing then has to store a path,
+// a book deleted from the card stops appearing on its own, and the list can
+// never name a book that is not there.
 //
-// Which books those are is worked out by walking the Ebook folder and asking
-// bookmarks.c about each one, rather than by keeping a list. Nothing then has to
-// store a path, a book deleted from the card stops appearing on its own, and the
-// list can never name a book that is not there.
-//
-// The covers come in behind, through ebookcovers.c, for the same reason the
-// shelf's do: opening thirty books for thirty pictures is not something to do
-// while a page is being built.
+// A title is inside the book, so the titles come in behind, from the worker
+// that reads the shelf's covers.
 // ---------------------------------------------------------------------------
 
-#define BOOKS_MAX 300
-// The cover beside a row. Two-to-three like a paperback, and tall enough to be
-// recognisable next to two lines of text.
-#define ROW_COVER_W 56
-#define ROW_COVER_H 84
+// The lowest row is a mark without text, 46 px; these fill the taller screen
+// with some to spare.
+#define ROW_POOL 16
+#define ROW_GAP 16
+#define GROUP_GAP 6	  // more, above a book's name that is not the first
+#define NAME_LINES 2  // of a book, before the dots
+#define TEXT_LINES 3  // of a mark: all that BOOKMARK_TEXT_MAX letters come to
 
 typedef struct {
-	char file[256];
-	char name[256];
-	int count; // how many bookmarks
-	lv_obj_t *image;
-	lv_obj_t *label;
-	cover_image_t cover;
-	bool has_cover;
-} book_entry_t;
+	int book; // in the caller's books
+	int mark; // which of its bookmarks, -1 for the line with its name
+	int y, height;
+} item_t;
 
-static gui_config_t *g_cfg;
-static lv_obj_t *books_list;
-static lv_obj_t *books_container; // the scroller, for working out what is on screen
-static lv_obj_t *books_empty;
-static lv_obj_t *marks_list;
-static lv_obj_t *marks_title;
+typedef struct {
+	lv_obj_t *button;
+	lv_obj_t *name;
+	lv_obj_t *line;
+	int index;
+} row_t;
 
-static book_entry_t *books;
+static lv_obj_t *list, *body, *empty_note;
+static row_t rows[ROW_POOL];
+static int row_width;
+
+static const char *books_dir;
+static ebook_entry_t *books;
 static int book_count;
-static char books_dir[512];
-static uint32_t covers_token;
 
-// Which book the second page is showing.
-static char open_book_path[800];
-static char open_book_name[256];
+static item_t *items;
+static int item_count;
 
-static void entry_path(const book_entry_t *entry, char *out, size_t size) {
-	snprintf(out, size, "%s/%s", books_dir, entry->file);
+static int *marked; // the books that have any, by the worker's numbering
+static int marked_count;
+static uint32_t titles_token;
+
+static void book_path(int book, char *out, size_t size) { snprintf(out, size, "%s/%s", books_dir, books[book].file); }
+
+static int text_height(const char *text, const lv_font_t *font, int lines) {
+	int space = lv_obj_get_style_text_line_space(rows[0].name, 0);
+	lv_point_t size;
+	lv_text_get_size(&size, text, font, 0, space, row_width, LV_TEXT_FLAG_NONE);
+	return LV_MIN(size.y, lines * lv_font_get_line_height(font) + (lines - 1) * space);
+}
+
+static void item_measure(item_t *item) {
+	if (item->mark < 0) {
+		item->height = text_height(books[item->book].name, fonts_metro_row(), NAME_LINES);
+		return;
+	}
+	char path[800];
+	bookmark_t bm;
+	book_path(item->book, path, sizeof(path));
+	item->height = lv_font_get_line_height(fonts_metro(false));
+	if (bookmark_get(path, item->mark, &bm) && bm.text[0]) {
+		item->height += text_height(bm.text, fonts_metro_line(), TEXT_LINES);
+	}
+}
+
+static void row_bind(row_t *row, int index) {
+	if (row->index == index) {
+		return;
+	}
+	row->index = index;
+	bool there = index >= 0 && index < item_count;
+	lv_obj_set_hidden(row->button, !there);
+	if (!there) {
+		return;
+	}
+
+	const item_t *item = &items[index];
+	bool heading = item->mark < 0;
+	const lv_font_t *font = heading ? fonts_metro_row() : fonts_metro_line();
+	char path[800];
+	bookmark_t bm = {0};
+	book_path(item->book, path, sizeof(path));
+	if (!heading) {
+		bookmark_get(path, item->mark, &bm);
+		char chapter[64], lower[64];
+		snprintf(chapter, sizeof(chapter), tr("chapter_n"), (int)bm.spine + 1);
+		metro_lower(chapter, lower, sizeof(lower));
+		lv_label_set_text(row->line, lower);
+	}
+	lv_obj_set_y(row->button, item->y);
+	lv_obj_set_height(row->button, item->height);
+	lv_obj_set_clickable(row->button, !heading);
+	lv_obj_set_hidden(row->line, heading);
+	lv_obj_set_hidden(row->name, !heading && !bm.text[0]);
+	lv_obj_remove_style(row->name, &theme_style_accent_text, 0);
+	if (heading) {
+		lv_obj_add_style(row->name, &theme_style_accent_text, 0);
+	}
+	lv_obj_set_style_text_font(row->name, font, 0);
+	// A cap and not a height is what puts the dots at the end of the last line.
+	lv_obj_set_style_max_height(row->name, item->height, 0);
+	lv_label_set_text(row->name, heading ? books[item->book].name : bm.text);
+}
+
+static void window_update(void) {
+	int scroll = lv_obj_get_scroll_y(list);
+	int first = 0;
+	while (first < item_count && items[first].y + items[first].height <= scroll) {
+		first++;
+	}
+	first = LV_MAX(LV_MIN(first - 1, item_count - ROW_POOL), 0);
+	for (int i = first; i < first + ROW_POOL; i++) {
+		row_bind(&rows[i % ROW_POOL], i < item_count ? i : -1);
+	}
+}
+
+static void scrolled_cb(lv_event_t *e) {
+	(void)e;
+	window_update();
+}
+
+// Puts the rows below each other again, their heights being known.
+static void place(void) {
+	int y = 0;
+	for (int i = 0; i < item_count; i++) {
+		if (items[i].mark < 0 && i > 0) {
+			y += GROUP_GAP;
+		}
+		items[i].y = y;
+		y += items[i].height + ROW_GAP;
+	}
+	for (int i = 0; i < ROW_POOL; i++) {
+		rows[i].index = -2; // what an entry says may have changed
+	}
+	metrolist_set_height(list, body, y);
+	window_update();
+	lv_obj_set_hidden(empty_note, item_count > 0);
+}
+
+static void fill(void) {
+	free(items);
+	free(marked);
+	items = NULL;
+	marked = NULL;
+	item_count = marked_count = 0;
+
+	int most = 0;
+	char path[800];
+	for (int i = 0; i < book_count; i++) {
+		book_path(i, path, sizeof(path));
+		int count = bookmark_count(path);
+		most += count ? count + 1 : 0;
+	}
+	if (most) {
+		items = malloc((size_t)most * sizeof(*items));
+		marked = malloc((size_t)most * sizeof(*marked));
+	}
+	for (int i = 0; items && marked && i < book_count; i++) {
+		book_path(i, path, sizeof(path));
+		int count = bookmark_count(path);
+		if (!count) {
+			continue; // a book nobody has marked is not in this list
+		}
+		marked[marked_count++] = i;
+		for (int mark = -1; mark < count; mark++) {
+			items[item_count] = (item_t){.book = i, .mark = mark};
+			item_measure(&items[item_count++]);
+		}
+	}
+	place();
+}
+
+// The covers are the shelf's: only the title is wanted here.
+static bool title_ready(int index, const char *title, const cover_image_t *cover) {
+	(void)cover;
+	if (index < 0 || index >= marked_count || !title[0] || strcmp(books[marked[index]].name, title) == 0) {
+		return false;
+	}
+	int book = marked[index];
+	snprintf(books[book].name, sizeof(books[book].name), "%s", title);
+	for (int i = 0; i < item_count; i++) {
+		if (items[i].book == book && items[i].mark < 0) {
+			item_measure(&items[i]);
+		}
+	}
+	place();
+	return false;
+}
+
+static void titles_begin(void) {
+	char(*files)[256] = marked_count ? calloc((size_t)marked_count, sizeof(files[0])) : NULL;
+	if (!files) {
+		return;
+	}
+	for (int i = 0; i < marked_count; i++) {
+		memcpy(files[i], books[marked[i]].file, sizeof(files[0]));
+	}
+	titles_token = ebookcovers_start(books_dir, (const char(*)[256])files, marked_count, title_ready);
+	free(files);
+	ebookcovers_want(titles_token, 0, marked_count - 1);
+}
+
+void ebookmarkspage_show(const char *dir, ebook_entry_t *from, int count) {
+	ebookcovers_stop(titles_token);
+	books_dir = dir;
+	books = from;
+	book_count = from ? count : 0;
+	if (from) {
+		fill();
+		titles_begin();
+		return;
+	}
+	// The height stays, and with it how far the list was scrolled: coming back
+	// from a mark it is as it was left.
+	free(items);
+	free(marked);
+	items = NULL;
+	marked = NULL;
+	item_count = marked_count = 0;
+	window_update();
 }
 
 // ---------------------------------------------------------------------------
-// one book's marks
+// what a row does
 // ---------------------------------------------------------------------------
 
 // True from a long press until the release it belongs to has gone by. LVGL
-// sends LV_EVENT_CLICKED on release whether or not a long press was sent first
-// (see indev_proc_release), so without this a hold would open the pop-over and
-// then open the book behind it.
+// sends LV_EVENT_CLICKED on release whether or not a long press was sent first,
+// so without this a hold would open the menu and then the book behind it.
 static bool swallow_next_click;
 
-static void mark_pick_cb(lv_event_t *e) {
-	if (swallow_next_click) {
-		swallow_next_click = false;
-		return;
+static void row_pressed_cb(lv_event_t *e) {
+	(void)e;
+	swallow_next_click = false; // a fresh press, whatever the last one left
+}
+
+// The mark a row stands for: its book's path and its number there.
+static bool row_mark(const row_t *row, char *path, size_t size, int *mark) {
+	if (row->index < 0 || row->index >= item_count || items[row->index].mark < 0) {
+		return false;
 	}
-	if (player_sheet_drag_active() || switcher_back_drag_active()) {
-		return;
-	}
-	int index = (int)(intptr_t)lv_event_get_user_data(e);
+	book_path(items[row->index].book, path, size);
+	*mark = items[row->index].mark;
+	return true;
+}
+
+static void row_clicked_cb(lv_event_t *e) {
+	char path[800];
+	int mark;
 	bookmark_t bm;
-	if (bookmark_get(open_book_path, index, &bm)) {
-		ebookreader_open_at(open_book_path, bm.spine, bm.block, bm.offset);
+	if (swallow_next_click || metrolist_dragged() ||
+		!row_mark(lv_event_get_user_data(e), path, sizeof(path), &mark)) {
+		return;
+	}
+	if (bookmark_get(path, mark, &bm)) {
+		ebookreader_open_at(path, bm.spine, bm.block, bm.offset);
 	}
 }
 
-static void build_marks(void);
-
-// Which one the pop-over is about. The pop-over closes before it runs the
-// action, so the index cannot be read back off the row at that point.
+// Which one the menu is about: the rows may stand for others by the time it is
+// answered.
+static char menu_path[800];
 static int menu_mark;
 
 static void delete_mark_action(void *user) {
 	(void)user;
-	if (bookmark_remove(open_book_path, menu_mark)) {
+	if (bookmark_remove(menu_path, menu_mark)) {
 		toast_plain("ebookmarks_bookmark_deleted");
-		build_marks();
+		ebookmarkspage_show(books_dir, books, book_count);
 	}
 }
 
-static void mark_long_pressed_cb(lv_event_t *e) {
-	if (player_sheet_drag_active() || switcher_back_drag_active()) {
+static void row_held_cb(lv_event_t *e) {
+	if (metrolist_dragged() || !row_mark(lv_event_get_user_data(e), menu_path, sizeof(menu_path), &menu_mark)) {
 		return;
 	}
-	menu_mark = (int)(intptr_t)lv_event_get_user_data(e);
 	swallow_next_click = true;
-	static const popover_item_t items[] = {{"ebookmarks_delete_bookmark", delete_mark_action, NULL, false}};
-	popover_show(lv_event_get_current_target(e), items, 1);
+	static const popover_item_t menu[] = {{"ebookmarks_delete_bookmark", delete_mark_action, NULL, false}};
+	popover_show(lv_event_get_current_target(e), menu, 1);
 }
 
-static void build_marks(void) {
-	lv_obj_clean(marks_list);
-	if (marks_title) {
-		lv_label_set_text(marks_title, open_book_name);
+lv_obj_t *ebookmarkspage_body(lv_obj_t *screen, gui_config_t *cfg, int top, pivothead_turn_t turn) {
+	row_width = cfg->screen_width - 2 * SETTINGSROW_LEFT;
+	list = metrolist_create(screen, cfg, top, turn, scrolled_cb, &body, &empty_note);
+	lv_label_set_text(empty_note, tr("ebookmarks_empty_note"));
+	for (int i = 0; i < ROW_POOL; i++) {
+		row_t *row = &rows[i];
+		row->button = metrolist_row(body, 1, row_clicked_cb, row);
+		lv_obj_set_ext_click_area(row->button, ROW_GAP / 2); // a mark without text is one low line
+		lv_obj_add_event_cb(row->button, row_pressed_cb, LV_EVENT_PRESSED, NULL);
+		lv_obj_add_event_cb(row->button, row_held_cb, LV_EVENT_LONG_PRESSED, row);
+		metrolist_row_text(row->button, &row->name, &row->line);
+		row->index = -1;
 	}
-
-	int count = bookmark_count(open_book_path);
-	for (int i = 0; i < count; i++) {
-		bookmark_t bm;
-		if (!bookmark_get(open_book_path, i, &bm)) {
-			continue;
-		}
-
-		lv_obj_t *row = lv_btn_create(marks_list);
-		lv_obj_set_width(row, lv_pct(100));
-		lv_obj_set_height(row, LV_SIZE_CONTENT);
-		lv_obj_add_style(row, &theme_style_card, 0);
-		lv_obj_add_style(row, &theme_style_card_pressed, LV_STATE_PRESSED);
-		lv_obj_set_style_radius(row, 12, 0);
-		lv_obj_set_style_border_width(row, 0, 0);
-		lv_obj_set_style_shadow_width(row, 0, 0);
-		lv_obj_set_style_pad_all(row, 18, 0);
-		lv_obj_set_style_min_height(row, 88, 0);
-		lv_obj_set_flex_flow(row, LV_FLEX_FLOW_COLUMN);
-		lv_obj_set_style_pad_row(row, 6, 0);
-		lv_obj_set_event_bubble(row, true);
-		lv_obj_add_event_cb(row, mark_pick_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
-		lv_obj_add_event_cb(row, mark_long_pressed_cb, LV_EVENT_LONG_PRESSED, (void *)(intptr_t)i);
-
-		// The line of the book that was on screen. It is what makes the list
-		// readable as places rather than as numbers, so it goes first and gets
-		// the room; a mark with no text falls back to the chapter alone.
-		if (bm.text[0]) {
-			lv_obj_t *text = lv_label_create(row);
-			lv_label_set_long_mode(text, LV_LABEL_LONG_WRAP);
-			lv_obj_set_width(text, lv_pct(100));
-			lv_label_set_text(text, bm.text);
-			lv_obj_add_style(text, &theme_style_text, 0);
-			lv_obj_set_style_text_font(text, &font_ui_20, 0);
-			lv_obj_set_event_bubble(text, true);
-		}
-
-		lv_obj_t *where = lv_label_create(row);
-		lv_label_set_text_fmt(where, "%s %u", tr("chapter"), bm.spine + 1u);
-		lv_obj_add_style(where, &theme_style_text_dim, 0);
-		lv_obj_set_style_text_font(where, &font_ui_18, 0);
-		lv_obj_set_event_bubble(where, true);
-	}
-}
-
-// ---------------------------------------------------------------------------
-// the books that have any
-// ---------------------------------------------------------------------------
-
-static void marks_loaded_cb(lv_event_t *e) {
-	(void)e;
-	build_marks();
-}
-
-static void open_book_cb(lv_event_t *e) {
-	if (player_sheet_drag_active() || switcher_back_drag_active()) {
-		return;
-	}
-	int index = (int)(intptr_t)lv_event_get_user_data(e);
-	if (index < 0 || index >= book_count) {
-		return;
-	}
-	entry_path(&books[index], open_book_path, sizeof(open_book_path));
-	snprintf(open_book_name, sizeof(open_book_name), "%s", books[index].name);
-	switch_screen(ebookmarkbookpage_screen);
-}
-
-static bool cover_ready(int index, const char *title, const cover_image_t *cover) {
-	if (!books || index < 0 || index >= book_count) {
-		return false;
-	}
-	book_entry_t *entry = &books[index];
-	if (title && title[0]) {
-		snprintf(entry->name, sizeof(entry->name), "%s", title);
-		if (entry->label) {
-			lv_label_set_text(entry->label, entry->name);
-		}
-	}
-	if (!cover || !entry->image) {
-		return false;
-	}
-	entry->cover = *cover;
-	entry->has_cover = true;
-	lv_image_set_src(entry->image, &entry->cover.dsc);
-	lv_obj_set_hidden(entry->image, false);
-	return true;
-}
-
-static void books_free(void) {
-	ebookcovers_stop(covers_token);
-	if (books_list) {
-		lv_obj_clean(books_list);
-	}
-	for (int i = 0; i < book_count; i++) {
-		if (books[i].has_cover) {
-			cover_free(&books[i].cover);
-		}
-	}
-	book_count = 0;
-	free(books);
-	books = NULL;
-}
-
-static int compare_entries(const void *a, const void *b) {
-	return strcasecmp(((const book_entry_t *)a)->name, ((const book_entry_t *)b)->name);
-}
-
-static void scan_folder(void) {
-	snprintf(books_dir, sizeof(books_dir), "%s/Ebook", g_cfg->sd_root_path ? g_cfg->sd_root_path : "");
-
-	DIR *d = opendir(books_dir);
-	if (!d) {
-		return;
-	}
-	if (!books) {
-		books = calloc(BOOKS_MAX, sizeof(book_entry_t));
-	}
-	if (!books) {
-		closedir(d);
-		return;
-	}
-
-	struct dirent *de;
-	while ((de = readdir(d)) != NULL && book_count < BOOKS_MAX) {
-		size_t len = strlen(de->d_name);
-		if (len < 6 || len >= sizeof(books[0].file) || strcasecmp(de->d_name + len - 5, ".epub") != 0) {
-			continue;
-		}
-		char path[800];
-		snprintf(path, sizeof(path), "%s/%s", books_dir, de->d_name);
-		int marks = bookmark_count(path);
-		if (marks <= 0) {
-			continue; // a book nobody has marked is not on this page
-		}
-
-		book_entry_t *entry = &books[book_count];
-		memset(entry, 0, sizeof(*entry));
-		memcpy(entry->file, de->d_name, len + 1);
-		snprintf(entry->name, sizeof(entry->name), "%.*s", (int)(len - 5), de->d_name);
-		entry->count = marks;
-		book_count++;
-	}
-	closedir(d);
-
-	qsort(books, (size_t)book_count, sizeof(book_entry_t), compare_entries);
-}
-
-static void build_rows(void) {
-	for (int i = 0; i < book_count; i++) {
-		book_entry_t *entry = &books[i];
-
-		lv_obj_t *row = lv_btn_create(books_list);
-		lv_obj_set_width(row, lv_pct(100));
-		lv_obj_set_height(row, LV_SIZE_CONTENT);
-		lv_obj_add_style(row, &theme_style_card, 0);
-		lv_obj_add_style(row, &theme_style_card_pressed, LV_STATE_PRESSED);
-		lv_obj_set_style_radius(row, 12, 0);
-		lv_obj_set_style_border_width(row, 0, 0);
-		lv_obj_set_style_shadow_width(row, 0, 0);
-		lv_obj_set_style_pad_all(row, 14, 0);
-		lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
-		lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-		lv_obj_set_style_pad_column(row, 14, 0);
-		lv_obj_set_event_bubble(row, true);
-		lv_obj_add_event_cb(row, open_book_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
-
-		// The cover's place, held open whether or not one arrives: rows that
-		// jump sideways as the pictures land are worse than rows that start
-		// with a grey rectangle.
-		lv_obj_t *plate = lv_obj_create(row);
-		lv_obj_remove_style_all(plate);
-		lv_obj_set_size(plate, ROW_COVER_W, ROW_COVER_H);
-		lv_obj_set_style_bg_color(plate, theme()->screen_bg, 0);
-		lv_obj_set_style_bg_opa(plate, LV_OPA_COVER, 0);
-		lv_obj_set_style_radius(plate, 6, 0);
-		lv_obj_set_scrollable(plate, false);
-		lv_obj_set_event_bubble(plate, true);
-
-		lv_obj_t *glyph = lv_image_create(plate);
-		lv_image_set_src(glyph, &icon_ebook_cover_small);
-		lv_obj_center(glyph);
-		lv_obj_set_style_image_recolor(glyph, theme()->text_secondary, 0);
-		lv_obj_set_style_image_recolor_opa(glyph, LV_OPA_COVER, 0);
-		lv_obj_set_style_image_opa(glyph, LV_OPA_50, 0);
-
-		entry->image = lv_image_create(plate);
-		lv_obj_center(entry->image);
-		lv_obj_set_hidden(entry->image, true);
-		lv_obj_set_event_bubble(entry->image, true);
-
-		lv_obj_t *column = lv_obj_create(row);
-		lv_obj_remove_style_all(column);
-		lv_obj_set_height(column, LV_SIZE_CONTENT);
-		lv_obj_set_flex_grow(column, 1);
-		lv_obj_set_flex_flow(column, LV_FLEX_FLOW_COLUMN);
-		lv_obj_set_style_pad_row(column, 6, 0);
-		lv_obj_set_scrollable(column, false);
-		lv_obj_set_event_bubble(column, true);
-
-		entry->label = lv_label_create(column);
-		lv_label_set_long_mode(entry->label, LV_LABEL_LONG_WRAP);
-		lv_obj_set_width(entry->label, lv_pct(100));
-		lv_label_set_text(entry->label, entry->name);
-		lv_obj_add_style(entry->label, &theme_style_text, 0);
-		lv_obj_set_style_text_font(entry->label, &font_ui_22, 0);
-		lv_obj_set_event_bubble(entry->label, true);
-
-		lv_obj_t *count = lv_label_create(column);
-		lv_label_set_text_fmt(count, "%d %s", entry->count,
-							  tr(entry->count == 1 ? "ebookmarks_bookmark_one" : "ebookmarks_bookmark_many"));
-		lv_obj_add_style(count, &theme_style_text_dim, 0);
-		lv_obj_set_style_text_font(count, &font_ui_18, 0);
-		lv_obj_set_event_bubble(count, true);
-	}
-}
-
-#define COVER_LOOKAHEAD 720
-
-static void want_visible_covers(void) {
-	if (!books || !book_count || !books_container) {
-		return;
-	}
-	lv_obj_t **rows = calloc((size_t)book_count, sizeof(*rows));
-	if (!rows) {
-		return;
-	}
-	for (int i = 0; i < book_count; i++) {
-		// The row is the cover's parent's parent; kept here so this page asks
-		// the same question the shelf does.
-		rows[i] = books[i].image ? lv_obj_get_parent(lv_obj_get_parent(books[i].image)) : NULL;
-	}
-	ebookcovers_want_visible(covers_token, books_container, rows, book_count, COVER_LOOKAHEAD);
-	free(rows);
-}
-
-static void books_scrolled_cb(lv_event_t *e) {
-	(void)e;
-	want_visible_covers();
-}
-
-static void covers_begin(void) {
-	if (!book_count || !books) {
-		return;
-	}
-	char(*files)[256] = calloc((size_t)book_count, sizeof(files[0]));
-	if (!files) {
-		return;
-	}
-	for (int i = 0; i < book_count; i++) {
-		memcpy(files[i], books[i].file, sizeof(files[0]));
-	}
-	covers_token =
-		ebookcovers_start(books_dir, (const char(*)[256])files, book_count, ROW_COVER_W, ROW_COVER_H, cover_ready);
-	free(files);
-	want_visible_covers();
-}
-
-void ebookmarkspage_open(void) { switch_screen(ebookmarkspage_screen); }
-
-// Built on arrival rather than in ebookmarkspage_open(), because arriving is not
-// only what the shelf's button does: coming back from one book's marks lands
-// here too, and a bookmark deleted in between has to be gone from the count.
-static void books_loaded_cb(lv_event_t *e) {
-	(void)e;
-	books_free();
-	scan_folder();
-
-	if (book_count) {
-		lv_obj_set_hidden(books_empty, true);
-		build_rows();
-		covers_begin();
-	} else {
-		lv_obj_set_hidden(books_empty, false);
-	}
-}
-
-static void books_unloaded_cb(lv_event_t *e) {
-	(void)e;
-	books_free();
-}
-
-void ebookmarkspage_init(gui_config_t *cfg) {
-	g_cfg = cfg;
-
-	// --- the books
-	ebookmarkspage_screen = lv_obj_create(NULL);
-	lv_obj_add_style(ebookmarkspage_screen, &theme_style_screen, 0);
-
-	lv_obj_t *container = settingsrow_page(ebookmarkspage_screen, cfg, "bookmarks");
-	books_container = container;
-	lv_obj_add_event_cb(container, books_scrolled_cb, LV_EVENT_SCROLL, NULL);
-	lv_obj_add_event_cb(container, books_scrolled_cb, LV_EVENT_SCROLL_END, NULL);
-	lv_obj_set_style_pad_row(container, 10, 0);
-
-	books_list = lv_obj_create(container);
-	lv_obj_remove_style_all(books_list);
-	lv_obj_set_size(books_list, lv_pct(100), LV_SIZE_CONTENT);
-	lv_obj_set_flex_flow(books_list, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_style_pad_row(books_list, 10, 0);
-	lv_obj_set_scrollable(books_list, false);
-	// One step at a time: a row hands the press to this, and this to the
-	// container, which is where the swipe that goes back is watched.
-	lv_obj_set_event_bubble(books_list, true);
-
-	books_empty = lv_label_create(container);
-	lv_label_set_long_mode(books_empty, LV_LABEL_LONG_WRAP);
-	lv_obj_set_width(books_empty, lv_pct(100));
-	lv_obj_add_style(books_empty, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(books_empty, &font_ui_20, 0);
-	lv_obj_set_style_text_align(books_empty, LV_TEXT_ALIGN_CENTER, 0);
-	lv_label_set_text(books_empty, tr("ebookmarks_empty_note"));
-	lv_obj_set_hidden(books_empty, true);
-
-	lv_obj_add_event_cb(ebookmarkspage_screen, books_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
-	lv_obj_add_event_cb(ebookmarkspage_screen, books_unloaded_cb, LV_EVENT_SCREEN_UNLOADED, NULL);
-	switcher_attach_back_gesture(ebookmarkspage_screen);
-	switcher_attach_back_gesture(container);
-	player_sheet_attach_drag(container, true);
-
-	// --- one book's marks
-	ebookmarkbookpage_screen = lv_obj_create(NULL);
-	lv_obj_add_style(ebookmarkbookpage_screen, &theme_style_screen, 0);
-
-	lv_obj_t *book_container = settingsrow_page(ebookmarkbookpage_screen, cfg, "bookmarks");
-	lv_obj_set_style_pad_row(book_container, 10, 0);
-	// The heading says which book, so it is rewritten every time one is opened.
-	marks_title = settingsrow_page_title(ebookmarkbookpage_screen);
-
-	marks_list = lv_obj_create(book_container);
-	lv_obj_remove_style_all(marks_list);
-	lv_obj_set_size(marks_list, lv_pct(100), LV_SIZE_CONTENT);
-	lv_obj_set_flex_flow(marks_list, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_style_pad_row(marks_list, 10, 0);
-	lv_obj_set_scrollable(marks_list, false);
-	lv_obj_set_event_bubble(marks_list, true);
-
-	// Built on arrival and not when a book is picked: coming back here from the
-	// reader is an arrival too, and a bookmark saved in between has to be in
-	// the list.
-	lv_obj_add_event_cb(ebookmarkbookpage_screen, marks_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
-	switcher_attach_back_gesture(ebookmarkbookpage_screen);
-	switcher_attach_back_gesture(book_container);
-	player_sheet_attach_drag(book_container, true);
+	return list;
 }

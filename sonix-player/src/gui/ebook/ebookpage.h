@@ -7,11 +7,16 @@
 
 extern lv_obj_t *ebookpage_screen;
 
+// A book in the Ebook folder, for as long as the page is up. Only the file name
+// is kept: the folder is the same for all of them.
+typedef struct {
+	char file[256];
+	char name[256]; // the file name, until the book says what it is called
+} ebook_entry_t;
+
 void ebookpage_init(gui_config_t *cfg);
 
-// Reads the Ebook folder again and shows the shelf. What the tile on the More
-// page calls, so a book copied onto the card while the player was running
-// turns up without a restart.
+// Opens the page on the shelf. What the word on More and on Home calls.
 void ebookpage_open(void);
 
 #endif /* EBOOKPAGE_H */
