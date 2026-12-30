@@ -136,7 +136,7 @@ static const char *const SCHEMA[] = {
 
 	// Which record the queue IS, when it is one. Neither of the two forms above
 	// carries it: the rows are paths and the query is a filter, and a queue
-	// built from Cover Flow or the Albums page is a record in a way that neither
+	// built from the Albums page is a record in a way that neither
 	// spells out. "Play albums back to back" reads it after a reboot. Its own
 	// table because a new table needs no migration on a card that already holds
 	// the others.

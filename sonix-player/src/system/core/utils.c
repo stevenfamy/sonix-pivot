@@ -11,7 +11,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/mman.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -422,35 +421,6 @@ void heap_usage(size_t *in_use, size_t *from_system) {
 	if (from_system) {
 		*from_system = total;
 	}
-}
-
-// ---------------------------------------------------------------------------
-// Page-lifetime buffers
-// ---------------------------------------------------------------------------
-
-// Whole pages, because that is the unit the kernel hands out and takes back.
-static size_t whole_pages(size_t size) {
-	long page = sysconf(_SC_PAGESIZE);
-	if (page <= 0) {
-		page = 4096;
-	}
-	size_t unit = (size_t)page;
-	return (size + unit - 1) / unit * unit;
-}
-
-void *big_alloc(size_t size) {
-	if (size == 0) {
-		return NULL;
-	}
-	void *p = mmap(NULL, whole_pages(size), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-	return p == MAP_FAILED ? NULL : p;
-}
-
-void big_free(void *ptr, size_t size) {
-	if (!ptr || size == 0) {
-		return;
-	}
-	munmap(ptr, whole_pages(size));
 }
 
 // ---------------------------------------------------------------------------

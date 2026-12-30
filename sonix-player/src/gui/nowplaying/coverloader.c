@@ -93,7 +93,6 @@ static pthread_cond_t id_wakeup = PTHREAD_COND_INITIALIZER;
 // itself, first of all its jobs.
 static bool id_on_worker;
 static bool started;
-static int priority_slot = -1;
 
 typedef struct {
 	dual_job_t *job;
@@ -151,9 +150,6 @@ static int next_pending(void) {
 	// The album header is the main image on the page, ahead of stale list work.
 	if (slots[COVERLOADER_ALBUM_HEAD].pending && !slots[COVERLOADER_ALBUM_HEAD].running) {
 		return COVERLOADER_ALBUM_HEAD;
-	}
-	if (priority_slot >= 0 && slots[priority_slot].pending && !slots[priority_slot].running) {
-		return priority_slot;
 	}
 	for (int i = 0; i < COVERLOADER_SLOTS; i++) {
 		if (slots[i].pending && !slots[i].running) {
@@ -368,11 +364,8 @@ static void *worker(void *arg) {
 
 		cover_image_t image = {0};
 		bool found;
-		if (index >= COVERLOADER_COVERFLOW_BASE && index < COVERLOADER_COVERFLOW_BASE + COVERLOADER_COVERFLOW_COUNT) {
-			cover_album_thumb(path, &image);
-			found = image.pixels != NULL;
-		} else if (index >= COVERLOADER_AUDIOBOOKS_BASE &&
-				   index < COVERLOADER_AUDIOBOOKS_BASE + COVERLOADER_AUDIOBOOKS_COUNT) {
+		if (index >= COVERLOADER_AUDIOBOOKS_BASE &&
+			index < COVERLOADER_AUDIOBOOKS_BASE + COVERLOADER_AUDIOBOOKS_COUNT) {
 			found = audiobook_thumb(path, size, index, generation, &image);
 		} else if (index >= COVERLOADER_ALBUM_GRID_BASE && index < COVERLOADER_LISTENING_BASE) {
 			found = cover_album_tile(path, size, &image);
@@ -489,16 +482,6 @@ void coverloader_request(int slot_index, const char *path, int size) {
 	slot->pending = true;
 
 	pthread_cond_signal(&wakeup);
-	pthread_mutex_unlock(&lock);
-}
-
-void coverloader_prioritize(int slot_index) {
-	if (slot_index < COVERLOADER_COVERFLOW_BASE ||
-		slot_index >= COVERLOADER_COVERFLOW_BASE + COVERLOADER_COVERFLOW_COUNT) {
-		return;
-	}
-	pthread_mutex_lock(&lock);
-	priority_slot = slot_index;
 	pthread_mutex_unlock(&lock);
 }
 

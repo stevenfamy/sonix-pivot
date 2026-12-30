@@ -17,7 +17,6 @@ typedef enum {
 typedef struct {
 	const char *id;
 	grid_entry_t entry;
-	bool initially_hidden;
 	bool initially_streaming;
 } tile_choice_t;
 

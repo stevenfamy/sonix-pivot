@@ -8,8 +8,7 @@
 #include <time.h>
 
 // Square root, in integers, digit by digit. No libm and no FPU: these are
-// called per pixel while a finger is on the screen (the halo under the record
-// in Cover Flow), on a thread that must not stall the interface.
+// called per pixel while a finger is on the screen on a thread that must not stall the interface.
 //
 // Two widths because the difference is real on a 32-bit core: the 64-bit one
 // takes twice the rounds and 64-bit arithmetic for each, so the narrow one is
@@ -120,27 +119,6 @@ void deadline_in_ms(struct timespec *out, unsigned int ms);
 //
 // Zero when the C library does not offer the figures.
 void heap_usage(size_t *in_use, size_t *from_system);
-
-// ---------------------------------------------------------------------------
-// Buffers that live as long as a page and then have to go away
-//
-// malloc() is the wrong tool for a megabyte that one screen needs and nobody
-// else ever wants. free() gives the bytes back to the C library, not to the
-// kernel: the heap only ever shrinks from its top, and a chunk under the mmap
-// threshold never leaves it at all. Cover Flow's six faces are 88 KB each,
-// which is under that threshold, so on a 56 MB device closing the page gives
-// back nothing: the resident set keeps the buffers after they are freed.
-//
-// The threshold does not settle it either. glibc raises it on its own: the
-// first large block that comes back tells it to keep blocks that size on the
-// heap from then on, so a buffer that was mapped the first time is part of the
-// heap the second. A page-sized, page-lifetime buffer therefore asks the
-// kernel directly.
-//
-// `size` at big_free() is the one passed to big_alloc(); the rounding to whole
-// pages happens in both places and agrees.
-void *big_alloc(size_t size);
-void big_free(void *ptr, size_t size);
 
 // ---------------------------------------------------------------------------
 // The breadcrumb

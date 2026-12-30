@@ -208,7 +208,6 @@ extern const lv_image_dsc_t icon_menu_explorer;
 extern const lv_image_dsc_t icon_menu_playlist;
 extern const lv_image_dsc_t icon_podcast_badge;
 
-extern const lv_image_dsc_t icon_menu_coverflow;
 extern const lv_image_dsc_t icon_stopwatch_lap;
 extern const lv_image_dsc_t icon_stopwatch_play;
 extern const lv_image_dsc_t icon_stopwatch_pause;

@@ -15,7 +15,6 @@
 #include "src/gui/audio/eqpage.h"
 #include "src/gui/audio/msebsettings.h"
 #include "src/gui/audio/peqpage.h"
-#include "src/gui/nowplaying/coverflow.h"
 #include "src/gui/settings/artistexceptions.h"
 #include "src/gui/settings/lastfmsettings.h"
 #include "src/gui/library/medialist.h"
@@ -1376,17 +1375,6 @@ static void track_artist_cb(lv_event_t *e) {
 	player_refresh_artist();
 }
 
-static lv_obj_t *coverflow_switch;
-static lv_obj_t *coverflow_portrait_switch;
-
-static void coverflow_portrait_cb(lv_event_t *e) {
-	coverflow_set_portrait(lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
-}
-
-static void coverflow_cb(lv_event_t *e) {
-	coverflow_set_enabled(lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
-}
-
 static lv_obj_t *artist_photos_switch;
 
 static void artist_photos_cb(lv_event_t *e) {
@@ -1402,7 +1390,7 @@ static void cover_accent_cb(lv_event_t *e) {
 // ---------------------------------------------------------------------------
 // Library
 //
-// Everything about finding the music: the Music page's tiles and Cover Flow,
+// Everything about finding the music: the Music page's tiles,
 // what an artist opens on, how an album's page and a list's rows are drawn,
 // where a list opens, and whether tracks can be deleted from it. Now Playing,
 // beside it, keeps what concerns the page of the track that is playing.
@@ -1420,18 +1408,6 @@ static void build_library_page(gui_config_t *cfg) {
 	// Which tiles the Music page shows, and in what order.
 	musictiles_init(cfg);
 	settingsrow_add(container, "musicsettings_rearrange_main_page", NULL, switch_screen_cb, musictiles_screen);
-
-	// The album carousel. Off by default: it is a second way into the records,
-	// not a replacement for the list, and the covers it draws are decoded at a
-	// size the lists never ask for -- so switching it on fills the thumbnail
-	// database with rather bigger pictures the first time it is flicked through.
-	settingsrow_toggle(container, "cover_flow", &coverflow_switch, coverflow_cb);
-	settingsrow_toggle(container, "cover_flow_portrait", &coverflow_portrait_switch, coverflow_portrait_cb);
-	if (coverflow_portrait()) lv_obj_add_state(coverflow_portrait_switch, LV_STATE_CHECKED);
-	option_note(container, "cover_flow_note");
-	if (coverflow_enabled()) {
-		lv_obj_add_state(coverflow_switch, LV_STATE_CHECKED);
-	}
 
 	// On: an artist, a genre or a year is a list of its records. Off: a flat
 	// list of its tracks, with the grouping button in the corner on an

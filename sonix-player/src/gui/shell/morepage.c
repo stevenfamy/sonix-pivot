@@ -54,8 +54,8 @@ static const tile_choice_t tiles[] = {
 	{"music", {"music", NULL, NULL, music_open}},
 	{"stats", {"stats", NULL, &statspage_screen, NULL}},
 	{"wireless", {"wireless", NULL, &wifisettings_screen, NULL}},
-	{"radio", {"radio", NULL, NULL, radiopage_open}, false, true},
-	{"podcasts", {"podcasts", NULL, NULL, podcastpage_open}, false, true},
+	{"radio", {"radio", NULL, NULL, radiopage_open}, true},
+	{"podcasts", {"podcasts", NULL, NULL, podcastpage_open}, true},
 };
 
 static void rebuild(void);

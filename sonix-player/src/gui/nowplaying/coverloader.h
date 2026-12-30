@@ -30,12 +30,10 @@
 #define COVERLOADER_ALBUM_GRID_COUNT 100
 #define COVERLOADER_STATS_BASE (COVERLOADER_ALBUM_GRID_BASE + COVERLOADER_ALBUM_GRID_COUNT)
 #define COVERLOADER_STATS_COUNT 12
-#define COVERLOADER_COVERFLOW_BASE (COVERLOADER_STATS_BASE + COVERLOADER_STATS_COUNT)
-#define COVERLOADER_COVERFLOW_COUNT 10
 // The sleeves of a playlist (mosaic.h), four for the list of playlists and four
 // for the head of the one that is open. Made from the album pictures, as the
 // tiles above are.
-#define COVERLOADER_MOSAIC_LIST (COVERLOADER_COVERFLOW_BASE + COVERLOADER_COVERFLOW_COUNT)
+#define COVERLOADER_MOSAIC_LIST (COVERLOADER_STATS_BASE + COVERLOADER_STATS_COUNT)
 #define COVERLOADER_MOSAIC_HEAD (COVERLOADER_MOSAIC_LIST + 4)
 #define COVERLOADER_LISTENING_BASE (COVERLOADER_MOSAIC_HEAD + 4) // the episodes to continue
 #define COVERLOADER_LISTENING_COUNT 12
@@ -56,9 +54,6 @@ void coverloader_start(void);
 // Asks for the artwork of `path` at `size` pixels, for `slot`. Returns
 // immediately. Any earlier request on this slot is abandoned.
 void coverloader_request(int slot, const char *path, int size);
-
-// Give the Cover Flow slot nearest the centre first choice of the next job.
-void coverloader_prioritize(int slot);
 
 // The same, with the picture made from the player's own cover of the file at
 // player_w x player_h and scaled to `size` (cover_load_shared): the player's

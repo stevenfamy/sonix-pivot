@@ -60,7 +60,6 @@ This is everything Sonix Pivot can do today, on the **HiBy R1**.
 
 - The cover with the artist and album in capitals over it and the next songs under it, on a photo of the artist or the blurred cover. A tap brings up play, skip, volume and the menu.
 - **Cover colour** - the progress bar and the sung line take the main colour of the cover.
-- **CoverFlow** - swipe up from the bottom edge of the Music page to flip through your albums.
 - **Queue**, **Details** (format, bitrate, size, ReplayGain and more) and **Show album** from the menu.
 - **Chapters** and **speed** when an audiobook or a podcast is playing.
 

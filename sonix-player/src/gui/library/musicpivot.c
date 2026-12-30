@@ -16,8 +16,8 @@
 #define PIVOT_WORDS_MAX (TILE_ORDER_MAX + 1)
 #define PIVOT_SETTINGS (-1) // the last word: music settings, whose button is on the tile page
 
-// The Music tiles that are lists, by the ids music.c gives them. The others
-// (browse, CoverFlow) are pages of their own.
+// The Music tiles that are lists, by the ids music.c gives them. Browse is a
+// page of its own.
 static const struct {
 	const char *id;
 	library_list_t kind;

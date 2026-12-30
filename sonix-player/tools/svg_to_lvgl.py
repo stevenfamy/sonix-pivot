@@ -122,7 +122,7 @@ ICONS = [
     ("history.svg", "sort_played", 34),
     ("list-ordered.svg", "sort_series", 34),
     ("album.svg", "album_corner", 34),  # built, and currently unused
-    # Cover Flow draws this in a 210 px square where a cover is missing.
+    # The head of an album draws this where a cover is missing.
     ("album.svg", "album_big", 96),
     ("circle-play.svg", "circle_play", 34),
     ("ellipsis-vertical.svg", "ellipsis_vertical", 30),
@@ -391,7 +391,6 @@ COLOR_ICONS = [
     ("audiobook-series.png", "menu_audiobook_series", SECTION_ICON_SIZE),
     ("audiobook-author.png", "menu_audiobook_author", SECTION_ICON_SIZE),
     ("audiobook-continue.png", "menu_audiobook_continue", SECTION_ICON_SIZE),
-    ("coverflow.svg", "menu_coverflow", SECTION_ICON_SIZE),
 
     # The service badges in the player's top right corner, where the radio puts
     # its LIVE mark. They sit over the cover art, so these are the outlined

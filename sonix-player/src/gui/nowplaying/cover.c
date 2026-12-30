@@ -845,8 +845,8 @@ static bool make_backdrop(const raw_image_t *src, int box_w, int box_h, int blur
 	return ok;
 }
 
-// The one colour that stands for a sleeve: the pool of light under the record
-// in Cover Flow, and the player's accent when it follows the sleeve.
+// The one colour that stands for a sleeve: the player's accent when it follows
+// the sleeve.
 //
 // A plain average of a cover comes out mud: every sleeve has a lot of near-grey
 // in it and the greys drown the one colour a person would name. So each pixel
@@ -1917,9 +1917,9 @@ void cover_free(cover_image_t *img) {
 // The largest thumbnail kept in the thumbs table; the player's own cover has a
 // table of its own (see the player's cover below).
 //
-// The album carousel sets the ceiling: it decodes at 210, and a carousel that
-// re-decoded every cover on every visit would be the one page that never got
-// cheaper the second time. An entry at that size is worth keeping for the few
+// The album pictures set the ceiling (COVER_ALBUM_THUMB_SIZE): the grid, the
+// sleeves of a playlist and an album's head are all made from them. An entry at
+// that size is worth keeping for the few
 // hundred albums a card holds, but not for anything larger.
 #define THUMB_DISK_MAX_SIZE 216
 #define THUMB_WAV_EPOCH "|w2"
@@ -2146,7 +2146,7 @@ static uint64_t thumb_hash(const char *path, int box, bool is_dir) {
 	return h;
 }
 
-// Cover Flow keys include the selected sidecar so an in-place replacement,
+// These keys include the selected sidecar so an in-place replacement,
 // addition or removal is caught even if the audio file did not change.
 // Existing picture keys are still used to migrate old thumbnails on demand.
 static bool album_thumb_key(const char *path, char *key, size_t size) {
@@ -2300,7 +2300,7 @@ static bool thumb_db_store(const char *key, const cover_image_t *img, bool has_i
 // starts with a letter that is not one.
 static void thumb_picture_key(char *out, size_t out_size, uint64_t id, int box) { snprintf(out, out_size, "p%016llx|%d", (unsigned long long)id, box); }
 
-// The same picture already made at a larger size -- for Cover Flow, say --
+// The same picture already made at a larger size
 // shrunk to `size`. The smallest one that is still big enough is taken. A few
 // milliseconds against a decode, which for a large progressive JPEG is over a
 // second on this processor.

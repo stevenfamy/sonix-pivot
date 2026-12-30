@@ -4,7 +4,6 @@
 
 #include "src/gui/library/browser.h"
 #include "src/gui/library/libraryscan.h"
-#include "src/gui/nowplaying/coverflow.h"
 #include "src/gui/shell/gridpage.h"
 #include "src/gui/shell/gui.h"
 #include "src/gui/shell/icons.h"
@@ -54,7 +53,6 @@ static const tile_choice_t TILES[] = {
 	{"most_played", {"music_most_played", &icon_menu_most_played, NULL, open_most_played}},
 	{"playlists", {"playlists", &icon_menu_playlist, NULL, open_playlists}},
 	{"browse", {"music_browse", &icon_menu_explorer, NULL, open_browse}},
-	{"coverflow", {"cover_flow", &icon_menu_coverflow, NULL, coverflow_open}, true},
 };
 
 static void music_rebuild_tiles(void);
@@ -194,10 +192,6 @@ void music_init(gui_config_t *cfg) {
 	gridpage_set_scrolling(grid);
 	music_rebuild_tiles();
 
-	// The pull from the bottom edge that opens the album carousel. It goes on
-	// the grid because that is where a tile's press stops bubbling.
-	coverflow_attach_edge(grid, cfg);
-
 	// Two buttons in the corner, so the heading has to be told to clear them.
 	settingsrow_title_corner_slots(settingsrow_title(music_screen, cfg, "music"), cfg, 2);
 
@@ -209,10 +203,9 @@ void music_init(gui_config_t *cfg) {
 
 	empty_panel = gridpage_empty_panel(music_screen, cfg, &icon_music_note, "music_no_database", scan_cb);
 
-	// Over the tiles but never in the way: a press goes through it to the tile,
-	// or to the pull from the bottom edge. Floating, because on its way down it
-	// leaves the screen, and a child past the edge makes the screen itself
-	// scrollable -- its scrollbar came up over the page's for the length of the
+	// Over the tiles but never in the way: a press goes through it to the tile.
+	// Floating, because on its way down it leaves the screen, and a child past
+	// the edge makes the screen itself scrollable -- its scrollbar came up over the page's for the length of the
 	// animation.
 	more_hint = lv_image_create(music_screen);
 	lv_image_set_src(more_hint, &icon_chevron_down);

@@ -187,6 +187,7 @@ with Microsoft or HiBy.
 - Tidal and Qobuz
 - iPod mode, and the Waveform and Alternative player layouts
 - The Ribbons and Pulse lines visualisers
+- CoverFlow
 - The Dark, Light and SimpleDark themes with their dynamic tint
 - The settings for the clock's place, the battery percentage and the status bar
   over the player, and the volume, headphone, library and SonixLink signs of the
@@ -274,12 +275,11 @@ fork were vibe coded with Codex and tested on his HiBy R1.*
 
 - **Stats**: listening time, charts and top artists, albums and tracks, and play
   counts in track lists ([how it is tested](sonix-player/tools/listening-stats-test.md))
-- **Library**: a four-column album grid, faster thumbnails, and CoverFlow that
-  loads at once with a fade ([how it is tested](sonix-player/tools/coverflow-cache-test.md))
+- **Library**: a four-column album grid and faster thumbnails
 - **Now Playing**: the cassette, the artist's name leading to the discography, a
   fade from the cover into the lyrics, larger touch areas for the sliders
-- **Also his, and removed here**: the Ribbons and Pulse visualisers, iPod mode and
-  the SimpleDark theme
+- **Also his, and removed here**: the Ribbons and Pulse visualisers, iPod mode,
+  CoverFlow and the SimpleDark theme
 
 His own firmware for the HiBy R1 is on the
 [Sonix Visualiser releases page](https://github.com/josephmalam/sonix-visualiser/releases).
@@ -914,7 +914,7 @@ sonix-player/
 │   │   │   ├── gearboy/             game list, screen and button pad
 │   │   │   ├── library/             browser, media lists, playlists, search, audiobooks, library scan,
 │   │   │   │                        file manager, picture and text viewer
-│   │   │   ├── nowplaying/          player screen, cover art, cover flow, cassette, queue, chapters,
+│   │   │   ├── nowplaying/          player screen, cover art, cassette, queue, chapters,
 │   │   │   │                        lyrics search
 │   │   │   ├── settings/            18 files, one page each
 │   │   │   ├── shell/               28 files: theme, screen switcher, status bar, control centre,

@@ -2151,7 +2151,6 @@ static void album_grid_update(panel_t *p) {
 	bool visible_pending = false;
 	int preload_pending = 0;
 	int installed = 0;
-	int priority = -1;
 	// Bind visible rows first, then queue up to one row ahead. Keeping a
 	// little work queued avoids waiting for a UI poll between every decode.
 	for (int pass = 0; pass < 3; pass++) {
@@ -2204,18 +2203,12 @@ static void album_grid_update(panel_t *p) {
 				if (tile->pending) {
 					if (pass == 0) {
 						visible_pending = true;
-						if (priority < 0) {
-							priority = tile_slot(tile);
-						}
 					} else {
 						preload_pending++;
 					}
 				}
 			}
 		}
-	}
-	if (priority >= 0) {
-		coverloader_prioritize(priority);
 	}
 	if (pending) {
 		lv_timer_set_period(thumb_timer, ALBUM_GRID_POLL_MS);

@@ -44,7 +44,6 @@ static void load(tile_order_t *order) {
 		if (!placed[i]) {
 			const tile_choice_t *choice = &order->choices[i];
 			tile_group_t group = TILE_VISIBLE;
-			if (choice->initially_hidden) group = TILE_HIDDEN;
 			if (choice->initially_streaming) group = TILE_STREAMING;
 			order->items[group][order->lengths[group]++] = i;
 		}

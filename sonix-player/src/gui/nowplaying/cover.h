@@ -127,8 +127,7 @@ bool cover_blurred_preview(const cover_image_t *src, int cover_w, int cover_h, c
 bool cover_preview_reflection(const cover_image_t *src, int backdrop_w, int backdrop_h,
 							  cover_image_t *out);
 
-// The one colour that stands for a sleeve, as 0xRRGGBB. Cover Flow throws it
-// under the record in the middle; the player's alternative layout tints the
+// The one colour that stands for a sleeve, as 0xRRGGBB. The player's alternative layout tints the
 // progress bar and the sung line with it. A grey sleeve comes back a
 // warm white rather than a colour squeezed out of rounding noise. Zero when
 // there is nothing to look at.
@@ -193,7 +192,7 @@ void cover_free(cover_image_t *img);
 // Returns false when there is no artwork for this path.
 bool cover_thumb_load(const char *path, bool is_dir, int size, cover_image_t *out);
 
-// Cover Flow and its pre-generation pass share the same thumbnail size and key.
+// The size the pass after a scan prepares every album's picture at.
 #define COVER_ALBUM_THUMB_SIZE 210
 
 typedef enum {
