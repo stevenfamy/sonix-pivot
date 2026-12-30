@@ -237,6 +237,10 @@ bool cover_thumb_cached(const char *path, int size, cover_image_t *out);
 bool cover_book_cached(const char *path, int box_w, int box_h, cover_image_t *out, bool *has_cover, char *title,
 					   size_t title_size);
 
+// Only what the book calls itself, from the same place. False when the book was
+// not read yet, or does not say.
+bool cover_book_title(const char *path, int box_w, int box_h, char *title, size_t title_size);
+
 // Keeps what was read from the book: its cover, or NULL for a book without
 // one, and its title.
 void cover_book_store(const char *path, int box_w, int box_h, const cover_image_t *cover, const char *title);

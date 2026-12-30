@@ -2579,6 +2579,27 @@ bool cover_book_cached(const char *path, int box_w, int box_h, cover_image_t *ou
 	return hit;
 }
 
+bool cover_book_title(const char *path, int box_w, int box_h, char *title, size_t title_size) {
+	char key[32];
+	if (!book_key(key, sizeof(key), path, box_w, box_h)) {
+		return false;
+	}
+	bool found = false;
+	pthread_mutex_lock(&thumb_db_lock);
+	sqlite3_stmt *stmt = NULL;
+	if (thumb_db && sqlite3_prepare_v2(thumb_db, "SELECT title FROM books WHERE key = ?1 AND title <> ''", -1, &stmt,
+									   NULL) == SQLITE_OK) {
+		sqlite3_bind_text(stmt, 1, key, -1, SQLITE_STATIC);
+		if (sqlite3_step(stmt) == SQLITE_ROW) {
+			snprintf(title, title_size, "%s", (const char *)sqlite3_column_text(stmt, 0));
+			found = true;
+		}
+		sqlite3_finalize(stmt);
+	}
+	pthread_mutex_unlock(&thumb_db_lock);
+	return found;
+}
+
 void cover_book_store(const char *path, int box_w, int box_h, const cover_image_t *cover, const char *title) {
 	char key[32];
 	if (!book_key(key, sizeof(key), path, box_w, box_h)) {

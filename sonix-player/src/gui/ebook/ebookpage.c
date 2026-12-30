@@ -23,6 +23,7 @@
 #include "src/gui/shell/theme.h"
 #include "src/system/core/config.h"
 #include "src/system/core/lang.h"
+#include "src/system/library/library.h"
 
 lv_obj_t *ebookpage_screen;
 
@@ -240,8 +241,11 @@ static void books_free(void) {
 	last_read = -1;
 }
 
+// In the order the music lists have: "The" skipped, accents folded away.
 static int compare_books(const void *a, const void *b) {
-	return strcasecmp(((const ebook_entry_t *)a)->name, ((const ebook_entry_t *)b)->name);
+	const ebook_entry_t *x = a, *y = b;
+	int order = library_collate_listorder(NULL, (int)strlen(x->name), x->name, (int)strlen(y->name), y->name);
+	return order ? order : strcmp(x->file, y->file);
 }
 
 static void find_last_read(void) {
@@ -279,6 +283,15 @@ static void scan_folder(void) {
 		ebook_entry_t *book = &books[book_count++];
 		memcpy(book->file, de->d_name, len + 1);
 		snprintf(book->name, sizeof(book->name), "%.*s", (int)(len - 5), de->d_name);
+		// By its title once the shelf has shown it. Before that only its file name
+		// is known, and it stands by that until the page is opened again: opening
+		// every book to ask would hold the page up.
+		char path[800], title[sizeof(book->name)];
+		book_path(book_count - 1, path, sizeof(path));
+		if (cover_book_title(path, EBOOKCOVERS_WIDTH, EBOOKCOVERS_HEIGHT, title, sizeof(title)) &&
+			strcmp(title, book->file) != 0) { // what a book without a title is kept under
+			memcpy(book->name, title, sizeof(title));
+		}
 	}
 	closedir(d);
 	if (book_count) {
