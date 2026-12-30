@@ -9,7 +9,7 @@
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/shell/dialog.h"
 #include "src/gui/shell/confirm.h"
-#include "src/gui/shell/icons.h"
+#include "src/gui/shell/metrotext.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/switcher.h"
 #include "src/gui/shell/theme.h"
@@ -106,8 +106,6 @@ static void dst_pick_cb(lv_event_t *e) {
 static lv_obj_t *tz_panel;	// the zone list, a panel laid over this one
 static lv_obj_t *tz_list;
 
-// Built once and kept: LVGL keeps a pointer to the option string unless asked
-// to copy it, and these are big enough not to want a second copy.
 static char days_options[4 * 31];
 static char years_options[6 * (TIMESET_YEAR_LAST - TIMESET_YEAR_FIRST + 1)];
 static char hours_options[4 * 24];
@@ -130,46 +128,25 @@ static void fill_numbers(char *out, size_t out_size, int first, int last, const 
 	}
 }
 
-// Adwaita-style roller: quiet dimmed digits on the card, the chosen row on a
-// soft rounded highlight with the accent colour doing the talking -- no
-// saturated selection bar. Kept apart because these colours have to be
-// reapplied on a theme or accent change, not only at build time.
-static void paint_roller(lv_obj_t *roller) {
-	lv_obj_set_style_text_color(roller, theme()->text_secondary, 0);
-	lv_obj_set_style_bg_color(roller, theme()->surface_pressed, LV_PART_SELECTED);
-	lv_obj_set_style_text_color(roller, theme()->accent, LV_PART_SELECTED);
+// The day wheel ends where the chosen month does: there is no 31 February to
+// confirm.
+static void fit_days(void) {
+	static const int DAYS[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+	uint32_t month = lv_roller_get_selected(roller_month);
+	uint32_t year = lv_roller_get_selected(roller_year) + TIMESET_YEAR_FIRST;
+	int days = DAYS[month] + (month == 1 && year % 4 == 0); // right until 2100
+	if ((int)lv_roller_get_option_count(roller_day) == days) {
+		return;
+	}
+	uint32_t day = lv_roller_get_selected(roller_day);
+	fill_numbers(days_options, sizeof(days_options), 1, days, "%d");
+	lv_roller_set_options(roller_day, days_options, LV_ROLLER_MODE_NORMAL);
+	lv_roller_set_selected(roller_day, day, LV_ANIM_OFF); // or the last there is
 }
 
-static lv_obj_t *make_roller(lv_obj_t *parent, const char *options, int width) {
-	lv_obj_t *roller = lv_roller_create(parent);
-	lv_roller_set_options(roller, tr(options), LV_ROLLER_MODE_NORMAL);
-	lv_obj_set_width(roller, width);
-
-	lv_obj_set_style_bg_opa(roller, LV_OPA_TRANSP, 0);
-	lv_obj_set_style_border_width(roller, 0, 0);
-	lv_obj_set_style_shadow_width(roller, 0, 0);
-	lv_obj_set_style_text_font(roller, &font_ui_24, 0);
-	lv_obj_set_style_text_line_space(roller, 14, 0);
-
-	lv_obj_set_style_bg_opa(roller, LV_OPA_COVER, LV_PART_SELECTED);
-	lv_obj_set_style_radius(roller, 10, LV_PART_SELECTED);
-	lv_obj_set_style_text_font(roller, &font_ui_24_bold, LV_PART_SELECTED);
-
-	paint_roller(roller);
-
-	// After the font and the line spacing, not before.
-	//
-	// lv_roller_set_visible_row_count() does not store the row count: it works
-	// out a height there and then, as
-	//
-	//     (current font's line height + line spacing) * rows
-	//
-	// Called first it would use LVGL's default font height with zero line
-	// spacing, giving a container too short for three 24 px rows and clipping
-	// the rows above and below the selected one.
-	lv_roller_set_visible_row_count(roller, 3);
-
-	return roller;
+static void month_or_year_cb(lv_event_t *e) {
+	(void)e;
+	fit_days();
 }
 
 // ---------------------------------------------------------------------------
@@ -189,7 +166,7 @@ static int selected_hour24(void) {
 	// In the 12-hour roller index 0 is "12", which stands for hour 0; the other
 	// indices are already the hour.
 	int hour = index % 12;
-	if (roller_ampm && lv_roller_get_selected(roller_ampm) == 1) {
+	if (lv_roller_get_selected(roller_ampm) == 1) {
 		hour += 12;
 	}
 	return hour;
@@ -205,9 +182,7 @@ static void show_hour24(int hour) {
 		return;
 	}
 	lv_roller_set_selected(roller_hour, (uint32_t)(hour % 12), LV_ANIM_OFF);
-	if (roller_ampm) {
-		lv_roller_set_selected(roller_ampm, hour < 12 ? 0 : 1, LV_ANIM_OFF);
-	}
+	lv_roller_set_selected(roller_ampm, hour < 12 ? 0 : 1, LV_ANIM_OFF);
 }
 
 static void apply_time_format(int hour24) {
@@ -216,20 +191,11 @@ static void apply_time_format(int hour24) {
 	}
 
 	bool h24 = clock_use_24h();
-	lv_roller_set_options(roller_hour, h24 ? hours_options : hours12_options, LV_ROLLER_MODE_NORMAL);
-	if (roller_ampm) {
-		if (h24) {
-			lv_obj_set_hidden(roller_ampm, true);
-		} else {
-			lv_obj_set_hidden(roller_ampm, false);
-		}
+	// Only on a change: in automatic this comes by every second.
+	if (lv_roller_get_option_count(roller_hour) != (h24 ? 24 : 12)) {
+		lv_roller_set_options(roller_hour, h24 ? hours_options : hours12_options, LV_ROLLER_MODE_NORMAL);
 	}
-
-	// lv_roller_set_options() rebuilds the content and with it the height, so
-	// the row count has to be set again or the hour roller is as tall as all its
-	// entries. The font and line spacing are already set -- the order is what
-	// matters, see make_roller().
-	lv_roller_set_visible_row_count(roller_hour, 3);
+	lv_obj_set_hidden(roller_ampm, h24);
 
 	show_hour24(hour24);
 }
@@ -309,8 +275,6 @@ static const timezone_t TIMEZONES[] = {
 };
 
 #define TIMEZONE_COUNT ((int)(sizeof(TIMEZONES) / sizeof(TIMEZONES[0])))
-
-// The green every list in this interface uses to mark the chosen entry.
 
 static lv_obj_t *tz_checks[TIMEZONE_COUNT];
 
@@ -464,9 +428,8 @@ static void tz_open_cb(lv_event_t *e) {
 static lv_obj_t *make_card(lv_obj_t *parent) {
 	lv_obj_t *card = lv_obj_create(parent);
 	settingsrow_plain(card);
-	lv_obj_set_style_pad_gap(card, 10, 0);
 	lv_obj_set_flex_flow(card, LV_FLEX_FLOW_ROW);
-	lv_obj_set_flex_align(card, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_flex_align(card, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 	return card;
 }
 
@@ -732,9 +695,10 @@ static void seed_rollers_from_clock(void) {
 		local.tm_min = 0;
 	}
 
-	lv_roller_set_selected(roller_day, (uint32_t)(local.tm_mday - 1), LV_ANIM_OFF);
 	lv_roller_set_selected(roller_month, (uint32_t)local.tm_mon, LV_ANIM_OFF);
 	lv_roller_set_selected(roller_year, (uint32_t)(year - TIMESET_YEAR_FIRST), LV_ANIM_OFF);
+	fit_days();
+	lv_roller_set_selected(roller_day, (uint32_t)(local.tm_mday - 1), LV_ANIM_OFF);
 	lv_roller_set_selected(roller_minute, (uint32_t)local.tm_min, LV_ANIM_OFF);
 
 	apply_time_format(local.tm_hour);
@@ -772,19 +736,13 @@ static void show(bool setup) {
 		}
 	}
 
-	// The heading follows the chevron. Opened from the settings it sits beside
-	// it, where every other page keeps its heading; on the first-boot showing
-	// there is no chevron, and a title held to the left of an empty corner looks
-	// out of place, so it goes in the middle.
-	//
-	// The title lives in the header row, which is a flex container: it is not
-	// moved by hand, the row is told how to lay out what it has left. With the
-	// chevron hidden LVGL skips it, and centring the row centres the title.
-	if (header_row) {
-		lv_obj_set_style_pad_left(header_row, first_boot ? 0 : BACK_TITLE_X, 0);
-		lv_obj_set_flex_align(header_row, first_boot ? LV_FLEX_ALIGN_CENTER : LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-	}
+	// The heading: beside the ring as on every page, or large and at the left as
+	// on the pages of the first start before this one.
+	lv_obj_set_height(header_row, first_boot ? LV_SIZE_CONTENT : TIMESET_HEADER_BTN);
+	lv_obj_set_style_pad_left(header_row, first_boot ? SETTINGSROW_LEFT : BACK_TITLE_X, 0);
+	lv_obj_set_style_text_font(title_label, first_boot ? fonts_metro_fit() : fonts_metro_row(), 0);
 
+	lv_obj_scroll_to_y(lv_obj_get_parent(date_card), 0, LV_ANIM_OFF);
 	lv_obj_set_hidden(panel, false);
 	lv_obj_move_foreground(panel);
 
@@ -821,25 +779,6 @@ void timeset_show_first_boot(void) {
 	if (automatic) {
 		auto_start();
 	}
-}
-
-// Re-paints the rollers' hand-set colours after a theme or accent switch.
-static void timeset_refresh_theme(void) {
-	lv_obj_t *const rollers[] = {roller_day, roller_month, roller_year, roller_hour, roller_minute, roller_ampm};
-	for (size_t i = 0; i < sizeof(rollers) / sizeof(rollers[0]); i++) {
-		if (!rollers[i]) {
-			continue;
-		}
-		lv_obj_set_style_text_color(rollers[i], theme()->text_secondary, 0);
-		lv_obj_set_style_bg_color(rollers[i], theme()->surface_pressed, LV_PART_SELECTED);
-		lv_obj_set_style_text_color(rollers[i], theme()->accent, LV_PART_SELECTED);
-	}
-
-	// Standard time and daylight saving, for the same reason. Those two carry
-	// no shared style at all -- both the fill and the ink are decided in
-	// dst_paint() -- so each is a snapshot of the palette at the moment the page
-	// was built or a pill was last tapped.
-	dst_paint();
 }
 
 // The zone list is a panel over the Date and time one, not a screen. Date and
@@ -953,8 +892,8 @@ void timeset_init(gui_config_t *cfg) {
 	// screen edge, so the scrollbar falls on the right edge as on every
 	// settingsrow page. The 15 px inset is applied by the title row and by the
 	// content, each for itself.
-	lv_obj_set_style_pad_all(panel, cfg->padding, 0);
-	lv_obj_set_style_pad_hor(panel, 0, 0);
+	lv_obj_set_style_pad_all(panel, 0, 0);
+	lv_obj_set_style_pad_bottom(panel, SETTINGSROW_LEFT, 0);
 	lv_obj_set_scrollable(panel, false);
 	lv_obj_set_hidden(panel, true);
 
@@ -976,6 +915,7 @@ void timeset_init(gui_config_t *cfg) {
 	lv_obj_set_style_bg_opa(header_row, LV_OPA_TRANSP, 0);
 	lv_obj_set_style_border_width(header_row, 0, 0);
 	lv_obj_set_style_pad_all(header_row, 0, 0);
+	lv_obj_set_style_pad_right(header_row, SETTINGSROW_LEFT, 0);
 	lv_obj_set_scrollable(header_row, false);
 	lv_obj_set_clickable(header_row, false);
 	lv_obj_set_flex_flow(header_row, LV_FLEX_FLOW_ROW);
@@ -986,13 +926,10 @@ void timeset_init(gui_config_t *cfg) {
 
 	title_label = lv_label_create(header_row);
 	settingsrow_set_name(title_label, "date_and_time");
+	lv_obj_set_width(title_label, lv_pct(100));
 	lv_obj_add_style(title_label, &theme_style_text, 0);
-	lv_obj_set_style_text_font(title_label, fonts_metro_row(), 0);
 
-	// Everything else goes in a container that takes what is left and centres
-	// it: the cards sit in the middle of the space below the header, not in the
-	// middle of the page. Growing further, they close on the centre of that
-	// space instead of climbing back over the title.
+	// Everything between the header and the button, which stays in sight.
 	lv_obj_t *content = lv_obj_create(panel);
 	lv_obj_set_width(content, lv_pct(100));
 	lv_obj_set_flex_grow(content, 1);
@@ -1008,9 +945,9 @@ void timeset_init(gui_config_t *cfg) {
 	lv_obj_set_clickable(content, false);
 	lv_obj_set_flex_flow(content, LV_FLEX_FLOW_COLUMN);
 
-	// Scrollable, and vertically only: the cards together (the two rollers, the
-	// zone, daylight saving, 24 hour, Confirm) are taller than the room below
-	// the header, and without this the excess is simply cut off.
+	// Scrollable, and vertically only: the cards together (the wheels, the
+	// zone, daylight saving, 24 hour) are taller than the room below the
+	// header, and without this the excess is simply cut off.
 	//
 	// The alignment is START and not CENTER: centring content taller than its
 	// container starts it above the top edge, so the first card stays cut off
@@ -1033,29 +970,33 @@ void timeset_init(gui_config_t *cfg) {
 	lv_label_set_text(auto_status, "");
 	lv_obj_set_hidden(auto_status, true);
 
-	// Date in one card, time in the next: five rollers side by side would be
-	// too narrow to hit on a 480 px panel, and the two boxed groups read as
-	// "the date" and "the time" at a glance.
+	// Date in one row, time in the next: five wheels side by side would be too
+	// narrow to hit. The hour stands under the month and am or pm under the year.
 	date_card = make_card(content);
-	roller_day = make_roller(date_card, days_options, 86);
-	roller_month = make_roller(date_card, MONTHS, 184);
-	roller_year = make_roller(date_card, years_options, 110);
+	roller_day = settingsrow_roller(date_card, days_options, 111, false);
+	char months[256];
+	metro_lower(tr(MONTHS), months, sizeof(months));
+	roller_month = settingsrow_roller(date_card, months, 220, false);
+	lv_obj_set_user_data(roller_month, (void *)LANG_LOWERCASE);
+	roller_year = settingsrow_roller(date_card, years_options, 91, false);
+	lv_obj_add_event_cb(roller_month, month_or_year_cb, LV_EVENT_VALUE_CHANGED, NULL);
+	lv_obj_add_event_cb(roller_year, month_or_year_cb, LV_EVENT_VALUE_CHANGED, NULL);
 
 	time_card = make_card(content);
-	roller_hour = make_roller(time_card, hours_options, 118);
+	lv_obj_set_style_pad_left(time_card, 111, 0);
+	roller_hour = settingsrow_roller(time_card, hours_options, 82, true);
 
 	// The colon between the two, like every clock dialog.
 	lv_obj_t *colon = lv_label_create(time_card);
 	lv_label_set_text(colon, ":");
+	lv_obj_set_width(colon, 38);
 	lv_obj_add_style(colon, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(colon, &font_ui_32, 0);
+	lv_obj_set_style_text_font(colon, fonts_metro_heading_least(), 0);
 
-	roller_minute = make_roller(time_card, minutes_options, 118);
+	roller_minute = settingsrow_roller(time_card, minutes_options, 100, true);
 
-	// The third roller always exists and is merely hidden: building and
-	// destroying it on every format change would mean rebuilding its styling too
-	// and re-entering it in the list the theme repaints.
-	roller_ampm = make_roller(time_card, AMPM_OPTIONS, 92);
+	// The third always exists and is merely hidden in the 24-hour format.
+	roller_ampm = settingsrow_roller(time_card, tr(AMPM_OPTIONS), 91, false);
 	lv_obj_set_hidden(roller_ampm, true);
 
 	// Time zone, above "24 hour", because it decides what time the rollers above
@@ -1083,10 +1024,12 @@ void timeset_init(gui_config_t *cfg) {
 		lv_obj_add_state(h24_switch, LV_STATE_CHECKED);
 	}
 
-	lv_obj_set_width(dialog_button(content, "confirm", true, confirm_cb, NULL), 230);
+	lv_obj_t *confirm = dialog_button(panel, "confirm", true, confirm_cb, NULL);
+	lv_obj_set_width(confirm, cfg->screen_width - 2 * SETTINGSROW_LEFT);
+	lv_obj_set_style_margin_top(confirm, 14, 0);
 
 	build_timezone_panel(cfg);
 	tz_paint();
 
-	theme_register_refresh(timeset_refresh_theme);
+	theme_register_refresh(dst_paint);
 }

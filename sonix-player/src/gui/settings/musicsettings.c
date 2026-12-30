@@ -1530,7 +1530,6 @@ static settingsrow_duration_t sleep_row;
 
 static void sleep_refresh(void) {
 	settingsrow_duration_expanded(&sleep_row, sleeptimer_enabled(SLEEPTIMER_MUSIC));
-	settingsrow_duration_repaint(&sleep_row);
 }
 
 static void sleep_toggle_cb(lv_event_t *e) {
@@ -1605,7 +1604,6 @@ static void build_playback_page(gui_config_t *cfg) {
 	settingsrow_toggle_duration(container, "sleep_timer", sleep_toggle_cb, sleep_wheel_cb, &sleep_row);
 	settingsrow_duration_set_minutes(&sleep_row, sleeptimer_minutes(SLEEPTIMER_MUSIC));
 	sleep_refresh();
-	theme_register_refresh(sleep_refresh);
 	lv_obj_add_event_cb(playback_screen, playback_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
 	// And again whenever the control centre switches something while the page
 	// is the one under it.

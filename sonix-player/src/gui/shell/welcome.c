@@ -6,8 +6,9 @@
 #include "lvgl/lvgl.h"
 
 #include "src/gui/fonts/fonts.h"
-#include "src/gui/shell/dialog.h"
 #include "src/gui/settings/language.h"
+#include "src/gui/shell/dialog.h"
+#include "src/gui/shell/setuppage.h"
 #include "src/gui/shell/theme.h"
 #include "src/system/core/lang.h"
 #include "src/system/device/power.h"
@@ -27,19 +28,18 @@
 // LANG_FIRST_BOOT) and the first word shown. After that the cycle picks at
 // random, never the same word twice running.
 static const char *const WELCOME_WORDS[] = {
-	"Welcome",	  // English
-	"Benvenuto",  // Italian
-	"Willkommen", // German
-	"Bienvenue",  // French
-	"Bienvenido", // Spanish
-	"Welkom",	  // Dutch
-	"Witamy",	  // Polish
-	"Vítejte",	  // Czech
-	"Bem-vindo",  // Portuguese
-	// The default face draws Cyrillic, kana and the CJK block, as the whole
-	// interface does in Russian, Chinese and Japanese, so none of these needs
-	// a font of its own.
-	"Добро пожаловать",
+	"welcome",	  // English
+	"benvenuto",  // Italian
+	"willkommen", // German
+	"bienvenue",  // French
+	"bienvenido", // Spanish
+	"welkom",	  // Dutch
+	"witamy",	  // Polish
+	"vítejte",	  // Czech
+	"bem-vindo",  // Portuguese
+	// The interface's own faces draw Cyrillic, kana and the CJK block behind the
+	// Metro one, so none of these needs a font of its own.
+	"добро\nпожаловать",
 	"欢迎",
 	"ようこそ",
 };
@@ -54,6 +54,9 @@ static const char *const WELCOME_WORDS[] = {
 // Travel of the slide in and out. Deliberately small: it accompanies the fade
 // rather than being a carousel.
 #define WELCOME_SLIDE_PX 46
+
+// Where the word stands on the empty page, from its top.
+#define WELCOME_WORD_Y 296
 
 static lv_obj_t *panel;
 static lv_obj_t *word_label;
@@ -184,33 +187,13 @@ void welcome_init(gui_config_t *cfg) {
 	// order.
 	srand((unsigned int)time(NULL));
 
-	panel = lv_obj_create(lv_layer_top());
-	lv_obj_set_size(panel, cfg->screen_width, cfg->screen_height);
-	lv_obj_align(panel, LV_ALIGN_TOP_LEFT, 0, 0);
-	lv_obj_add_style(panel, &theme_style_screen, 0);
-	lv_obj_set_style_border_width(panel, 0, 0);
-	lv_obj_set_style_radius(panel, 0, 0);
-	lv_obj_set_style_pad_all(panel, cfg->padding, 0);
-	lv_obj_set_scrollable(panel, false);
-	lv_obj_set_hidden(panel, true);
-
-	// The word and the button below it are the only two elements, so they are
-	// centred in the panel rather than stacked from the top as on the language
-	// page, which holds more.
-	lv_obj_set_flex_flow(panel, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_flex_align(panel, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-	lv_obj_set_style_pad_gap(panel, 64, 0);
-
+	panel = setuppage_create(cfg);
 	word_label = lv_label_create(panel);
-	lv_label_set_text(word_label, WELCOME_WORDS[0]);
 	lv_obj_add_style(word_label, &theme_style_text, 0);
-	lv_obj_set_style_text_font(word_label, &font_ui_32, 0);
-	// "Добро пожаловать" is the wide one at 32 px: one centred line, sized to
-	// the panel less its padding so the longest word does not reach the edges.
-	lv_obj_set_width(word_label, cfg->screen_width - 4 * cfg->padding);
-	lv_obj_set_style_text_align(word_label, LV_TEXT_ALIGN_CENTER, 0);
+	lv_obj_set_style_text_font(word_label, fonts_metro(true), 0); // the widest word just fits
+	lv_obj_set_style_margin_top(word_label, WELCOME_WORD_Y - lv_obj_get_style_pad_top(panel, 0), 0);
 
-	lv_obj_set_width(dialog_button(panel, "welcome_start", true, start_cb, NULL), 228);
+	dialog_button(panel, "welcome_start", true, start_cb, NULL);
 }
 
 void welcome_show_first_boot(void) {
@@ -218,7 +201,7 @@ void welcome_show_first_boot(void) {
 		return;
 	}
 
-	// Always starts on "Welcome", the language the player boots in, and it
+	// Always starts on "welcome", the language the player boots in, and it
 	// stands still while the page appears; the cycle starts afterwards.
 	current_word = 0;
 	lv_label_set_text(word_label, WELCOME_WORDS[current_word]);

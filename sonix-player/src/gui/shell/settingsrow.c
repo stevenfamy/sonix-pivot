@@ -630,14 +630,6 @@ void settingsrow_pill_active(lv_obj_t *pill, bool active) {
 // The duration wheels
 // ---------------------------------------------------------------------------
 
-static void paint_duration_roller(lv_obj_t *roller) {
-	if (!roller) {
-		return;
-	}
-	lv_obj_set_style_text_color(roller, theme()->text_secondary, 0);
-	lv_obj_set_style_text_color(roller, theme()->accent, LV_PART_SELECTED);
-}
-
 static void fill_wheel_numbers(char *out, size_t size, int last, const char *format) {
 	size_t used = 0;
 	for (int value = 0; value <= last && used < size; value++) {
@@ -648,29 +640,23 @@ static void fill_wheel_numbers(char *out, size_t size, int last, const char *for
 	}
 }
 
-static lv_obj_t *make_duration_roller(lv_obj_t *parent, const char *options, int width, lv_event_cb_t change_cb) {
+lv_obj_t *settingsrow_roller(lv_obj_t *parent, const char *options, int width, bool large) {
 	lv_obj_t *roller = lv_roller_create(parent);
+	lv_obj_remove_style_all(roller);
 	lv_roller_set_options(roller, options, LV_ROLLER_MODE_NORMAL);
 	lv_obj_set_width(roller, width);
 
-	lv_obj_set_style_bg_opa(roller, LV_OPA_TRANSP, 0);
-	lv_obj_set_style_border_width(roller, 0, 0);
-	lv_obj_set_style_shadow_width(roller, 0, 0);
-	lv_obj_set_style_text_font(roller, &font_ui_24, 0);
-	lv_obj_set_style_text_line_space(roller, 14, 0);
+	lv_obj_set_style_text_font(roller, fonts_metro_line(), 0);
+	lv_obj_set_style_text_color(roller, PIVOTHEAD_QUIET, 0);
+	lv_obj_set_style_text_align(roller, LV_TEXT_ALIGN_LEFT, 0);
+	lv_obj_set_style_text_line_space(roller, 24, 0);
+	lv_obj_set_style_anim_duration(roller, 200, 0); // to the nearest value, once let go
 
-	lv_obj_set_style_bg_opa(roller, LV_OPA_TRANSP, LV_PART_SELECTED);
-	lv_obj_set_style_text_font(roller, &font_ui_24_bold, LV_PART_SELECTED);
-
-	paint_duration_roller(roller);
-	if (change_cb) {
-		lv_obj_add_event_cb(roller, change_cb, LV_EVENT_VALUE_CHANGED, NULL);
-	}
+	lv_obj_set_style_text_font(roller, large ? fonts_metro_heading_least() : fonts_metro_row(), LV_PART_SELECTED);
+	lv_obj_add_style(roller, &theme_style_accent_text, LV_PART_SELECTED);
 
 	// After the font and the line spacing, never before: the call works the
-	// height out there and then from the font in force, so asked first it sizes
-	// the box for LVGL's default font and the rows either side come out cut in
-	// half. Same trap as the clock's pickers.
+	// height out there and then from the font in force.
 	lv_roller_set_visible_row_count(roller, 3);
 	return roller;
 }
@@ -681,7 +667,7 @@ static void wheel_unit(lv_obj_t *parent, const char *text) {
 	lv_obj_t *label = lv_label_create(parent);
 	lv_label_set_text(label, text);
 	lv_obj_add_style(label, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(label, &font_ui_22, 0);
+	lv_obj_set_style_text_font(label, fonts_metro_line(), 0);
 }
 
 void settingsrow_toggle_duration(lv_obj_t *parent, const char *title, lv_event_cb_t toggle_cb,
@@ -689,12 +675,9 @@ void settingsrow_toggle_duration(lv_obj_t *parent, const char *title, lv_event_c
 	memset(out, 0, sizeof(*out));
 	out->card = settingsrow_toggle_pills(parent, title, toggle_cb, &out->toggle, &out->wheels);
 
-	lv_obj_set_flex_align(out->wheels, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-	lv_obj_set_style_pad_gap(out->wheels, 10, 0);
+	lv_obj_set_style_pad_column(out->wheels, 0, 0);
 
-	// Static because lv_roller keeps the pointer it is given rather than
-	// copying the options, and these two lists are the same for every wheel on
-	// every page.
+	// These two lists are the same for every wheel on every page.
 	static char hours_options[24 * 4];
 	static char minutes_options[60 * 4];
 	if (!hours_options[0]) {
@@ -702,10 +685,13 @@ void settingsrow_toggle_duration(lv_obj_t *parent, const char *title, lv_event_c
 		fill_wheel_numbers(minutes_options, sizeof(minutes_options), 59, "%02d");
 	}
 
-	out->hours = make_duration_roller(out->wheels, hours_options, 76, change_cb);
+	out->hours = settingsrow_roller(out->wheels, hours_options, 72, true);
 	wheel_unit(out->wheels, "h");
-	out->minutes = make_duration_roller(out->wheels, minutes_options, 86, change_cb);
+	out->minutes = settingsrow_roller(out->wheels, minutes_options, 72, true);
+	lv_obj_set_style_margin_left(out->minutes, 40, 0);
 	wheel_unit(out->wheels, "min");
+	lv_obj_add_event_cb(out->hours, change_cb, LV_EVENT_VALUE_CHANGED, NULL);
+	lv_obj_add_event_cb(out->minutes, change_cb, LV_EVENT_VALUE_CHANGED, NULL);
 }
 
 void settingsrow_duration_expanded(settingsrow_duration_t *d, bool on) {
@@ -737,12 +723,4 @@ void settingsrow_duration_set_minutes(settingsrow_duration_t *d, int minutes) {
 	}
 	lv_roller_set_selected(d->hours, (uint32_t)(minutes / 60), LV_ANIM_OFF);
 	lv_roller_set_selected(d->minutes, (uint32_t)(minutes % 60), LV_ANIM_OFF);
-}
-
-void settingsrow_duration_repaint(settingsrow_duration_t *d) {
-	if (!d) {
-		return;
-	}
-	paint_duration_roller(d->hours);
-	paint_duration_roller(d->minutes);
 }

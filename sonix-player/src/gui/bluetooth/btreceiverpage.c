@@ -9,6 +9,7 @@
 #include "src/gui/shell/gui.h"
 #include "src/gui/shell/pagetimer.h"
 #include "src/gui/shell/popover.h"
+#include "src/gui/shell/scrolltext.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/switcher.h"
 #include "src/gui/shell/theme.h"
@@ -21,14 +22,12 @@ lv_obj_t *btreceiverpage_screen;
 #define POLL_MS 500
 #define CODEC_BTN_SIZE 56
 
-static lv_obj_t *big_icon;
 static lv_obj_t *format_label;
 static lv_obj_t *device_label;
 static lv_obj_t *status_label;
 static lv_obj_t *title_label;
 static lv_timer_t *poll_timer;
 static unsigned last_serial = (unsigned)-1;
-static lv_color_t status_normal_color;
 
 // ---------------------------------------------------------------------------
 
@@ -44,17 +43,22 @@ static void format_rate(unsigned rate, char *out, size_t size) {
 	}
 }
 
+// Shown with its text, or taken out of the layout entirely.
+static void set_line(lv_obj_t *label, const char *text) {
+	lv_obj_set_hidden(label, !text[0]);
+	scrolltext_set(label, text);
+}
+
 static void refresh(void) {
 	btreceiver_state_t st;
 	btreceiver_get_state(&st);
 
-	lv_obj_set_style_text_color(status_label, status_normal_color, 0);
-
-	lv_obj_set_hidden(title_label, true);
+	lv_obj_remove_local_style_prop(status_label, LV_STYLE_TEXT_COLOR, 0);
 
 	if (st.error[0]) {
-		lv_label_set_text(device_label, st.device);
-		lv_label_set_text(format_label, "");
+		set_line(title_label, "");
+		set_line(device_label, st.device);
+		set_line(format_label, "");
 		lv_label_set_text(status_label, st.error);
 		lv_obj_set_style_text_color(status_label, lv_color_make(224, 27, 36), 0);
 		return;
@@ -66,14 +70,15 @@ static void refresh(void) {
 		// has gone, and showing it would read as one that is arriving.
 		char name[BT_NAME_MAX];
 		bool source = bluetooth_receiver_device(NULL, 0, name, sizeof(name));
-		lv_label_set_text(device_label, source ? name : "");
-		lv_label_set_text(format_label, "");
+		set_line(title_label, "");
+		set_line(device_label, source ? name : "");
+		set_line(format_label, "");
 		lv_label_set_text(status_label,
 						  source ? tr("btreceiver_connecting") : tr("btreceiver_no_source_note"));
 		return;
 	}
 
-	lv_label_set_text(device_label, st.device);
+	set_line(device_label, st.device);
 
 	// The codec and the rate, which is the whole of what this page is for: the
 	// sender chose both and this is the only place the choice is visible.
@@ -85,7 +90,7 @@ static void refresh(void) {
 	} else {
 		snprintf(text, sizeof(text), "%s", rate);
 	}
-	lv_label_set_text(format_label, text);
+	set_line(format_label, text);
 
 	// What the sender says it is playing, when it says anything. A phone
 	// streaming from a music app names the track over AVRCP; a laptop sending
@@ -93,8 +98,7 @@ static void refresh(void) {
 	// what the stream is doing.
 	bt_track_t track;
 	if (st.streaming && bluetooth_receiver_track(&track) && track.title[0]) {
-		lv_label_set_text(title_label, track.title);
-		lv_obj_set_hidden(title_label, false);
+		set_line(title_label, track.title);
 
 		// Artist and album on one line, with whichever of them there is.
 		char line[sizeof(track.artist) + sizeof(track.album) + 8];
@@ -107,7 +111,7 @@ static void refresh(void) {
 		return;
 	}
 
-	lv_obj_set_hidden(title_label, true);
+	set_line(title_label, "");
 	lv_label_set_text(status_label, st.streaming ? tr("btreceiver_playing") : tr("btreceiver_waiting"));
 }
 
@@ -272,6 +276,15 @@ static void unloaded_cb(lv_event_t *e) {
 	bluetooth_set_receiver_profile(false);
 }
 
+static lv_obj_t *make_line(lv_obj_t *container, bool name) {
+	lv_obj_t *label = lv_label_create(container);
+	lv_obj_set_width(label, lv_pct(100));
+	lv_obj_add_style(label, name ? &theme_style_text : &theme_style_text_dim, 0);
+	lv_obj_set_style_text_font(label, name ? fonts_metro_row() : fonts_metro_line(), 0);
+	scrolltext_apply(label);
+	return label;
+}
+
 void btreceiverpage_init(gui_config_t *cfg) {
 	lv_obj_t *container = settingsrow_page(btreceiverpage_screen, cfg, "btreceiver_title");
 
@@ -290,54 +303,17 @@ void btreceiverpage_init(gui_config_t *cfg) {
 	lv_obj_add_style(codec_glyph, &theme_style_icon, 0);
 	lv_obj_center(codec_glyph);
 
-	// Straight into the flex flow with no alignment of its own: the container
-	// settingsrow_page() builds already centres its children, and an object
-	// positioned by alignment leaves the flow and is measured as taking no
-	// space.
-	big_icon = lv_image_create(container);
-	lv_image_set_src(big_icon, &icon_bluetooth_receiver_page);
-	lv_obj_set_style_margin_top(big_icon, 40, 0);
-
-	format_label = lv_label_create(container);
-	lv_obj_set_width(format_label, lv_pct(100));
-	lv_label_set_long_mode(format_label, LV_LABEL_LONG_WRAP);
-	lv_obj_add_style(format_label, &theme_style_text, 0);
-	lv_obj_set_style_text_align(format_label, LV_TEXT_ALIGN_CENTER, 0);
-	lv_obj_set_style_text_font(format_label, &font_ui_24_bold, 0);
-	lv_obj_set_style_margin_top(format_label, 20, 0);
-	lv_label_set_text(format_label, "");
-
-	device_label = lv_label_create(container);
-	lv_obj_set_width(device_label, lv_pct(100));
-	lv_label_set_long_mode(device_label, LV_LABEL_LONG_DOT);
-	lv_obj_set_style_text_align(device_label, LV_TEXT_ALIGN_CENTER, 0);
-	lv_obj_add_style(device_label, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(device_label, &font_ui_22, 0);
-	lv_obj_set_style_margin_top(device_label, 10, 0);
-	lv_label_set_text(device_label, "");
-
-	// The track the sender names, under the device it comes from. Hidden when
-	// there is nothing to name, so a laptop's system audio does not leave an
-	// empty row on the page.
-	title_label = lv_label_create(container);
-	lv_obj_set_width(title_label, lv_pct(100));
-	lv_label_set_long_mode(title_label, LV_LABEL_LONG_DOT);
-	lv_obj_set_style_text_align(title_label, LV_TEXT_ALIGN_CENTER, 0);
-	lv_obj_add_style(title_label, &theme_style_text, 0);
-	lv_obj_set_style_text_font(title_label, &font_ui_24, 0);
-	lv_obj_set_style_margin_top(title_label, 18, 0);
-	lv_label_set_text(title_label, "");
-	lv_obj_set_hidden(title_label, true);
-
+	// Who is sending and in which form, then what is playing; as on the AirPlay
+	// page.
+	device_label = make_line(container, true);
+	format_label = make_line(container, false);
+	title_label = make_line(container, true);
+	lv_obj_set_style_pad_top(title_label, 20, 0);
+	// Not one that scrolls: also the notes and the errors, which wrap.
 	status_label = lv_label_create(container);
 	lv_obj_set_width(status_label, lv_pct(100));
-	lv_label_set_long_mode(status_label, LV_LABEL_LONG_WRAP);
-	lv_obj_set_style_text_align(status_label, LV_TEXT_ALIGN_CENTER, 0);
 	lv_obj_add_style(status_label, &theme_style_text_dim, 0);
 	lv_obj_set_style_text_font(status_label, fonts_metro_line(), 0);
-	lv_obj_set_style_margin_top(status_label, 10, 0);
-	lv_label_set_text(status_label, "");
-	status_normal_color = lv_obj_get_style_text_color(status_label, LV_PART_MAIN);
 
 	lv_obj_add_event_cb(btreceiverpage_screen, loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
 	lv_obj_add_event_cb(btreceiverpage_screen, unloaded_cb, LV_EVENT_SCREEN_UNLOADED, NULL);

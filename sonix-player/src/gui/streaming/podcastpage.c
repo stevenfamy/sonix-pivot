@@ -2634,7 +2634,6 @@ static void refresh_settings_rows(void) {
 	// wheels are read again rather than trusted from the last visit.
 	settingsrow_duration_set_minutes(&sleep_row, sleeptimer_minutes(SLEEPTIMER_PODCAST));
 	settingsrow_duration_expanded(&sleep_row, sleeptimer_enabled(SLEEPTIMER_PODCAST));
-	settingsrow_duration_repaint(&sleep_row);
 	bool oldest = podcastcard_oldest_first();
 	settingsrow_pill_active(order_pill[0], !oldest);
 	settingsrow_pill_active(order_pill[1], oldest);

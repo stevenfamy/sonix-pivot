@@ -161,7 +161,6 @@ ICONS = [
     ("shift.svg", "shift", 30),
     ("caps-lock.svg", "caps_lock", 30),
     ("delete.svg", "delete", 30),
-    ("space.svg", "space", 34),
     # The Music page's "more below", shown for a moment when the page opens.
     ("chevron-down.svg", "chevron_down", 36),
     # The control centre's round toggles.
@@ -211,7 +210,6 @@ ICONS = [
     # The grip at the right of a draggable row, in the keyboard layout page.
     ("grip-horizontal.svg", "grip", 36),
     ("move-vertical.svg", "reorder", 34), # turns on reordering in a playlist
-    ("now-playing.svg", "now_playing", 32), # the playing row in the queue
     # The queue's corner, after a long press on a row: choose rows to take out.
     # Moving them by hand is arrow_down_up, next to it.
     ("circle-dashed-check.svg", "select_mode", 34),
@@ -274,56 +272,16 @@ ICONS = [
     # out from the SVG's viewBox at the height wanted. Rendering them square
     # would squash them into something that is not an AirPod.
     #
-    # Two sizes, because they are used in two places. The small ones sit at the
-    # right of the AirPods row in the Bluetooth audio settings, where the whole
-    # pair has to read at a glance in the height of a line of text; the taller
-    # ones head the three columns of the battery page, above a ring and a
-    # percentage that need room of their own.
+    # They sit at the right of the AirPods row in the Bluetooth audio settings.
     ("airpods.svg", "airpods_hero", (31, 30)),
     ("airpods-gen3.svg", "airpods_gen3_hero", (42, 30)),
     ("airpods-gen4.svg", "airpods_gen4_hero", (40, 30)),
     ("airpods-pro.svg", "airpods_pro_hero", (45, 30)),
     ("airpods-max.svg", "airpods_max_hero", (28, 30)),
 
-    ("airpod-left.svg", "airpod_left", (32, 72)),
-    ("airpod-right.svg", "airpod_right", (32, 72)),
-    ("airpod-gen3-left.svg", "airpod_gen3_left", (45, 72)),
-    ("airpod-gen3-right.svg", "airpod_gen3_right", (45, 72)),
-    ("airpods-gen4-left.svg", "airpod_gen4_left", (43, 72)),
-    ("airpods-gen4-right.svg", "airpod_gen4_right", (43, 72)),
-    ("airpods-pro-left.svg", "airpod_pro_left", (55, 72)),
-    ("airpods-pro-right.svg", "airpod_pro_right", (55, 72)),
-
-    # The first two generations came with either case, and nothing the
-    # headphones say tells which one is in the room, so the wireless one is an
-    # option the user sets and both have to be here.
-    ("airpods-chargingcase-fill.svg", "airpods_case", (59, 72)),
-    ("airpods-chargingcase-wireless-fill.svg", "airpods_case_wireless", (59, 72)),
-    ("airpods-gen3-chargingcase-wireless-fill.svg", "airpods_gen3_case", (85, 72)),
-    ("airpods-gen4-chargingcase-wireless-fill.svg", "airpods_gen4_case", (78, 72)),
-    ("airpods-pro-chargingcase-wireless-fill.svg", "airpods_pro_case", (94, 72)),
-
-    # The Max are one headset with one battery and no case, so their big icon
-    # stands alone in the middle of the page.
-    ("airpods-max.svg", "airpods_max_big", (66, 72)),
-
-    # The battery ring's middle, and the four noise-control modes on the tab
-    # bar under the pictures. Lucide glyphs, square like every other icon here.
+    # Beside the percentage of one that is charging.
     ("zap.svg", "airpods_charge", 20),
-    ("noise-cancellation.svg", "airpods_anc", 32),
-    ("transparency.svg", "airpods_transparency", 32),
-    ("adaptive.svg", "airpods_adaptive", 32),
 
-    # The EPUB reader. The first three are the bar that opens on a long press
-    # in the middle of the page, at 44 px because they are finger targets. The
-    # three after are the page-turn styles in the theme settings, beside a name
-    # at the size of a line of text.
-    ("chapter.svg", "ebook_chapter", 44),
-    ("font-settings.svg", "ebook_font", 44),
-    ("book-theme.svg", "ebook_theme", 44),
-    ("fast-turn.svg", "ebook_turn_fast", 34),
-    ("scroll-turn.svg", "ebook_turn_slide", 34),
-    ("vertical-turn.svg", "ebook_turn_vertical", 34),
     # The shelf's placeholder, in a tile.
     ("ebook-cover.svg", "ebook_cover_small", 40),
     # The glyph in the popup that confirms a bookmark.
@@ -367,7 +325,6 @@ COLOR_ICONS = [
 
     # The three pages where the player stops being a player.
     ("sonixlink-icon-page.png", "sonixlink_page", 200),
-    ("bluetooth-receiver-icon-page.png", "bluetooth_receiver_page", 200),
 
     # The Musica section's own grid.
     ("all.png", "menu_all", SECTION_ICON_SIZE),

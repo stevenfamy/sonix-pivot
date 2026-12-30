@@ -867,9 +867,9 @@ static void *airpods_worker(void *unused) {
 		if (mac[0] && tried < CONNECT_ATTEMPTS) {
 			int fd = aap_connect(mac);
 			if (fd >= 0) {
+				clear_state(); // counts on from the last serial, so a page cannot take this for what it has drawn
 				pthread_mutex_lock(&lock);
 				failures = 0;
-				memset(&g_state, 0, sizeof(g_state));
 				g_state.model = model_from_name(name);
 				snprintf(g_state.name, sizeof(g_state.name), "%s", default_name(g_state.model));
 				// Until the metadata says otherwise: a Pro or a Max has the

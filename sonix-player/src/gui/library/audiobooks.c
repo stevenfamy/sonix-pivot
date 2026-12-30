@@ -948,7 +948,6 @@ static void refresh_settings_page(void) {
 	// wheels are read again rather than trusted from the last visit.
 	settingsrow_duration_set_minutes(&sleep_row, sleeptimer_minutes(SLEEPTIMER_AUDIOBOOK));
 	settingsrow_duration_expanded(&sleep_row, sleeptimer_enabled(SLEEPTIMER_AUDIOBOOK));
-	settingsrow_duration_repaint(&sleep_row);
 
 	bool rewind_on = audiobook_rewind_enabled();
 	if (rewind_on) {

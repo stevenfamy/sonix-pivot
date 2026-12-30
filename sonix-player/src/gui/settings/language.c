@@ -4,9 +4,10 @@
 #include "src/gui/shell/dialog.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/shell/keyboard.h"
-#include "src/gui/shell/setupwifi.h"
 #include "src/gui/shell/metrotext.h"
 #include "src/gui/shell/settingsrow.h"
+#include "src/gui/shell/setuppage.h"
+#include "src/gui/shell/setupwifi.h"
 #include "src/gui/shell/switcher.h"
 #include "src/gui/shell/theme.h"
 #include "src/gui/settings/timeset.h"
@@ -22,8 +23,6 @@ lv_obj_t *language_screen;
 
 // However many .ini files the folder holds, up to the 16 lang_list() reads.
 #define MAX_LANGUAGES 16
-
-// The same green the settings rows use to mark a page whose feature is on.
 
 // One entry, drawn twice: once in the settings page and once in the first-boot
 // panel. Both lists exist from startup, so both have to be repainted when the
@@ -72,7 +71,12 @@ static void refresh_titles(void) {
 		lv_label_set_text(page_title, lower);
 	}
 	if (panel_title) {
-		lv_label_set_text(panel_title, text);
+		// Too large for both words on one line.
+		char *slash = strchr(lower, '/');
+		if (slash) {
+			*slash = '\n';
+		}
+		lv_label_set_text(panel_title, lower);
 	}
 }
 
@@ -160,56 +164,17 @@ static void confirm_cb(lv_event_t *e) {
 }
 
 static void build_panel(gui_config_t *cfg) {
-	panel = lv_obj_create(lv_layer_top());
-	lv_obj_set_size(panel, cfg->screen_width, cfg->screen_height);
-	lv_obj_align(panel, LV_ALIGN_TOP_LEFT, 0, 0);
-	lv_obj_add_style(panel, &theme_style_screen, 0);
-	lv_obj_set_style_border_width(panel, 0, 0);
-	lv_obj_set_style_radius(panel, 0, 0);
-	lv_obj_set_style_pad_all(panel, cfg->padding, 0);
-	lv_obj_set_scrollable(panel, false);
-	lv_obj_set_hidden(panel, true);
-	lv_obj_set_flex_flow(panel, LV_FLEX_FLOW_COLUMN);
-	// Down from the top rather than centred: with five languages the column is
-	// tall enough that centring would slide it up over the heading. The date
-	// panel can centre because two cards and a button leave room to; this one
-	// does not.
-	lv_obj_set_flex_align(panel, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START);
-	lv_obj_set_style_pad_gap(panel, 18, 0);
+	panel = setuppage_create(cfg);
+	panel_title = setuppage_heading(panel, ""); // written by refresh_titles()
 
-	// Where the status bar would be, if this panel did not cover it.
-	lv_obj_set_style_pad_top(panel, cfg->top_bar_height + 10, 0);
-
-	// The heading is the first item in the column rather than pinned out of it,
-	// the way the date panel does it: a pinned label is positioned from inside
-	// the panel's padding, so it would slide down with the very padding meant
-	// to clear the status bar and end up behind the list.
-	panel_title = lv_label_create(panel);
-	lv_label_set_text(panel_title, "Lingua/Language"); // replaced by refresh_titles()
-	lv_obj_add_style(panel_title, &theme_style_text, 0);
-	lv_obj_set_style_text_font(panel_title, &font_ui_32, 0);
-
-	// The list takes whatever is left between the heading and the button, and
-	// scrolls inside it. Sized to its content instead, five languages already
-	// push the button off the bottom of a 720 px panel -- and the point of
-	// reading the folder rather than a table in here is that there is no fixed
-	// number of them.
-	lv_obj_t *list = lv_obj_create(panel);
-	lv_obj_set_width(list, lv_pct(100));
-	lv_obj_set_flex_grow(list, 1);
-	lv_obj_set_style_bg_opa(list, 0, 0);
-	lv_obj_set_style_border_width(list, 0, 0);
-	lv_obj_set_style_pad_all(list, 0, 0);
-	lv_obj_set_style_pad_row(list, 8, 0);
-	lv_obj_set_scrollbar_mode(list, LV_SCROLLBAR_MODE_OFF);
-	lv_obj_set_flex_flow(list, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_flex_align(list, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-
+	// The list scrolls between the heading and the button: there is no fixed
+	// number of languages, it is whatever the folder holds.
+	lv_obj_t *list = setuppage_list(panel);
 	for (int i = 0; i < entry_count; i++) {
 		entries[i].panel_check = make_row(list, entries[i].label, i);
 	}
 
-	lv_obj_set_width(dialog_button(panel, "confirm", true, confirm_cb, NULL), 228);
+	dialog_button(panel, "confirm", true, confirm_cb, NULL);
 }
 
 bool language_needed(void) {

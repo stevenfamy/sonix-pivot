@@ -152,10 +152,13 @@ void settingsrow_pill_active(lv_obj_t *pill, bool active);
 // sleep timers, where twenty minutes to fall asleep, an hour and a half for a
 // record and however long is left of a journey are all ordinary answers.
 //
-// The look is the clock's: quiet dimmed digits, the chosen ones in the accent
-// colour. Shared
-// here rather than copied into each of the three settings pages that use it.
+// Shared here rather than copied into each of the three settings pages that use
+// it.
 // ---------------------------------------------------------------------------
+
+// One wheel, also the clock's: the values around it small and grey, the chosen
+// one in the accent colour, or `large` for hours and minutes. Nothing around it.
+lv_obj_t *settingsrow_roller(lv_obj_t *parent, const char *options, int width, bool large);
 
 typedef struct {
 	lv_obj_t *card;
@@ -176,9 +179,5 @@ void settingsrow_duration_expanded(settingsrow_duration_t *d, bool on);
 // The two wheels as one number of minutes, and back.
 int settingsrow_duration_minutes(const settingsrow_duration_t *d);
 void settingsrow_duration_set_minutes(settingsrow_duration_t *d, int minutes);
-
-// Called again after a theme or accent change: the wheels' colours are
-// hand-set, so nothing else moves them.
-void settingsrow_duration_repaint(settingsrow_duration_t *d);
 
 #endif /* SETTINGSROW_H */

@@ -290,7 +290,9 @@ static void relabel_tree(lv_obj_t *obj) {
 	if (lv_obj_check_type(obj, &lv_roller_class)) {
 		const char *options = lv_roller_get_options(obj);
 		if (options && options[0]) {
-			const char *now = convert_text(options);
+			char lower[1024];
+			const char *now = lv_obj_get_user_data(obj) == LANG_LOWERCASE ? convert_lower(options, lower, sizeof(lower))
+																		  : convert_text(options);
 			if (strcmp(now, options) != 0) {
 				uint32_t selected = lv_roller_get_selected(obj);
 				lv_roller_set_options(obj, now, ((lv_roller_t *)obj)->mode);

@@ -12,15 +12,15 @@
 #include "src/gui/shell/icons.h"
 #include "src/gui/shell/keyboard.h"
 #include "src/gui/shell/settingsrow.h"
+#include "src/gui/shell/setuppage.h"
 #include "src/gui/shell/switcher.h"
 #include "src/gui/shell/theme.h"
 #include "src/gui/shell/toast.h"
+#include "src/gui/wireless/wireless.h"
 #include "src/system/core/lang.h"
 #include "src/system/device/power.h"
 #include "src/system/net/wifi.h"
 
-#define ROW_H 76
-#define HEADER_BTN 56
 #define POLL_MS 500
 // A list left alone is scanned again this often, so a network switched on
 // while the page is up appears without a button to ask for it.
@@ -28,6 +28,7 @@
 #define PASSWORD_KEYBOARD_H 316
 
 static lv_obj_t *panel;
+static lv_obj_t *heading;
 static lv_obj_t *status_label;
 static lv_obj_t *list;
 static lv_timer_t *poll_timer;
@@ -56,7 +57,10 @@ static const lv_image_dsc_t *glyph_for_bars(int bars) {
 	}
 }
 
-static void status_set(const char *text) { lv_label_set_text(status_label, text ? text : ""); }
+static void status_set(const char *text) {
+	lv_label_set_text(status_label, text ? text : "");
+	lv_obj_set_hidden(status_label, !text);
+}
 
 // On to the date and time, the page put away. A radio that was off before the
 // page is turned off again when no network was joined.
@@ -118,6 +122,7 @@ static void ask_password(const char *ssid) {
 		snprintf(pending_ssid, sizeof(pending_ssid), "%s", ssid);
 	}
 	lv_label_set_text(pw_title, pending_ssid);
+	lv_obj_send_event(pw_title, LV_EVENT_REFRESH, NULL); // the largest size that fits
 	lv_textarea_set_text(pw_field, "");
 	keyboard_reset(pw_keyboard);
 	keyboard_set_visible(pw_keyboard, true);
@@ -152,44 +157,22 @@ static void add_row(const wifi_network_t *net) {
 	}
 
 	lv_obj_t *row = lv_btn_create(list);
-	lv_obj_set_size(row, lv_pct(100), ROW_H);
-	lv_obj_add_style(row, &theme_style_card, 0);
-	lv_obj_add_style(row, &theme_style_card_pressed, LV_STATE_PRESSED);
-	lv_obj_set_style_radius(row, 12, 0);
-	lv_obj_set_style_border_width(row, 0, 0);
-	lv_obj_set_style_shadow_width(row, 0, 0);
-	lv_obj_set_style_pad_hor(row, 18, 0);
-	lv_obj_set_style_pad_ver(row, 0, 0);
-	lv_obj_set_style_pad_column(row, 14, 0);
-	lv_obj_set_scrollable(row, false);
-	lv_obj_set_event_bubble(row, true);
-	lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
-	lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	settingsrow_plain(row);
 	// A passphrase to ask for: secured and not already known.
 	lv_obj_set_user_data(row, (void *)(uintptr_t)(net->secured && !net->saved));
 	lv_obj_add_event_cb(row, row_clicked_cb, LV_EVENT_CLICKED, ssid);
 	lv_obj_add_event_cb(row, row_free_cb, LV_EVENT_DELETE, ssid);
 
+	const char *state = net->saved ? "wifi_saved" : (net->secured ? "wifi_secured" : "wifi_open");
+	wireless_row_text(row, net->ssid, tr(state), false);
+
 	lv_obj_t *icon = lv_image_create(row);
 	lv_image_set_src(icon, glyph_for_bars(net->bars));
 	lv_obj_add_style(icon, &theme_style_icon, 0);
-
-	lv_obj_t *name = lv_label_create(row);
-	lv_label_set_text(name, net->ssid);
-	lv_label_set_long_mode(name, LV_LABEL_LONG_DOT);
-	lv_obj_set_flex_grow(name, 1);
-	lv_obj_set_height(name, lv_font_get_line_height(&font_ui_24));
-	lv_obj_add_style(name, &theme_style_text, 0);
-	lv_obj_set_style_text_font(name, &font_ui_24, 0);
-
-	const char *state = net->saved ? "wifi_saved" : (net->secured ? "wifi_secured" : "wifi_open");
-	lv_obj_t *sub = lv_label_create(row);
-	lv_label_set_text(sub, tr(state));
-	lv_obj_add_style(sub, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(sub, &font_ui_20, 0);
 }
 
 static void rebuild_list(void) {
+	int32_t scrolled = lv_obj_get_scroll_y(list);
 	lv_obj_clean(list);
 	wifi_network_t networks[WIFI_MAX_NETWORKS];
 	int count = wifi_get_networks(networks, WIFI_MAX_NETWORKS);
@@ -202,6 +185,9 @@ static void rebuild_list(void) {
 			shown++;
 		}
 	}
+	// Back to where it was read, or to the end of a list now shorter.
+	lv_obj_update_layout(list);
+	lv_obj_scroll_by_bounded(list, 0, lv_obj_get_scroll_y(list) - scrolled, LV_ANIM_OFF);
 	if (!joining) {
 		status_set(shown ? NULL : tr(wifi_scan_running() ? "wifi_searching_again" : "wifi_no_networks_found"));
 	}
@@ -247,9 +233,22 @@ static void poll_cb(lv_timer_t *t) {
 	}
 
 	uint32_t serial = wifi_networks_serial();
-	if (serial != drawn_serial) {
+	// Never under a finger, which would lose its row or its scroll.
+	if (serial != drawn_serial && lv_display_get_inactive_time(NULL) >= POLL_MS && !lv_obj_is_scrolling(list)) {
 		drawn_serial = serial;
 		rebuild_list();
+	}
+}
+
+// On two lines the second starts with the last word: left to itself the label
+// also breaks after the hyphen of "wi-fi".
+static void write_heading(void) {
+	settingsrow_set_name(heading, "setupwifi_title");
+	lv_obj_update_layout(heading);
+	char *space = strrchr(lv_label_get_text(heading), ' ');
+	if (space && lv_obj_get_height(heading) > lv_font_get_line_height(fonts_metro_fit())) {
+		*space = '\n';
+		lv_label_set_text(heading, NULL); // measured again
 	}
 }
 
@@ -273,6 +272,7 @@ void setupwifi_show(void) {
 	lv_obj_set_hidden(panel, false);
 	lv_obj_move_foreground(panel);
 	power_hold_screen_on(true);
+	write_heading();
 
 	if (!poll_timer) {
 		poll_timer = lv_timer_create(poll_cb, POLL_MS, NULL);
@@ -280,36 +280,20 @@ void setupwifi_show(void) {
 	poll_cb(NULL);
 }
 
-static lv_obj_t *top_panel(gui_config_t *cfg) {
-	lv_obj_t *p = lv_obj_create(lv_layer_top());
-	lv_obj_set_size(p, cfg->screen_width, cfg->screen_height);
-	lv_obj_align(p, LV_ALIGN_TOP_LEFT, 0, 0);
-	lv_obj_add_style(p, &theme_style_screen, 0);
-	lv_obj_set_style_border_width(p, 0, 0);
-	lv_obj_set_style_radius(p, 0, 0);
-	lv_obj_set_scrollable(p, false);
-	lv_obj_set_hidden(p, true);
-	return p;
-}
-
 static void build_password_panel(gui_config_t *cfg) {
-	pw_panel = top_panel(cfg);
+	pw_panel = setuppage_create(cfg);
+	lv_obj_set_layout(pw_panel, LV_LAYOUT_NONE);
 	lv_obj_set_style_pad_all(pw_panel, 0, 0);
 
 	back_ring_create(pw_panel, pw_back_cb);
-
-	pw_title = lv_label_create(pw_panel);
-	lv_label_set_long_mode(pw_title, LV_LABEL_LONG_DOT);
-	lv_obj_set_width(pw_title, cfg->screen_width - BACK_TITLE_X - cfg->padding);
-	lv_obj_add_style(pw_title, &theme_style_text, 0);
-	lv_obj_set_style_text_font(pw_title, &font_ui_32, 0);
-	lv_obj_align(pw_title, LV_ALIGN_TOP_LEFT, BACK_TITLE_X, cfg->top_bar_height + cfg->padding + (HEADER_BTN - lv_font_get_line_height(&font_ui_32)) / 2);
+	pw_title = settingsrow_title(pw_panel, cfg, "");
+	settingsrow_title_corner_slots(pw_title, cfg, 0);
 
 	int top = settingsrow_content_top(cfg); // under the ring
 	lv_obj_t *hint = lv_label_create(pw_panel);
 	lv_label_set_text(hint, tr("wifi_network_password"));
 	lv_obj_add_style(hint, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(hint, &font_ui_22, 0);
+	lv_obj_set_style_text_font(hint, fonts_metro_line(), 0);
 	lv_obj_align(hint, LV_ALIGN_TOP_LEFT, cfg->padding, top);
 
 	pw_field = lv_textarea_create(pw_panel);
@@ -331,46 +315,21 @@ static void build_password_panel(gui_config_t *cfg) {
 }
 
 void setupwifi_init(gui_config_t *cfg) {
-	panel = top_panel(cfg);
-	lv_obj_set_style_pad_all(panel, cfg->padding, 0);
-	lv_obj_set_style_pad_top(panel, cfg->padding * 2, 0);
-	lv_obj_set_flex_flow(panel, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_flex_align(panel, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-	lv_obj_set_style_pad_gap(panel, 14, 0);
+	panel = setuppage_create(cfg);
+	heading = setuppage_heading(panel, "setupwifi_title");
 
-	lv_obj_t *title = lv_label_create(panel);
-	lv_label_set_text(title, tr("setupwifi_title"));
-	lv_obj_add_style(title, &theme_style_text, 0);
-	lv_obj_set_style_text_font(title, &font_ui_32, 0);
+	lv_obj_t *const lines[] = {lv_label_create(panel), lv_label_create(panel)};
+	for (int i = 0; i < 2; i++) {
+		lv_obj_set_width(lines[i], lv_pct(100));
+		lv_obj_add_style(lines[i], &theme_style_text_dim, 0);
+		lv_obj_set_style_text_font(lines[i], fonts_metro_line(), 0);
+	}
+	lv_label_set_text(lines[0], tr("setupwifi_note"));
+	status_label = lines[1];
+	status_set(NULL);
 
-	lv_obj_t *note = lv_label_create(panel);
-	lv_label_set_text(note, tr("setupwifi_note"));
-	lv_label_set_long_mode(note, LV_LABEL_LONG_WRAP);
-	lv_obj_set_width(note, lv_pct(100));
-	lv_obj_set_style_text_align(note, LV_TEXT_ALIGN_CENTER, 0);
-	lv_obj_add_style(note, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(note, &font_ui_20, 0);
-
-	status_label = lv_label_create(panel);
-	lv_label_set_long_mode(status_label, LV_LABEL_LONG_WRAP);
-	lv_obj_set_width(status_label, lv_pct(100));
-	lv_obj_set_style_text_align(status_label, LV_TEXT_ALIGN_CENTER, 0);
-	lv_obj_add_style(status_label, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(status_label, &font_ui_20, 0);
-	lv_label_set_text(status_label, "");
-
-	list = lv_obj_create(panel);
-	lv_obj_set_width(list, lv_pct(100));
-	lv_obj_set_flex_grow(list, 1);
-	lv_obj_set_style_bg_opa(list, LV_OPA_TRANSP, 0);
-	lv_obj_set_style_border_width(list, 0, 0);
-	lv_obj_set_style_pad_all(list, 0, 0);
-	lv_obj_set_style_pad_gap(list, 8, 0);
-	lv_obj_set_flex_flow(list, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_scroll_dir(list, LV_DIR_VER);
-	lv_obj_set_scrollbar_mode(list, LV_SCROLLBAR_MODE_AUTO);
-
-	lv_obj_set_width(dialog_button(panel, "setupwifi_skip", false, skip_cb, NULL), 228);
+	list = setuppage_list(panel);
+	dialog_button(panel, "setupwifi_skip", false, skip_cb, NULL);
 
 	build_password_panel(cfg);
 }
