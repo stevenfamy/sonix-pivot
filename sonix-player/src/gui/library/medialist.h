@@ -34,13 +34,6 @@ void medialist_init(gui_config_t *cfg);
 bool medialist_album_view(void);
 void medialist_set_album_view(bool on);
 
-// The optional album layout adds one cover, album details and playback
-// controls, with numbered rows and track durations underneath.
-bool medialist_album_head(void);
-void medialist_set_album_head(bool on);
-bool medialist_album_head_muted(void);
-void medialist_set_album_head_muted(bool muted);
-
 // "Go to the current track": All tracks, Albums, Artists, Album artists and
 // Genres open scrolled to the row of what is playing -- the track itself in
 // All tracks, its album, artist, album artist or genre in the others. Off by

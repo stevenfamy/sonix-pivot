@@ -730,6 +730,14 @@ bool library_playlist_move(const char *name, int from, int to);
 // How many entries are shown (see above). No card is touched.
 int library_playlist_count(const char *name);
 
+// A track off each of the first records in the playlist, in its order, for the
+// sleeves that stand for it: at most `max`, looked for near its beginning.
+// Returns how many.
+int library_playlist_sleeves(const char *name, char (*paths)[512], int max);
+
+// How long the entries shown play together, 0 when that is not known of all.
+long library_playlist_seconds(const char *name);
+
 // True once per card: whether the .m3u files that were the playlists have
 // already been taken into the index. See playlists_init().
 bool library_playlists_migrated(void);

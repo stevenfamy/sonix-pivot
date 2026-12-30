@@ -8012,6 +8012,54 @@ int library_playlist_count(const char *name) {
 	return count;
 }
 
+// Prepares `format`, whose one %s is the playlist's table. With db_lock held.
+static sqlite3_stmt *playlist_prepare_locked(const char *name, const char *format) {
+	char quoted[PLAYLIST_TABLE_MAX];
+	char sql[PLAYLIST_TABLE_MAX + 512];
+	sqlite3_stmt *stmt = NULL;
+	if (!db || !playlist_table(name, quoted, sizeof(quoted)) || !playlist_table_exists_locked(name) ||
+		snprintf(sql, sizeof(sql), format, quoted) >= (int)sizeof(sql) ||
+		sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQLITE_OK) {
+		return NULL;
+	}
+	return stmt;
+}
+
+int library_playlist_sleeves(const char *name, char (*paths)[512], int max) {
+	int got = 0;
+	pthread_mutex_lock(&db_lock);
+	sqlite3_stmt *stmt = playlist_prepare_locked(
+		name, "SELECT path, MIN(idx) FROM (SELECT p.path AS path, p.idx AS idx,"
+			  " (SELECT m.album || char(31) || COALESCE(m.album_key,'') FROM MEDIA_TABLE m WHERE m.path = p.path LIMIT 1) AS record"
+			  " FROM %s p WHERE " PLAYLIST_SHOWN " ORDER BY p.idx LIMIT 100)"
+			  " GROUP BY COALESCE(record, path) ORDER BY 2 LIMIT ?");
+	if (stmt) {
+		sqlite3_bind_int(stmt, 1, max);
+		while (got < max && sqlite3_step(stmt) == SQLITE_ROW) {
+			const char *path = (const char *)sqlite3_column_text(stmt, 0);
+			snprintf(paths[got++], sizeof(paths[0]), "%s", path ? path : "");
+		}
+		sqlite3_finalize(stmt);
+	}
+	pthread_mutex_unlock(&db_lock);
+	return got;
+}
+
+long library_playlist_seconds(const char *name) {
+	long seconds = 0;
+	pthread_mutex_lock(&db_lock);
+	sqlite3_stmt *stmt = playlist_prepare_locked(
+		name, "SELECT SUM(p.seconds), SUM(COALESCE(p.seconds,0) <= 0) FROM %s p WHERE " PLAYLIST_SHOWN);
+	if (stmt) {
+		if (sqlite3_step(stmt) == SQLITE_ROW && sqlite3_column_int(stmt, 1) == 0) {
+			seconds = (long)sqlite3_column_int64(stmt, 0);
+		}
+		sqlite3_finalize(stmt);
+	}
+	pthread_mutex_unlock(&db_lock);
+	return seconds;
+}
+
 bool library_playlists_migrated(void) {
 	pthread_mutex_lock(&db_lock);
 	bool done = false;

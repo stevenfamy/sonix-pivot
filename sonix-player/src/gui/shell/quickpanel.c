@@ -319,9 +319,6 @@ static void tiles_faded(void) {
 		return;
 	}
 	lv_obj_set_hidden(veil, true);
-	// The bar gave up the look of the page under it for as long as the sheet was
-	// there, and gets it back when the last of the sheet is gone.
-	topbar_tint_hold(false);
 	lv_image_set_src(backdrop, NULL);
 	if (backdrop_pixels) {
 		lv_draw_buf_destroy(backdrop_pixels);
@@ -365,10 +362,7 @@ static void panel_prepare(void) {
 	lv_obj_set_hidden(veil, false);
 	lv_obj_move_foreground(veil);
 
-	// In the theme's colours, like the sheet it now belongs to.
-	topbar_tint_hold(true);
-
-	// The bar is also restacked above the sheet, so the clock and the rest stay
+	// The bar is restacked above the sheet, so the clock and the rest stay
 	// readable with the control centre open.
 	topbar_bring_to_front();
 }

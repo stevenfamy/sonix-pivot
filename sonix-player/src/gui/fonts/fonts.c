@@ -302,6 +302,11 @@ const lv_font_t *fonts_metro_row(void) {
 	return metro_row_face ? metro_row_face : &font_ui_28;
 }
 
+const lv_font_t *fonts_metro_row_bold(void) {
+	static lv_font_t *face;
+	return metro_face(&face, METRO_BOLD_FILES, 32, &font_ui_32);
+}
+
 // LVGL's FreeType lookup, which every face starts with. A raised face goes
 // through it and then moves the glyph up by the pixels kept in its user_data.
 static bool (*freetype_glyph_dsc)(const lv_font_t *, lv_font_glyph_dsc_t *, uint32_t, uint32_t);

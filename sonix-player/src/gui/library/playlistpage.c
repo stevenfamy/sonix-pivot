@@ -12,7 +12,12 @@
 #include "src/gui/shell/icons.h"
 #include "src/gui/shell/keyboard.h"
 #include "src/gui/library/medialist.h"
+#include "src/gui/library/mosaic.h"
+#include "src/gui/library/musicpivot.h"
+#include "src/gui/nowplaying/coverloader.h"
 #include "src/gui/nowplaying/player.h"
+#include "src/gui/shell/metrolist.h"
+#include "src/gui/shell/metrotext.h"
 #include "src/gui/shell/popover.h"
 #include "src/gui/shell/confirm.h"
 #include "src/gui/shell/settingsrow.h"
@@ -30,15 +35,21 @@ lv_obj_t *playlistpage_screen;
 // thousands of tracks, so the browser's windowing machinery would cost more
 // than it saves here.
 
-#define ROW_HEIGHT 88
-#define ROW_GAP 8
-#define ROW_RADIUS 12
+#define ROW_HEIGHT 108
+#define SLEEVES_SIZE 84
+#define SLEEVES_POLL_MS 40
+#define ACTION_HEIGHT 62
 #define PLAYLIST_NAME_MAX 200
 
 static gui_config_t *config;
-static lv_obj_t *list;
+static lv_obj_t *list, *body; // the part that scrolls, and the rows in it
 static lv_obj_t *empty_label;
 static lv_obj_t *title_label;
+static lv_obj_t *new_btn; // in the corner of the section, where there is no row for it
+
+// Shown as one of the sections of music (musicpivot.h), under their words, and
+// not as a page with a heading of its own.
+static bool section;
 
 // Picker mode: the track waiting for a playlist to be chosen.
 static bool picking;
@@ -405,78 +416,58 @@ static void menu_btn_cb(lv_event_t *e) {
 // needs no worker behind it.
 // ---------------------------------------------------------------------------
 
-// Returns the subtitle label, for a caller that has to correct it later.
-static lv_obj_t *add_row(const char *name, const char *subtitle, const lv_image_dsc_t *glyph) {
+// A name of the user's own goes smaller, then onto a second line, before it is
+// cut.
+static void row_name(lv_obj_t *row, lv_obj_t *name, const char *text, int beside) {
+	lv_obj_set_hidden(row, false);
+	metrolist_name(name, text, (int)config->screen_width - 2 * SETTINGSROW_LEFT - beside, 2);
+}
+
+static void add_row(const char *name, const char *subtitle) {
 	char *owned = strdup(name);
 	if (!owned) {
-		return NULL;
+		return;
 	}
-
-	lv_obj_t *row = lv_btn_create(list);
-	lv_obj_set_size(row, lv_pct(100), ROW_HEIGHT);
-	lv_obj_add_style(row, &theme_style_card, 0);
-	lv_obj_add_style(row, &theme_style_card_pressed, LV_STATE_PRESSED);
-	lv_obj_set_style_radius(row, ROW_RADIUS, 0);
-	lv_obj_set_style_border_width(row, 0, 0);
-	lv_obj_set_style_shadow_width(row, 0, 0);
-	lv_obj_set_style_pad_hor(row, 16, 0);
-	lv_obj_set_style_pad_ver(row, 10, 0);
-	lv_obj_set_style_pad_column(row, 14, 0);
-	lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
-	lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-	lv_obj_set_event_bubble(row, true); // the player sheet drags from here too
-	lv_obj_add_event_cb(row, row_clicked_cb, LV_EVENT_CLICKED, owned);
+	lv_obj_t *row = metrolist_row(body, ROW_HEIGHT, row_clicked_cb, owned);
 	lv_obj_add_event_cb(row, row_delete_cb, LV_EVENT_DELETE, owned);
+	mosaic_create(row, SLEEVES_SIZE, name, COVERLOADER_MOSAIC_LIST); // its first child: sleeves_cb()
 
-	lv_obj_t *icon = lv_image_create(row);
-	lv_image_set_src(icon, glyph);
-	lv_obj_add_style(icon, &theme_style_icon, 0);
-	lv_obj_set_style_image_recolor_opa(icon, LV_OPA_COVER, 0);
+	lv_obj_t *name_label, *line;
+	metrolist_row_text(row, &name_label, &line);
+	lv_obj_t *menu = metrolist_row_menu(row, menu_btn_cb, owned);
+	row_name(row, name_label, name, SLEEVES_SIZE + lv_obj_get_style_width(menu, 0) + 2 * METROLIST_GAP);
+	lv_label_set_text(line, subtitle);
+}
 
-	lv_obj_t *texts = lv_obj_create(row);
-	lv_obj_set_flex_grow(texts, 1);
-	lv_obj_set_height(texts, lv_pct(100));
-	lv_obj_set_style_bg_opa(texts, 0, 0);
-	lv_obj_set_style_border_width(texts, 0, 0);
-	lv_obj_set_style_pad_all(texts, 0, 0);
-	lv_obj_set_scrollable(texts, false);
-	lv_obj_set_event_bubble(texts, true);
-	lv_obj_set_flex_flow(texts, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_flex_align(texts, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+// The sleeves of the rows on screen, one row after the other: they share their
+// places in the cover loader. Asleep once all of those are up.
+static lv_timer_t *sleeves_timer;
+static lv_obj_t *sleeves_loading;
 
-	lv_obj_t *name_label = lv_label_create(texts);
-	lv_label_set_text(name_label, name);
-	lv_label_set_long_mode(name_label, LV_LABEL_LONG_DOT);
-	lv_obj_set_width(name_label, lv_pct(100));
-	// One line, cut with dots past it.
-	lv_obj_set_height(name_label, lv_font_get_line_height(&font_ui_24));
-	lv_obj_add_style(name_label, &theme_style_text, 0);
-	lv_obj_set_style_text_font(name_label, &font_ui_24, 0);
-
-	lv_obj_t *sub = NULL;
-	if (subtitle && subtitle[0]) {
-		sub = lv_label_create(texts);
-		lv_label_set_text(sub, subtitle);
-		lv_obj_add_style(sub, &theme_style_text_dim, 0);
-		lv_obj_set_style_text_font(sub, &font_ui_16, 0);
+static void sleeves_cb(lv_timer_t *timer) {
+	if (lv_screen_active() == playlistpage_screen) {
+		if (sleeves_loading && mosaic_poll(sleeves_loading)) {
+			return;
+		}
+		sleeves_loading = NULL;
+		int top = lv_obj_get_scroll_y(list), bottom = top + lv_obj_get_height(list);
+		for (uint32_t i = 0; i < lv_obj_get_child_count(body); i++) {
+			lv_obj_t *row = lv_obj_get_child(body, i);
+			lv_obj_t *sleeves = lv_obj_get_child(row, 0);
+			// The row for a new playlist has a picture there.
+			if (lv_obj_get_user_data(sleeves) && lv_obj_get_y(row) < bottom && lv_obj_get_y(row) + ROW_HEIGHT > top &&
+				mosaic_poll(sleeves)) {
+				sleeves_loading = sleeves;
+				return;
+			}
+		}
 	}
+	lv_timer_pause(timer);
+}
 
-	// The ellipsis on the right edge, as on every track row.
-	lv_obj_t *menu_btn = lv_btn_create(row);
-	lv_obj_set_size(menu_btn, 44, 44);
-	lv_obj_set_style_bg_opa(menu_btn, LV_OPA_TRANSP, 0);
-	lv_obj_set_style_border_width(menu_btn, 0, 0);
-	lv_obj_set_style_shadow_width(menu_btn, 0, 0);
-	lv_obj_set_style_pad_all(menu_btn, 0, 0);
-	lv_obj_add_event_cb(menu_btn, menu_btn_cb, LV_EVENT_CLICKED, owned);
-
-	lv_obj_t *dots = lv_image_create(menu_btn);
-	lv_image_set_src(dots, &icon_ellipsis_vertical);
-	lv_obj_add_style(dots, &theme_style_icon, 0);
-	lv_obj_set_style_image_recolor_opa(dots, LV_OPA_COVER, 0);
-	lv_obj_center(dots);
-
-	return sub;
+static void scrolled_cb(lv_event_t *e) {
+	(void)e;
+	lv_timer_resume(sleeves_timer);
 }
 
 static bool collect_row_cb(const char *name, void *user) {
@@ -485,7 +476,7 @@ static bool collect_row_cb(const char *name, void *user) {
 	char subtitle[48];
 	int tracks = playlists_count_tracks(name);
 	snprintf(subtitle, sizeof(subtitle), tr(tracks == 1 ? "playlist_track_2" : "playlist_tracks"), tracks);
-	add_row(name, subtitle, &icon_list_music);
+	add_row(name, subtitle);
 
 	(*count)++;
 	return true;
@@ -557,30 +548,17 @@ static void import_layer_hide(void);
 
 // --- the heading -------------------------------------------------------------
 
-// The heading takes the page title's place, and its size: the chevron is put
-// away while the dialog is up (the close button is the way out), so the text
-// starts at the left margin and runs up to the close button. A translation too
-// long for 32 px steps down rather than being cut.
+// The heading takes the page title's place. The chevron is put away while the
+// dialog is up (the close button is the way out), so the text starts at the left
+// margin and runs up to the close button.
 static void import_heading_set(const char *key) {
-	static lv_font_t *const STEPS[] = {&font_ui_32, &font_ui_28, &font_ui_26, &font_ui_24};
-	const char *text = tr(key);
-	int width = lv_obj_get_style_width(import_heading, LV_PART_MAIN);
-
-	lv_label_set_text(import_heading, text);
-	for (size_t i = 0; i < sizeof(STEPS) / sizeof(STEPS[0]); i++) {
-		lv_point_t size;
-		lv_text_get_size(&size, text, STEPS[i], 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-		if (size.x <= width || i + 1 == sizeof(STEPS) / sizeof(STEPS[0])) {
-			lv_obj_set_style_text_font(import_heading, STEPS[i], 0);
-			lv_obj_set_height(import_heading, lv_font_get_line_height(STEPS[i]));
-			break;
-		}
-	}
+	settingsrow_set_name(import_heading, key);
+	lv_obj_send_event(import_heading, LV_EVENT_REFRESH, NULL); // fits the new one
 }
 
 // --- the report, on the interface thread -----------------------------------
 
-static lv_obj_t *report_line(lv_obj_t *parent, const char *text, lv_font_t *font, bool dim) {
+static lv_obj_t *report_line(lv_obj_t *parent, const char *text, const lv_font_t *font, bool dim) {
 	lv_obj_t *label = lv_label_create(parent);
 	lv_label_set_text(label, text);
 	lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
@@ -590,46 +568,38 @@ static lv_obj_t *report_line(lv_obj_t *parent, const char *text, lv_font_t *font
 	return label;
 }
 
-// One card per playlist: its name at the size of a list row, then what became
+// One block per playlist: its name at the size of a list row, then what became
 // of its entries, then the names of the ones that were not found.
 static void report_add_entry(const import_entry_t *entry) {
 	lv_obj_t *card = lv_obj_create(import_body);
-	lv_obj_set_size(card, lv_pct(100), LV_SIZE_CONTENT);
-	lv_obj_add_style(card, &theme_style_card, 0);
-	lv_obj_set_style_radius(card, ROW_RADIUS, 0);
-	lv_obj_set_style_border_width(card, 0, 0);
-	lv_obj_set_style_shadow_width(card, 0, 0);
-	lv_obj_set_style_pad_hor(card, 16, 0);
-	lv_obj_set_style_pad_ver(card, 14, 0);
-	lv_obj_set_style_pad_row(card, 6, 0);
+	settingsrow_plain(card);
 	lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_scrollable(card, false);
 	lv_obj_set_clickable(card, false);
 
 	const playlists_import_result_t *got = &entry->got;
-	report_line(card, got->name, &font_ui_28, false);
+	report_line(card, got->name, fonts_metro_row(), false);
 
 	if (!entry->imported) {
-		report_line(card, tr("playlist_import_nothing_usable"), &font_ui_22, true);
+		report_line(card, tr("playlist_import_nothing_usable"), fonts_metro_line(), true);
 		return;
 	}
 
 	char line[192];
 	snprintf(line, sizeof(line), tr("playlist_found_d_missing_d"), got->found, got->missing);
-	report_line(card, line, &font_ui_24, false);
+	report_line(card, line, fonts_metro_line(), false);
 	if (got->by_name > 0) {
 		snprintf(line, sizeof(line), tr("playlist_d_found_again_by_file_name"), got->by_name);
-		report_line(card, line, &font_ui_22, true);
+		report_line(card, line, fonts_metro_line(), true);
 	}
 	if (got->missing > 0) {
-		report_line(card, tr("playlist_not_found_2"), &font_ui_22, true);
+		report_line(card, tr("playlist_not_found_2"), fonts_metro_line(), true);
 		for (int m = 0; m < got->missing_listed; m++) {
-			lv_obj_t *name = report_line(card, got->missing_names[m], &font_ui_20, true);
+			lv_obj_t *name = report_line(card, got->missing_names[m], fonts_metro(false), true);
 			lv_obj_set_style_pad_left(name, 14, 0);
 		}
 		if (got->missing > got->missing_listed) {
 			snprintf(line, sizeof(line), tr("playlist_not_listed_d"), got->missing - got->missing_listed);
-			lv_obj_t *more = report_line(card, line, &font_ui_20, true);
+			lv_obj_t *more = report_line(card, line, fonts_metro(false), true);
 			lv_obj_set_style_pad_left(more, 14, 0);
 		}
 	}
@@ -875,19 +845,7 @@ char* get_playlist_location_tr(playlists_candidate_t candidate) {
 }
 
 static void import_add_candidate_row(int index) {
-	lv_obj_t *row = lv_btn_create(import_body);
-	lv_obj_set_size(row, lv_pct(100), ROW_HEIGHT);
-	lv_obj_add_style(row, &theme_style_card, 0);
-	lv_obj_add_style(row, &theme_style_card_pressed, LV_STATE_PRESSED);
-	lv_obj_set_style_radius(row, ROW_RADIUS, 0);
-	lv_obj_set_style_border_width(row, 0, 0);
-	lv_obj_set_style_shadow_width(row, 0, 0);
-	lv_obj_set_style_pad_hor(row, 16, 0);
-	lv_obj_set_style_pad_ver(row, 10, 0);
-	lv_obj_set_style_pad_column(row, 14, 0);
-	lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
-	lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-	lv_obj_add_event_cb(row, import_row_clicked_cb, LV_EVENT_CLICKED, (void *)(intptr_t)index);
+	lv_obj_t *row = metrolist_row(import_body, ROW_HEIGHT, import_row_clicked_cb, (void *)(intptr_t)index);
 
 	lv_obj_t *tick = lv_image_create(row);
 	lv_image_set_src(tick, &icon_check);
@@ -896,37 +854,20 @@ static void import_add_candidate_row(int index) {
 	import_ticks[index] = tick;
 	import_tick_paint(index);
 
-	lv_obj_t *texts = lv_obj_create(row);
-	lv_obj_set_flex_grow(texts, 1);
-	lv_obj_set_height(texts, lv_pct(100));
-	lv_obj_set_style_bg_opa(texts, 0, 0);
-	lv_obj_set_style_border_width(texts, 0, 0);
-	lv_obj_set_style_pad_all(texts, 0, 0);
-	lv_obj_set_scrollable(texts, false);
-	lv_obj_set_clickable(texts, false);
-	lv_obj_set_flex_flow(texts, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_flex_align(texts, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+	lv_obj_t *name, *where;
+	metrolist_row_text(row, &name, &where);
+	lv_label_set_text(where, tr(get_playlist_location_tr(import_candidates[index])));
 
-	lv_obj_t *name = lv_label_create(texts);
-	lv_label_set_text(name, import_candidates[index].name);
-	lv_label_set_long_mode(name, LV_LABEL_LONG_DOT);
-	lv_obj_set_width(name, lv_pct(100));
-	lv_obj_set_height(name, lv_font_get_line_height(&font_ui_24));
-	lv_obj_add_style(name, &theme_style_text, 0);
-	lv_obj_set_style_text_font(name, &font_ui_24, 0);
-
-	lv_obj_t *where = lv_label_create(texts);
-	lv_label_set_text(where,tr(get_playlist_location_tr(import_candidates[index])));
-	lv_obj_add_style(where, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(where, &font_ui_16, 0);
-
+	int beside = icon_check.header.w + METROLIST_GAP;
 	// A playlist by this name is already there, and importing replaces it.
 	if (import_candidates[index].exists) {
 		lv_obj_t *alert = lv_image_create(row);
 		lv_image_set_src(alert, &icon_playlist_overwrite_alert);
 		lv_obj_set_style_image_recolor(alert, lv_color_hex(IMPORT_ALERT_COLOUR), 0);
 		lv_obj_set_style_image_recolor_opa(alert, LV_OPA_COVER, 0);
+		beside += icon_playlist_overwrite_alert.header.w + METROLIST_GAP;
 	}
+	row_name(row, name, import_candidates[index].name, beside);
 }
 
 static void import_btn_cb(lv_event_t *e) {
@@ -971,6 +912,7 @@ static void import_btn_cb(lv_event_t *e) {
 static void name_layer_hide(void) {
 	if (name_layer) {
 		lv_obj_set_hidden(name_layer, true);
+		back_btn_hide_on_screen(playlistpage_screen, false);
 	}
 	// A rename that was cancelled, or a dialog put away on the way into the
 	// page: either way there is no longer a playlist waiting to be renamed, and
@@ -1064,6 +1006,7 @@ static void name_layer_show(const char *initial) {
 	lv_obj_send_event(name_field, LV_EVENT_FOCUSED, NULL);
 	lv_obj_set_hidden(name_layer, false);
 	lv_obj_move_foreground(name_layer);
+	back_btn_hide_on_screen(playlistpage_screen, true); // it has a close button
 }
 
 static void new_playlist_cb(lv_event_t *e) {
@@ -1085,57 +1028,105 @@ static void new_playlist_cb(lv_event_t *e) {
 // page checks, on the way in, whether anything it drew has moved since.
 static unsigned rows_revision;
 
+// The only way the first playlist can be made, and a new one while picking.
+static void add_new_row(void) {
+	lv_obj_t *row = metrolist_row(body, ROW_HEIGHT, new_playlist_cb, NULL);
+	lv_obj_move_to_index(row, 0);
+	lv_obj_t *icon = lv_image_create(row);
+	lv_obj_set_size(icon, SLEEVES_SIZE, SLEEVES_SIZE);
+	lv_image_set_inner_align(icon, LV_IMAGE_ALIGN_CENTER);
+	lv_image_set_src(icon, &icon_plus);
+	lv_obj_add_style(icon, &theme_style_tile, 0);
+	lv_obj_add_style(icon, &theme_style_icon, 0);
+	lv_obj_set_style_image_recolor_opa(icon, LV_OPA_COVER, 0);
+
+	lv_obj_t *name, *line;
+	metrolist_row_text(row, &name, &line);
+	lv_obj_set_hidden(line, true);
+	char lower[128];
+	metro_lower(tr("playlist_new_playlist"), lower, sizeof(lower));
+	row_name(row, name, lower, SLEEVES_SIZE + METROLIST_GAP);
+}
+
 static void rebuild_rows(void) {
 	rows_revision = library_revision(LIBRARY_LIST_PLAYLIST);
-	lv_obj_clean(list);
-
-	// The "new playlist" row comes first in both modes: it is the only way the
-	// first playlist can be made.
-	lv_obj_t *new_row = lv_btn_create(list);
-	lv_obj_set_size(new_row, lv_pct(100), ROW_HEIGHT);
-	lv_obj_add_style(new_row, &theme_style_card, 0);
-	lv_obj_add_style(new_row, &theme_style_card_pressed, LV_STATE_PRESSED);
-	lv_obj_set_style_radius(new_row, ROW_RADIUS, 0);
-	lv_obj_set_style_border_width(new_row, 0, 0);
-	lv_obj_set_style_shadow_width(new_row, 0, 0);
-	lv_obj_set_style_pad_hor(new_row, 16, 0);
-	lv_obj_set_style_pad_column(new_row, 14, 0);
-	lv_obj_set_flex_flow(new_row, LV_FLEX_FLOW_ROW);
-	lv_obj_set_flex_align(new_row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-	lv_obj_set_event_bubble(new_row, true);
-	lv_obj_add_event_cb(new_row, new_playlist_cb, LV_EVENT_CLICKED, NULL);
-
-	lv_obj_t *new_icon = lv_image_create(new_row);
-	lv_image_set_src(new_icon, &icon_plus);
-	lv_obj_add_style(new_icon, &theme_style_icon, 0);
-	lv_obj_set_style_image_recolor(new_icon, theme()->accent, 0);
-	lv_obj_set_style_image_recolor_opa(new_icon, LV_OPA_COVER, 0);
-
-	lv_obj_t *new_label = lv_label_create(new_row);
-	lv_label_set_text(new_label, tr("playlist_new_playlist"));
-	lv_obj_add_style(new_label, &theme_style_text, 0);
-	lv_obj_set_style_text_font(new_label, &font_ui_24, 0);
-	lv_obj_set_style_text_color(new_label, theme()->accent, 0);
+	sleeves_loading = NULL;
+	lv_obj_clean(body);
 
 	int count = 0;
 	playlists_for_each(collect_row_cb, &count);
-
-	if (count == 0) {
-		lv_obj_set_hidden(empty_label, false);
-	} else {
-		lv_obj_set_hidden(empty_label, true);
+	if (!section || count == 0) {
+		add_new_row();
 	}
+	lv_obj_set_hidden(empty_label, count != 0);
+	lv_obj_update_layout(body); // sleeves_cb() asks where the rows are
+	lv_timer_resume(sleeves_timer);
 }
 
-void playlistpage_open(void) {
+// The page as a section of music, or with a heading of its own.
+static void dress(bool as_section, const char *title) {
+	section = as_section;
+	int top = settingsrow_content_top(config) + (section ? PIVOTHEAD_HEIGHT : 0);
+	lv_obj_set_y(list, top);
+	lv_obj_set_height(list, (int)config->screen_height - top);
+	settingsrow_set_name(title_label, title);
+	lv_obj_set_hidden(title_label, section);
+	if (section) {
+		musicpivot_show(playlistpage_screen, config, LIBRARY_LIST_PLAYLIST);
+	} else {
+		musicpivot_hide(playlistpage_screen);
+	}
+	lv_obj_set_hidden(new_btn, !section);
+	// While the page is choosing where a track goes it is not somewhere to
+	// import from: the corner button would open a dialog over a half-finished
+	// action.
+	lv_obj_set_hidden(import_btn, picking);
+	// Over the heading, which is moved here from another page.
+	lv_obj_move_foreground(new_btn);
+	lv_obj_move_foreground(import_btn);
+	lv_obj_move_foreground(name_layer);
+	lv_obj_move_foreground(import_layer);
+}
+
+static void show_page(bool as_section, const char *title) {
+	name_layer_hide();
+	import_layer_hide();
+	dress(as_section, title);
+	rebuild_rows();
+	lv_obj_scroll_to_y(list, 0, LV_ANIM_OFF);
+}
+
+static void browse(bool as_section) {
 	picking = false;
 	pending_track[0] = '\0';
 	pending_many_free();
-	settingsrow_set_name(title_label, "playlists");
-	name_layer_hide();
-	import_layer_hide();
-	lv_obj_set_hidden(import_btn, false);
-	rebuild_rows();
+	show_page(as_section, "playlists");
+}
+
+void playlistpage_open(void) {
+	browse(false);
+	switch_screen(playlistpage_screen);
+}
+
+void playlistpage_open_section(bool replace) {
+	browse(true);
+	if (replace) {
+		switch_screen_no_history(playlistpage_screen);
+	} else {
+		switch_screen(playlistpage_screen);
+	}
+}
+
+bool playlistpage_is_section(lv_obj_t *screen) { return screen == playlistpage_screen && section; }
+
+static void pick(void) {
+	// The player can ask for it over the section itself, which is then what the
+	// choice goes back to.
+	if (playlistpage_is_section(lv_screen_active())) {
+		screen_history_push_music();
+	}
+	picking = true;
+	show_page(false, "playlist_add_to_playlist_2");
 	switch_screen(playlistpage_screen);
 }
 
@@ -1143,18 +1134,9 @@ void playlistpage_add_track(const char *track_path) {
 	if (!track_path || !track_path[0]) {
 		return;
 	}
-	picking = true;
 	pending_many_free();
 	snprintf(pending_track, sizeof(pending_track), "%s", track_path);
-	settingsrow_set_name(title_label, "playlist_add_to_playlist_2");
-	name_layer_hide();
-	import_layer_hide();
-	// While the page is choosing where a track goes it is not somewhere to
-	// import from: the corner button would open a dialog over a half-finished
-	// action.
-	lv_obj_set_hidden(import_btn, true);
-	rebuild_rows();
-	switch_screen(playlistpage_screen);
+	pick();
 }
 
 void playlistpage_add_tracks(const char *const *paths, int count) {
@@ -1175,21 +1157,21 @@ void playlistpage_add_tracks(const char *const *paths, int count) {
 		pending_many_count++;
 	}
 
-	picking = true;
 	pending_track[0] = '\0';
-	settingsrow_set_name(title_label, "playlist_add_to_playlist_2");
-	name_layer_hide();
-	import_layer_hide();
-	lv_obj_set_hidden(import_btn, true);
-	rebuild_rows();
-	switch_screen(playlistpage_screen);
+	pick();
 }
 
 static void screen_loaded_cb(lv_event_t *e) {
 	(void)e;
-	if (rows_revision != library_revision(LIBRARY_LIST_PLAYLIST)) {
+	bool was = section;
+	if (section) {
+		// Its words may have been moved, and its own taken away.
+		dress(musicpivot_has(LIBRARY_LIST_PLAYLIST), "playlists");
+	}
+	if (rows_revision != library_revision(LIBRARY_LIST_PLAYLIST) || was != section) {
 		rebuild_rows();
 	}
+	lv_timer_resume(sleeves_timer);
 }
 
 void playlistpage_init(gui_config_t *cfg) {
@@ -1201,27 +1183,13 @@ void playlistpage_init(gui_config_t *cfg) {
 
 	int content_top = settingsrow_content_top(cfg);
 
-	list = lv_obj_create(playlistpage_screen);
-	lv_obj_set_size(list, cfg->screen_width, cfg->screen_height - content_top);
-	lv_obj_align(list, LV_ALIGN_TOP_LEFT, 0, content_top);
-	lv_obj_set_style_bg_opa(list, 0, 0);
-	lv_obj_set_style_border_width(list, 0, 0);
-	lv_obj_set_style_radius(list, 0, 0);
-	lv_obj_set_style_pad_hor(list, cfg->padding, 0);
-	lv_obj_set_style_pad_bottom(list, 12, 0);
-	lv_obj_set_style_pad_gap(list, ROW_GAP, 0);
-	lv_obj_set_scroll_dir(list, LV_DIR_VER);
-	lv_obj_set_scrollbar_mode(list, LV_SCROLLBAR_MODE_AUTO);
-	lv_obj_set_flex_flow(list, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_event_bubble(list, true);
-
-	empty_label = lv_label_create(playlistpage_screen);
+	list = metrolist_create(playlistpage_screen, cfg, content_top, NULL, scrolled_cb, &body, &empty_label);
+	lv_obj_set_height(body, LV_SIZE_CONTENT);
+	lv_obj_set_flex_flow(body, LV_FLEX_FLOW_COLUMN);
 	lv_label_set_text(empty_label, tr("playlist_empty_note"));
-	lv_obj_set_style_text_align(empty_label, LV_TEXT_ALIGN_CENTER, 0);
-	lv_obj_add_style(empty_label, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(empty_label, &font_ui_24, 0);
-	lv_obj_align(empty_label, LV_ALIGN_TOP_MID, 0, content_top + 140);
-	lv_obj_set_hidden(empty_label, true);
+	lv_obj_set_y(empty_label, ROW_HEIGHT + METROLIST_GAP); // under the row for a new one
+	sleeves_timer = lv_timer_create(sleeves_cb, SLEEVES_POLL_MS, NULL);
+	lv_timer_pause(sleeves_timer);
 
 	// --- the naming dialog: a full-screen layer with the field at the top and
 	// the shared keyboard at the bottom, matching the search page.
@@ -1236,7 +1204,7 @@ void playlistpage_init(gui_config_t *cfg) {
 	lv_obj_set_scrollable(name_layer, false);
 	lv_obj_set_hidden(name_layer, true);
 
-	settingsrow_title(name_layer, cfg, "playlist_name");
+	lv_obj_set_x(settingsrow_title(name_layer, cfg, "playlist_name"), SETTINGSROW_LEFT);
 
 	lv_obj_t *cancel = lv_btn_create(name_layer);
 	lv_obj_set_size(cancel, 56, 56);
@@ -1269,21 +1237,9 @@ void playlistpage_init(gui_config_t *cfg) {
 
 	name_keyboard = keyboard_create(name_layer, cfg->screen_width, 316, name_field, NULL, "ok", name_accept_cb, NULL);
 
-	// --- the import button, in the title row's corner ------------------------
-	import_btn = lv_btn_create(playlistpage_screen);
-	lv_obj_set_size(import_btn, 56, 56);
-	lv_obj_align(import_btn, LV_ALIGN_TOP_RIGHT, -cfg->padding, cfg->padding + cfg->top_bar_height);
-	lv_obj_set_style_bg_opa(import_btn, LV_OPA_TRANSP, 0);
-	lv_obj_set_style_border_width(import_btn, 0, 0);
-	lv_obj_set_style_shadow_width(import_btn, 0, 0);
-	lv_obj_set_style_pad_all(import_btn, 0, 0);
-	lv_obj_add_event_cb(import_btn, import_btn_cb, LV_EVENT_CLICKED, NULL);
-
-	lv_obj_t *import_glyph = lv_image_create(import_btn);
-	lv_image_set_src(import_glyph, &icon_import);
-	lv_obj_add_style(import_glyph, &theme_style_icon, 0);
-	lv_obj_set_style_image_recolor_opa(import_glyph, LV_OPA_COVER, 0);
-	lv_obj_center(import_glyph);
+	// --- the title row's corner ----------------------------------------------
+	import_btn = metrolist_button(playlistpage_screen, cfg, 0, &icon_import, import_btn_cb);
+	new_btn = metrolist_button(playlistpage_screen, cfg, 1, &icon_plus, new_playlist_cb);
 
 	// --- the import dialog: the same full-screen layer shape as the naming one
 	import_layer = lv_obj_create(playlistpage_screen);
@@ -1299,11 +1255,9 @@ void playlistpage_init(gui_config_t *cfg) {
 
 	// No chevron while this layer is up, so the heading starts at the margin
 	// and stops short of the close button.
-	import_heading = lv_label_create(import_layer);
-	lv_obj_add_style(import_heading, &theme_style_text, 0);
-	lv_label_set_long_mode(import_heading, LV_LABEL_LONG_DOT);
-	lv_obj_set_width(import_heading, cfg->screen_width - 2 * cfg->padding - 56 - 14);
-	lv_obj_align(import_heading, LV_ALIGN_TOP_LEFT, cfg->padding, cfg->padding + cfg->top_bar_height + 10);
+	import_heading = settingsrow_title(import_layer, cfg, "playlist_import_playlists");
+	lv_obj_set_x(import_heading, SETTINGSROW_LEFT);
+	lv_obj_set_width(import_heading, cfg->screen_width - SETTINGSROW_LEFT - cfg->padding - 56 - 14);
 	import_heading_set("playlist_import_playlists");
 
 	lv_obj_t *import_close = lv_btn_create(import_layer);
@@ -1322,12 +1276,12 @@ void playlistpage_init(gui_config_t *cfg) {
 
 	// The button sits on the bottom edge; the list has whatever is left.
 	import_action = lv_btn_create(import_layer);
-	lv_obj_set_size(import_action, cfg->screen_width - 2 * cfg->padding, 62);
+	lv_obj_set_size(import_action, cfg->screen_width - 2 * SETTINGSROW_LEFT, ACTION_HEIGHT);
 	lv_obj_align(import_action, LV_ALIGN_BOTTOM_MID, 0, -cfg->padding);
 	lv_obj_set_style_bg_color(import_action, theme()->accent, 0);
 	lv_obj_set_style_border_width(import_action, 0, 0);
 	lv_obj_set_style_shadow_width(import_action, 0, 0);
-	lv_obj_set_style_radius(import_action, 12, 0);
+	lv_obj_set_style_radius(import_action, 0, 0);
 	lv_obj_add_event_cb(import_action, import_action_cb, LV_EVENT_CLICKED, NULL);
 
 	import_action_label = lv_label_create(import_action);
@@ -1338,14 +1292,14 @@ void playlistpage_init(gui_config_t *cfg) {
 
 	int import_top = content_top;
 	import_body = lv_obj_create(import_layer);
-	lv_obj_set_size(import_body, cfg->screen_width, cfg->screen_height - import_top - 62 - 2 * cfg->padding);
+	lv_obj_set_size(import_body, cfg->screen_width, cfg->screen_height - import_top - ACTION_HEIGHT - 2 * cfg->padding);
 	lv_obj_align(import_body, LV_ALIGN_TOP_LEFT, 0, import_top);
 	lv_obj_set_style_bg_opa(import_body, 0, 0);
 	lv_obj_set_style_border_width(import_body, 0, 0);
 	lv_obj_set_style_radius(import_body, 0, 0);
-	lv_obj_set_style_pad_hor(import_body, cfg->padding, 0);
+	lv_obj_set_style_pad_hor(import_body, SETTINGSROW_LEFT, 0);
 	lv_obj_set_style_pad_ver(import_body, 4, 0);
-	lv_obj_set_style_pad_gap(import_body, ROW_GAP, 0);
+	lv_obj_set_style_pad_gap(import_body, 0, 0);
 	lv_obj_set_scroll_dir(import_body, LV_DIR_VER);
 	lv_obj_set_scrollbar_mode(import_body, LV_SCROLLBAR_MODE_AUTO);
 	lv_obj_set_flex_flow(import_body, LV_FLEX_FLOW_COLUMN);

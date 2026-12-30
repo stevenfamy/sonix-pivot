@@ -119,18 +119,40 @@ static void check_stored_totals(void) {
 	puts("PASS: stored totals backfill, add/remove, replacement, rollback, and 50-entry ranking limit");
 }
 
+// The sleeves that stand for a playlist, and how long it plays.
+static void check_playlist_head(void) {
+	assert(exec("INSERT INTO MEDIA_TABLE(album,album_key,path) VALUES('One','k','/a1'),('One','k','/a2'),"
+				"('Two','k','/b1'),('One','other','/c1')"));
+	assert(playlist_create_locked("\"M3U_Mix\""));
+	// In playlist order: a record again, one not in the library, one gone from
+	// the card, and a second record called One.
+	assert(exec("INSERT INTO \"M3U_Mix\"(idx,path,seconds,present) VALUES(5,'/b1',60,1),(6,'/a2',100,1),(7,'/a1',40,1),"
+				"(8,'/gone',500,0),(9,'/loose',10,1),(10,'/c1',30,1)"));
+	char paths[4][512];
+	assert(library_playlist_sleeves("Mix", paths, 4) == 4);
+	assert(!strcmp(paths[0], "/b1") && !strcmp(paths[1], "/a2") && !strcmp(paths[2], "/loose") && !strcmp(paths[3], "/c1"));
+	assert(library_playlist_sleeves("Mix", paths, 2) == 2);
+	assert(library_playlist_sleeves("None", paths, 4) == 0);
+	assert(library_playlist_seconds("Mix") == 240);
+	assert(exec("UPDATE \"M3U_Mix\" SET seconds=-1 WHERE path='/c1'"));
+	assert(library_playlist_seconds("Mix") == 0); // one unknown: no total to give
+	assert(library_playlist_seconds("None") == 0);
+	assert(exec("DROP TABLE \"M3U_Mix\"") && exec("DELETE FROM MEDIA_TABLE WHERE path<>''"));
+}
+
 int main(void) {
 	assert(sqlite3_open(":memory:", &db) == SQLITE_OK);
 	assert(sqlite3_create_collation(db, "listorder", SQLITE_UTF8, NULL, library_collate_listorder) == SQLITE_OK);
 	assert(exec("CREATE TABLE ALBUM_GROUP_TABLE(album TEXT COLLATE NOCASE, album_key TEXT, sortkey TEXT)"));
-	assert(exec("CREATE TABLE MEDIA_TABLE(album TEXT, album_key TEXT, album_artist TEXT, artist TEXT, disc INT, dis_id INT)"));
+	assert(exec("CREATE TABLE MEDIA_TABLE(album TEXT, album_key TEXT, album_artist TEXT, artist TEXT, disc INT, dis_id INT, path TEXT)"));
 	const char *artists[] = {"The Beatles", "ABBA", "The Beatles", "Zebra", "Álpha", "", "123 Go", "東京"};
 	for (int i = 0; i < 8; i++) {
 		char sql[1024];
 		snprintf(sql, sizeof(sql), "INSERT INTO ALBUM_GROUP_TABLE VALUES('Album %d','%d','');"
-			"INSERT INTO MEDIA_TABLE VALUES('Album %d','%d','%s','%s',1,1)", i, i, i, i, artists[i], artists[i]);
+			"INSERT INTO MEDIA_TABLE VALUES('Album %d','%d','%s','%s',1,1,'')", i, i, i, i, artists[i], artists[i]);
 		assert(exec(sql));
 	}
+	check_playlist_head();
 	// Verify both upgraded indexes and databases still using the collation.
 	for (int keyed = 0; keyed < 2; keyed++) {
 		sortkeys_ready = keyed;

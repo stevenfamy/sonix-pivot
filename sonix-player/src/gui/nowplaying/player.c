@@ -4145,9 +4145,6 @@ static void sheet_open_to(bool animate) {
 	lv_obj_move_background(player_screen);
 	radio_horizon_tick(horizon, true);
 
-	// The picture runs to the top edge here, behind the signs of the status bar.
-	topbar_over_player(true);
-
 	sheet_move_to(0, animate);
 }
 
@@ -4155,7 +4152,6 @@ static void sheet_hidden_anim_ready_cb(lv_anim_t *a) {
 	(void)a;
 	if (!sheet_open) {
 		lv_obj_set_hidden(player_screen, true);
-		topbar_over_player(false);
 		radio_horizon_tick(horizon, false);
 	}
 	// Whatever page the close landed on, the chevron's visibility is settled
@@ -4193,7 +4189,6 @@ static void sheet_close_to(bool animate) {
 	if (!animate) {
 		sheet_move_to(sheet_width, false); // and no slide left running
 		lv_obj_set_hidden(player_screen, true);
-		topbar_over_player(false);
 		radio_horizon_tick(horizon, false);
 		back_btn_sync_visibility();
 		return;
@@ -4286,7 +4281,6 @@ static void sheet_drag_cb(lv_event_t *e) {
 			}
 			drag_committed = true;
 			pageflip_finish(); // the finger has the page now
-			topbar_over_player(true);
 			radio_horizon_tick(horizon, true);
 		}
 

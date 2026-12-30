@@ -22,6 +22,7 @@
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/library/playlistpage.h"
 #include "src/gui/shell/popover.h"
+#include "src/gui/shell/metrotext.h"
 #include "src/gui/shell/pageflip.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/scrolltext.h"
@@ -37,9 +38,9 @@
 #include "src/gui/shell/theme.h"
 #include "src/gui/shell/confirm.h"
 #include "src/gui/shell/toast.h"
+#include "src/gui/library/mosaic.h"
 #include "src/gui/library/musicpivot.h"
 #include "src/gui/library/search.h"
-#include "src/gui/shell/topbar.h"
 #include "src/gui/shell/pivothead.h"
 
 lv_obj_t *medialist_screen;
@@ -68,14 +69,6 @@ lv_obj_t *medialist_albums_screen;
 // plus enough either side that a flick does not fetch on every frame. At about
 // 770 bytes a row this is 36 KB, whatever the size of the library.
 #define WINDOW_ROWS 48
-
-// The now-playing mark: a short rounded bar down the left edge of the row.
-// It lives INSIDE the row's left padding, so nothing on the row moves to make
-// space for it -- the thumbnail still starts at ROW_PAD whether the mark is
-// there or not.
-#define PLAYMARK_WIDTH 6
-#define PLAYMARK_HEIGHT 52
-#define PLAYMARK_INSET 4 // from the row's left edge
 
 // Where in the coverloader's slot table each pool lives (the browser owns
 // 0..9; see coverloader.h).
@@ -119,30 +112,15 @@ lv_obj_t *medialist_albums_screen;
 // half the card: it gets neither headings nor track numbers.
 #define ALBUM_PLACES_MAX 3000
 
-// A single cover, album details and playback buttons scroll with the tracks.
+// Over the tracks of an album or a playlist: whose it is and its name, the sleeve
+// with the facts beside it, and two rings to start it. It scrolls with them.
 #define HEAD_COVER_SIZE 220
-#define HEAD_GAP 18
-#define HEAD_GRADIENT_TILE_WIDTH 64
-#define HEAD_BTN_HEIGHT 56
-#define HEAD_BTN_GAP 12
-#define ALBUM_DETAIL_SEPARATOR " • "
+#define HEAD_COVER_ABOVE 14
+#define HEAD_BESIDE 20 // from the sleeve to what stands beside it
+#define HEAD_GAP 18	   // under it all
+#define HEAD_RING_SIZE 72
+#define HEAD_RING_WIDTH 3
 
-// Behind selection mode's buttons, while the head's cover can be under them:
-// the page's colour, part see-through, over a blur of whatever it covers.
-#define SEL_BLUR_RADIUS 18
-#define SEL_BLUR_PAD 6
-
-// The page in the sleeve's colour: one of the sleeve's colours
-// (cover_page_tone), at the brightness of the sleeve as a whole pushed away
-// from the middle, so the ink is never on a grey of its own colour. A light
-// sleeve makes a light page written in near-black, anything else a dark one
-// written in white.
-#define TINT_LIGHT_FROM COVER_PAGE_LIGHT_FROM // a sleeve this bright or brighter makes a light page
-#define TINT_LIGHT_MIN 180
-#define TINT_LIGHT_MAX 225
-#define TINT_DARK_MIN 28
-#define TINT_DARK_MAX 90
-#define TINT_SAT_MAX 176 // the most saturation a page keeps, out of 256
 // The track number that takes the place of the cover on each row of that
 // layout: one picture at the top says whose record it is, and the twelve
 // beneath it would only say it again.
@@ -210,7 +188,7 @@ typedef struct {
 typedef struct {
 	lv_obj_t *button;
 	lv_obj_t *icon;
-	lv_obj_t *number; // the track number, where the cover is, in the album head layout; NULL on name rows
+	lv_obj_t *number; // the track number, where the cover is, inside an album; NULL on name rows
 	lv_obj_t *text;	 // title and badge, stacked, so one does not sit on the other
 	lv_obj_t *label;
 	lv_obj_t *title_line, *title_star, *detail_star, *detail_spacer;
@@ -221,7 +199,6 @@ typedef struct {
 	lv_obj_t *menu_btn; // the ellipsis on track rows; NULL on name lists
 	lv_obj_t *chevron;	// the chevron on name rows; NULL on track rows
 	lv_obj_t *check;	// the tick on a chosen row in selection mode
-	lv_obj_t *playmark; // the accent bar shown on the playing row
 	int index;
 
 	bool has_thumb;
@@ -326,33 +303,17 @@ typedef struct {
 	// are still the list's rows one for one -- row i is track i of the queue a
 	// tap starts -- and these only move them further down the page. See
 	// row_y().
-	int head_height;	  // the album head and the gap under it; 0 with no head
-	lv_obj_t *head;		  // cover, title, artist and album details
-	lv_obj_t *head_cover, *head_cover_detail;
-	lv_obj_t *head_gradient;
-	cover_image_t head_gradient_tile;
-	uint16_t head_gradient_top, head_gradient_base;
+	int head_height;	  // the head and the gap under it; 0 with no head
+	lv_obj_t *head;		  // the name, the sleeve and the facts
+	lv_obj_t *head_cover, *head_cover_detail; // an album's
+	lv_obj_t *head_mosaic;					  // a playlist's
 	lv_obj_t *head_title;
-	lv_obj_t *head_artist;
 	lv_obj_t *head_meta;
-	lv_obj_t *head_buttons[2]; // Play, Shuffle
 	int head_year;
 	album_durations_t *durations;
 	int durations_ready;
 	bool durations_finished;
-	// Behind the heading row while the head is scrolled under it. With the head
-	// up, the list runs to the top of the page so the cover can stand level
-	// with the chevron, and the rows would otherwise pass under the heading.
-	lv_obj_t *head_bar;
-	lv_obj_t *sel_blur; // behind the corner in selection mode, over the cover
-	// The page in the sleeve's colours (see TINT_LIGHT_FROM), and those colours.
-	bool tinted;
-	lv_color_t tint_bg;		 // the page
-	lv_color_t tint_ink;	 // what is written on it
-	lv_color_t tint_dim;	 // ...the quieter lines
-	lv_color_t tint_card;	 // a row
-	lv_color_t tint_pressed; // a row under a finger, and the two small buttons
-	int head_title_top;	  // where the head's title starts, from the top of the list
+	int head_title_end;	  // where the head's title ends, from the top of the list
 	bool head_titled;	  // the page heading shows the album's name: its title has scrolled away
 	bool head_cover_requested;
 	bool head_cover_settled;
@@ -363,7 +324,7 @@ typedef struct {
 	uint16_t *disc_no;	  // ...and which disc that row begins
 	lv_obj_t **disc_heads; // ...and the heading above it
 	int disc_count;
-	uint16_t *track_no;	  // each row's track number, in the head layout; NULL otherwise
+	uint16_t *track_no;	  // each row's track number; NULL outside an album
 
 	// The A-Z strip down the right edge and the letter it shows in the middle
 	// of the screen while a finger is on it. index_row[] is the strip read from
@@ -470,12 +431,6 @@ static bool allow_delete;
 static bool show_artist;
 static int artist_lists = MEDIALIST_ARTIST_ALL;
 
-// "Alternative album view": an album's tracks open under a head with its cover,
-// title, artist and album details, and the rows carry track numbers instead of
-// covers. Off by default.
-static bool album_head;
-static bool album_head_muted;
-
 // Both are read on first use rather than in medialist_init(): the music
 // settings page is built before it (see gui_init), so a switch built from these
 // at init time would show the default rather than what the user chose, and then
@@ -492,8 +447,6 @@ static void load_view_settings(void) {
 	show_play_counts = config_get_bool("library", "show_play_counts", true);
 	show_artist = config_get_int("library", "show_artist", 0) != 0;
 	go_to_current = config_get_int("library", "go_to_current", 0) != 0;
-	album_head = config_get_int("library", "album_head", 0) != 0;
-	album_head_muted = config_get_bool("library", "album_head_muted", false);
 	allow_delete = config_get_int("library", "allow_delete", 0) != 0;
 	artist_lists = (int)config_get_int("library", "artist_lists", artist_lists);
 }
@@ -654,7 +607,7 @@ static void row_drop_thumb(panel_t *p, row_t *row);
 static void album_places_load(panel_t *p);
 static bool panel_is_album(const panel_t *p);
 static bool head_poll(panel_t *p);
-static void head_durations_start(panel_t *p);
+static void head_facts_load(panel_t *p);
 static bool head_durations_poll(panel_t *p);
 static bool head_from_player(panel_t *p, const char *first_path);
 static int body_height(const panel_t *p);
@@ -682,9 +635,10 @@ static bool window_fill_cb(const char *name, const char *path, const char *artis
 }
 
 static void panel_count_update(panel_t *p) {
-	// Album covers have their own track count in the album header.
+	// The head has the count among its facts.
 	p->count_height = p->head ? 0 : lv_font_get_line_height(&font_ui_18) + 12;
 	lv_obj_set_hidden(p->count_label, p->count_height == 0);
+	lv_obj_set_y(p->empty, p->head_height + 120);
 	if (!p->count_height) {
 		return;
 	}
@@ -737,12 +691,9 @@ static void panel_refresh_stale(panel_t *p) {
 	// rows that were there before.
 	if (panel_is_album(p)) {
 		album_places_load(p);
-		if (p->head) {
-			library_album_info_t info;
-			library_album_info(p->filter_value, &info);
-			p->head_year = info.year;
-			head_durations_start(p);
-		}
+	}
+	if (p->head) {
+		head_facts_load(p);
 	}
 	lv_obj_set_height(p->body, body_height(p));
 	if (p->count == 0) {
@@ -952,8 +903,8 @@ static int body_height(const panel_t *p) {
 	return p->count > 0 ? row_y(p, p->count) : p->count_height + p->head_height + ROW_PITCH;
 }
 
-// One album's tracks, read from the index: the one list that can have a head
-// and disc headings.
+// One album's tracks, read from the index: the one list with track numbers and
+// disc headings.
 static bool panel_is_album(const panel_t *p) {
 	return !p->from_paths && p->kind == LIBRARY_LIST_TRACKS && p->filter == LIBRARY_FILTER_ALBUM;
 }
@@ -1016,8 +967,8 @@ static void row_show_glyph(panel_t *p, row_t *row) {
 // and so do tracks.
 static bool panel_shows_icons(const panel_t *p) {
 	if (p->is_tracks) {
-		// Under the album head the rows carry their track numbers instead.
-		return p->head == NULL;
+		// An album's rows carry their track numbers instead.
+		return !panel_is_album(p);
 	}
 	switch (p->kind) {
 	case LIBRARY_LIST_ARTISTS:
@@ -1055,9 +1006,9 @@ static void row_drop_thumb(panel_t *p, row_t *row) {
 // ---------------------------------------------------------------------------
 // The now-playing mark
 //
-// A rounded accent bar down the left edge of whichever row the playing track
-// is on -- and, on the name lists, of the album/artist/genre that track
-// belongs to, so walking into Album shows which record is on.
+// The name of whichever row the playing track is on, in the accent -- and, on the
+// name lists, of the album/artist/genre that track belongs to, so walking into
+// Album shows which record is on.
 //
 // What is playing is cached here rather than asked per row: binding a row
 // happens on every scroll step, and this turns that into four string compares
@@ -1142,34 +1093,9 @@ static bool entry_is_now_playing(panel_t *p, int index) {
 }
 
 static void row_update_playmark(panel_t *p, row_t *row) {
-	if (!row->playmark) {
-		return;
-	}
 	bool playing = entry_is_now_playing(p, row->index);
-	// Said with the name in the accent instead of the bar. On a page
-	// in its sleeve's colours the accent could be any distance from the page's
-	// own colour, so there the bar stays.
-	bool by_name = !p->tinted;
-	if (by_name) {
-		local_color(row->label, LV_STYLE_TEXT_COLOR, 0, playing, theme()->accent);
-	}
-	if (playing && !by_name) {
-		lv_obj_set_hidden(row->playmark, false);
-	} else {
-		lv_obj_set_hidden(row->playmark, true);
-	}
-	// The playing track's number in the accent as well, the way its cover
-	// would otherwise sit beside the mark.
-	if (row->number) {
-		if (p->tinted || playing) {
-			lv_color_t color = p->tinted ? (playing ? p->tint_ink : p->tint_dim) : theme()->accent;
-			if (!lv_color_eq(lv_obj_get_style_text_color(row->number, 0), color)) {
-				lv_obj_set_style_text_color(row->number, color, 0);
-			}
-		} else {
-			lv_obj_remove_local_style_prop(row->number, LV_STYLE_TEXT_COLOR, 0);
-		}
-	}
+	local_color(row->label, LV_STYLE_TEXT_COLOR, 0, playing, theme()->accent);
+	local_color(row->number, LV_STYLE_TEXT_COLOR, 0, playing, theme()->accent);
 }
 
 static void panel_refresh_playmarks(panel_t *p) {
@@ -1287,7 +1213,7 @@ static void row_update_detail(panel_t *p, row_t *row, int index, const char *pat
 		}
 		if (count_shown || duration_shown) {
 			lv_label_set_text_fmt(row->stats, "%s%s%s", duration,
-								  count_shown && duration_shown ? ALBUM_DETAIL_SEPARATOR : "", count);
+								  count_shown && duration_shown ? " • " : "", count);
 		}
 		lv_obj_set_hidden(row->stats, !count_shown && !duration_shown);
 		lv_obj_set_hidden(row->title_star, !favourite || count_shown);
@@ -1363,7 +1289,7 @@ static void row_update_selection(panel_t *p, row_t *row, const char *name, const
 	char buf[16];
 	bool chosen = p->selecting && sel_find(p, row_key(p, row->index, name, path, buf, sizeof(buf))) >= 0;
 	if (chosen) {
-		lv_obj_set_style_image_recolor(row->check, p->tinted ? p->tint_ink : theme()->accent, 0);
+		lv_obj_set_style_image_recolor(row->check, theme()->accent, 0);
 		lv_obj_set_hidden(row->check, false);
 	} else {
 		lv_obj_set_hidden(row->check, true);
@@ -1457,8 +1383,6 @@ static void sel_buttons_show(panel_t *p, bool on) {
 	}
 }
 
-static void head_bar_update(panel_t *p);
-
 static void title_fit(panel_t *p, int buttons);
 
 static void selection_stop(panel_t *p) {
@@ -1478,7 +1402,6 @@ static void selection_stop(panel_t *p) {
 	sel_buttons_show(p, false);
 	title_fit(p, p->corner_slots);
 	rows_update_selection(p);
-	head_bar_update(p);
 }
 
 static void selection_start(panel_t *p) {
@@ -1501,7 +1424,6 @@ static void selection_start(panel_t *p) {
 	title_fit(p, 4);
 	lv_obj_move_foreground(p->corner);
 	rows_update_selection(p);
-	head_bar_update(p);
 }
 
 // Chooses the row at `index`, or lets it go. Letting go of the last one leaves
@@ -2003,8 +1925,8 @@ static void row_bind(panel_t *p, row_t *row, int index) {
 // Requests artwork for the visible rows and collects what the worker has
 // finished. Same loop as the browser's thumbs_update.
 static void thumbs_update(panel_t *p) {
-	// The head's picture is the one thing on the page that changes its colour,
-	// so it is looked for more often than the rows' thumbnails while it comes.
+	// The head's picture is the largest thing on the page, so it is looked for
+	// more often than the rows' thumbnails while it comes.
 	bool cover_pending = head_poll(p);
 	if (head_durations_poll(p) || cover_pending) {
 		lv_timer_set_period(thumb_timer, HEAD_POLL_MS);
@@ -2339,6 +2261,7 @@ static void window_update(panel_t *p) {
 		for (int i = 0; i < ROW_POOL; i++) {
 			row_bind(p, &p->rows[i], -1);
 		}
+		head_poll(p); // an emptied playlist lets go of its covers
 		return;
 	}
 
@@ -3778,7 +3701,7 @@ static int menu_paths_collect(const panel_t *p, const char ***out) {
 }
 
 static void play_artist(panel_t *p, bool shuffled) {
-	if (!p) {
+	if (!p || p->count <= 0) {
 		return;
 	}
 
@@ -4152,9 +4075,6 @@ static void rows_style(panel_t *p) {
 		if (row->number) {
 			lv_obj_set_style_text_font(row->number, fonts_metro_row(), 0);
 		}
-		if (!p->tinted) {
-			local_color(row->label, LV_STYLE_TEXT_COLOR, 0, false, theme()->accent);
-		}
 		row_update_playmark(p, row);
 	}
 	rows_update_selection(p); // the chevrons
@@ -4181,19 +4101,6 @@ static void screen_loaded_cb(lv_event_t *e) {
 		if (p->head_cover_settled && p->head_has_cover) {
 			player_prefetch_album_cover(p->head_cover_path);
 		}
-	}
-}
-
-// Rounds the blur behind selection mode's buttons to the pill's own corners.
-//
-// LVGL 9.6 hands the backdrop blur the corner radius of a rectangle
-// descriptor it has not filled in yet (lv_obj.c, LV_EVENT_DRAW_MAIN), so the
-// blur always comes out square and its corners show past the pill's rounded
-// ones. The blur task is put right here as it is added, before it is drawn.
-static void sel_blur_round_cb(lv_event_t *e) {
-	lv_draw_blur_dsc_t *blur = lv_draw_task_get_blur_dsc(lv_event_get_draw_task(e));
-	if (blur) {
-		blur->corner_radius = lv_obj_get_style_radius(lv_event_get_current_target(e), LV_PART_MAIN);
 	}
 }
 
@@ -4229,47 +4136,6 @@ static void build_panel(panel_t *p, gui_config_t *cfg, bool is_tracks, int slot_
 	lv_obj_set_scroll_dir(p->list, LV_DIR_VER);
 	lv_obj_set_scrollbar_mode(p->list, LV_SCROLLBAR_MODE_AUTO);
 	lv_obj_add_event_cb(p->list, scroll_cb, LV_EVENT_SCROLL, p);
-
-	// The bar behind the heading row for an album under its head (see
-	// head_follow). Only the track lists have albums.
-	p->head_bar = NULL;
-	if (is_tracks) {
-		p->head_bar = lv_obj_create(p->screen);
-		lv_obj_remove_style_all(p->head_bar);
-		lv_obj_add_style(p->head_bar, &theme_style_screen, 0);
-		lv_obj_set_style_bg_opa(p->head_bar, LV_OPA_COVER, 0);
-		lv_obj_set_size(p->head_bar, cfg->screen_width, content_top);
-		lv_obj_set_scrollable(p->head_bar, false);
-		// It takes the presses on it, so a row passing under the heading is not
-		// tapped through it; the page's own gestures still start there.
-		lv_obj_set_clickable(p->head_bar, true);
-		player_sheet_attach_drag(p->head_bar, true);
-		switcher_attach_back_gesture(p->head_bar);
-		lv_obj_set_hidden(p->head_bar, true);
-	}
-
-	// What selection mode's buttons stand on over an album's cover (see
-	// head_bar_update): the size of the four of them, a little more round.
-	p->sel_blur = NULL;
-	if (is_tracks) {
-		int shelf = CORNER_MAX_BUTTONS * CORNER_BUTTON_SIZE + (CORNER_MAX_BUTTONS - 1) * CORNER_GAP;
-		p->sel_blur = lv_obj_create(p->screen);
-		lv_obj_remove_style_all(p->sel_blur);
-		lv_obj_add_style(p->sel_blur, &theme_style_screen, 0);
-		lv_obj_set_style_bg_opa(p->sel_blur, LV_OPA_40, 0);
-		lv_obj_set_style_radius(p->sel_blur, LV_RADIUS_CIRCLE, 0);
-		lv_obj_set_send_draw_task_events(p->sel_blur, true);
-		lv_obj_add_event_cb(p->sel_blur, sel_blur_round_cb, LV_EVENT_DRAW_TASK_ADDED, NULL);
-		lv_obj_set_style_blur_radius(p->sel_blur, SEL_BLUR_RADIUS, 0);
-		lv_obj_set_style_blur_backdrop(p->sel_blur, true, 0);
-		lv_obj_set_style_blur_quality(p->sel_blur, LV_BLUR_QUALITY_SPEED, 0);
-		lv_obj_set_size(p->sel_blur, shelf + 2 * SEL_BLUR_PAD, CORNER_BUTTON_SIZE + 2 * SEL_BLUR_PAD);
-		lv_obj_align(p->sel_blur, LV_ALIGN_TOP_RIGHT, -cfg->padding + SEL_BLUR_PAD,
-					 cfg->padding + cfg->top_bar_height - SEL_BLUR_PAD);
-		lv_obj_set_scrollable(p->sel_blur, false);
-		lv_obj_set_clickable(p->sel_blur, false);
-		lv_obj_set_hidden(p->sel_blur, true);
-	}
 
 	p->body = lv_obj_create(p->list);
 	lv_obj_set_width(p->body, width);
@@ -4532,22 +4398,6 @@ static void build_panel(panel_t *p, gui_config_t *cfg, bool is_tracks, int slot_
 			lv_obj_set_hidden(row->detail_star, true);
 		}
 
-		// Out of the flex layout on purpose: it sits in the row's own left
-		// padding, so adding it moves nothing. Hidden until a row it belongs
-		// to is bound.
-		row->playmark = lv_obj_create(row->button);
-		lv_obj_set_ignore_layout(row->playmark, true);
-		lv_obj_set_size(row->playmark, PLAYMARK_WIDTH, PLAYMARK_HEIGHT);
-		lv_obj_align(row->playmark, LV_ALIGN_LEFT_MID, PLAYMARK_INSET - ROW_PAD, 0);
-		lv_obj_add_style(row->playmark, &theme_style_accent_bg, 0);
-		lv_obj_set_style_radius(row->playmark, LV_RADIUS_CIRCLE, 0);
-		lv_obj_set_style_border_width(row->playmark, 0, 0);
-		lv_obj_set_style_shadow_width(row->playmark, 0, 0);
-		lv_obj_set_style_pad_all(row->playmark, 0, 0);
-		lv_obj_set_scrollable(row->playmark, false);
-		lv_obj_set_clickable(row->playmark, false);
-		lv_obj_set_hidden(row->playmark, true);
-
 		row->menu_btn = NULL;
 		row->chevron = NULL;
 		if (!is_tracks) {
@@ -4647,8 +4497,8 @@ static void disc_heads_place(panel_t *p) {
 }
 
 // Reads where every track of the album sits on its record and, on a record of
-// more than one disc, puts a heading above the first track of each. With the
-// album head on, the track numbers are kept for the rows as well.
+// more than one disc, puts a heading above the first track of each. The track
+// numbers are kept for the rows as well.
 //
 // Nothing here changes which rows the list has or their order: the rows are
 // the handle's, and a heading is only space above one of them. When the index
@@ -4696,10 +4546,7 @@ static void album_places_load(panel_t *p) {
 				lv_obj_t *head = lv_label_create(p->body);
 				lv_label_set_text(head, text);
 				lv_obj_add_style(head, &theme_style_text_dim, 0);
-				lv_obj_set_style_text_font(head, &font_ui_20_bold, 0);
-				if (p->tinted) {
-					lv_obj_set_style_text_color(head, p->tint_dim, 0);
-				}
+				lv_obj_set_style_text_font(head, fonts_metro_line(), 0);
 				lv_obj_set_clickable(head, false);
 				p->disc_heads[i] = head;
 				p->disc_count = i + 1;
@@ -4716,16 +4563,8 @@ static void album_places_load(panel_t *p) {
 	}
 	free(disc);
 
-	if (album_head) {
-		p->track_no = track;
-	} else {
-		free(track);
-	}
+	p->track_no = track;
 }
-
-// ---------------------------------------------------------------------------
-// The page in the sleeve's colours
-// ---------------------------------------------------------------------------
 
 static void local_color(lv_obj_t *obj, lv_style_prop_t prop, lv_style_selector_t selector, bool on, lv_color_t color) {
 	if (!obj) {
@@ -4739,230 +4578,11 @@ static void local_color(lv_obj_t *obj, lv_style_prop_t prop, lv_style_selector_t
 	}
 }
 
-static int tint_luma(lv_color_t c) { return (c.red * 299 + c.green * 587 + c.blue * 114) / 1000; }
-
-// Works the page's colours out of the sleeve on the head. False when there is
-// no sleeve to take them from.
-static bool tint_from_cover(panel_t *p) {
-	if (!p->head_has_cover) {
-		return false;
-	}
-	// Kept with the picture by the loader, so an album opened before does not
-	// have its colours worked out again.
-	uint32_t tone;
-	int luma;
-	bool light;
-	if (p->head_image.has_tone) {
-		tone = p->head_image.tone;
-		luma = p->head_image.tone_luma;
-		light = p->head_image.tone_light;
-	} else if (!cover_page_tone(&p->head_image, TINT_LIGHT_FROM, &tone, &luma, &light)) {
-		return false;
-	}
-
-	int r = (int)((tone >> 16) & 0xFF), g = (int)((tone >> 8) & 0xFF), b = (int)(tone & 0xFF);
-
-	// A light page is never darker than its colour: a yellow taken down to
-	// the sleeve's brightness turns to mustard.
-	int now = (r * 299 + g * 587 + b * 114) / 1000;
-	int want = light ? LV_CLAMP(TINT_LIGHT_MIN, LV_MAX(luma, now), TINT_LIGHT_MAX)
-					 : LV_CLAMP(TINT_DARK_MIN, luma * 3 / 4, TINT_DARK_MAX);
-
-	// To that brightness without moving the hue: down by a plain ratio, up by
-	// walking every channel the same fraction of the way to white.
-	if (now > want && now > 0) {
-		r = r * want / now;
-		g = g * want / now;
-		b = b * want / now;
-	} else if (now < want && now < 255) {
-		int step = (want - now) * 255 / (255 - now);
-		r += (255 - r) * step / 255;
-		g += (255 - g) * step / 255;
-		b += (255 - b) * step / 255;
-	}
-
-	// And no more saturated than TINT_SAT_MAX: a sleeve of pure red or green
-	// at full strength is a poster, not a page to read a track list on. The
-	// strongest channel stays where it is and the others come up towards it.
-	int hi = LV_MAX(r, LV_MAX(g, b));
-	int lo = LV_MIN(r, LV_MIN(g, b));
-	if (hi > 0 && (hi - lo) * 256 > hi * TINT_SAT_MAX) {
-		int keep = TINT_SAT_MAX * hi; // the spread wanted, times 256
-		int spread = (hi - lo) * 256;
-		r = hi - (hi - r) * keep / spread;
-		g = hi - (hi - g) * keep / spread;
-		b = hi - (hi - b) * keep / spread;
-	}
-
-	p->tint_bg = lv_color_make((uint8_t)LV_CLAMP(0, r, 255), (uint8_t)LV_CLAMP(0, g, 255), (uint8_t)LV_CLAMP(0, b, 255));
-	// The ink from the colour actually reached, not from the plan: the two
-	// agree, and if they ever did not the text would still be readable.
-	p->tint_ink = tint_luma(p->tint_bg) >= TINT_LIGHT_FROM ? lv_color_hex(0x161616) : lv_color_white();
-	p->tint_dim = lv_color_mix(p->tint_ink, p->tint_bg, 166);
-	p->tint_card = lv_color_mix(p->tint_ink, p->tint_bg, 22);
-	p->tint_pressed = lv_color_mix(p->tint_ink, p->tint_bg, 48);
-	return true;
-}
-
-// The head's own parts, in the sleeve's colours or the theme's.
-static void head_paint(panel_t *p) {
-	if (!p->head) {
-		return;
-	}
-	bool t = p->tinted;
-	local_color(p->head_title, LV_STYLE_TEXT_COLOR, 0, t, p->tint_ink);
-	if (p->head_artist) {
-		// The artist in the accent, as the theme has it, or in the ink.
-		lv_obj_set_style_text_color(p->head_artist, t ? p->tint_ink : theme()->accent, 0);
-	}
-	local_color(p->head_meta, LV_STYLE_TEXT_COLOR, 0, t, p->tint_dim);
-
-	for (size_t i = 0; i < sizeof(p->head_buttons) / sizeof(p->head_buttons[0]); i++) {
-		lv_obj_t *button = p->head_buttons[i];
-		if (!button) {
-			continue;
-		}
-		lv_color_t fill = i == 0 ? theme()->accent : (t ? p->tint_card : theme()->surface);
-		lv_color_t ink = i == 0 ? (tint_luma(fill) >= TINT_LIGHT_FROM ? lv_color_hex(0x161616) : lv_color_white())
-							   : (t ? p->tint_ink : theme()->text_primary);
-		lv_obj_set_style_bg_color(button, fill, 0);
-		lv_obj_set_style_image_recolor(lv_obj_get_child(button, 0), ink, 0);
-		lv_obj_set_style_text_color(lv_obj_get_child(button, 1), ink, 0);
-	}
-}
-
-static unsigned gradient_channel(int from, int to, int row, int last, int threshold) {
-	// Interpolate in RGB565 steps with 16 fractions per step, then split
-	// each fraction across a Bayer tile. Both endpoints pack exactly.
-	int level = (from * (last - row) + to * row) * 16 / last;
-	return (unsigned)(level + threshold) / 16;
-}
-
-static void head_gradient_paint(panel_t *p, uint16_t top, uint16_t base) {
-	if (p->head_gradient && p->head_gradient_top == top && p->head_gradient_base == base) {
-		return;
-	}
-	enum { WIDTH = HEAD_GRADIENT_TILE_WIDTH };
-	int height = p->cfg->screen_height * 3 / 5;
-	if (height < 2) {
-		return;
-	}
-	uint16_t *pixels = malloc((size_t)WIDTH * height * sizeof(*pixels));
-	if (!pixels) {
-		return;
-	}
-	static const uint8_t bayer[4][4] = {
-		{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5},
-	};
-	for (int y = 0; y < height; y++) {
-		uint16_t pattern[4];
-		for (int i = 0; i < 4; i++) {
-			int threshold = bayer[y & 3][i];
-			unsigned r = gradient_channel(top >> 11, base >> 11, y, height - 1, threshold);
-			unsigned g = gradient_channel((top >> 5) & 63, (base >> 5) & 63, y, height - 1, threshold);
-			unsigned b = gradient_channel(top & 31, base & 31, y, height - 1, threshold);
-			pattern[i] = (uint16_t)((r << 11) | (g << 5) | b);
-		}
-		for (int x = 0; x < WIDTH; x += 4) {
-			memcpy(&pixels[(size_t)y * WIDTH + x], pattern, sizeof(pattern));
-		}
-	}
-	if (!p->head_gradient) {
-		p->head_gradient = lv_image_create(p->screen);
-		lv_image_set_inner_align(p->head_gradient, LV_IMAGE_ALIGN_TILE);
-		lv_obj_set_size(p->head_gradient, lv_pct(100), height);
-		lv_obj_align(p->head_gradient, LV_ALIGN_TOP_LEFT, 0, 0);
-		lv_obj_set_clickable(p->head_gradient, false);
-		lv_obj_move_background(p->head_gradient);
-	} else {
-		lv_image_set_src(p->head_gradient, NULL);
-		cover_free(&p->head_gradient_tile);
-	}
-	p->head_gradient_tile = (cover_image_t){
-		.pixels = (uint8_t *)pixels,
-		.dsc = {
-			.header = {.magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565,
-					   .w = WIDTH, .h = height, .stride = WIDTH * 2},
-			.data_size = (uint32_t)(WIDTH * height * 2),
-			.data = (const uint8_t *)pixels,
-		},
-	};
-	p->head_gradient_top = top;
-	p->head_gradient_base = base;
-	lv_image_set_src(p->head_gradient, &p->head_gradient_tile.dsc);
-}
-
-static void head_background_paint(panel_t *p) {
-	local_color(p->screen, LV_STYLE_BG_COLOR, 0, p->tinted, p->tint_bg);
-	if (p->head && album_head_muted) {
-		lv_color_t base = theme()->screen_bg;
-		lv_color_t top = lv_color_mix(lv_color_hex(0x775e73), base, 105);
-		head_gradient_paint(p, lv_color_to_u16(top), lv_color_to_u16(base));
-	} else if (p->head_gradient) {
-		lv_obj_delete(p->head_gradient);
-		p->head_gradient = NULL;
-		cover_free(&p->head_gradient_tile);
-	}
-}
-
-// Everything on the page that is not drawn fresh for each album -- the screen,
-// the heading, the pooled rows, the corner, the chevron -- in the sleeve's
-// colours while p->tinted, and back in the theme's when it is not.
-static void page_paint(panel_t *p) {
-	bool t = p->tinted;
-	head_background_paint(p);
-	local_color(p->head_bar, LV_STYLE_BG_COLOR, 0, t, p->tint_bg);
-	local_color(p->title_label, LV_STYLE_TEXT_COLOR, 0, t, p->tint_ink);
-
-	for (int i = 0; i < ROW_POOL; i++) {
-		row_t *row = &p->rows[i];
-		local_color(row->button, LV_STYLE_BG_COLOR, 0, t, p->tint_card);
-		local_color(row->button, LV_STYLE_BG_COLOR, LV_STATE_PRESSED, t, p->tint_pressed);
-		local_color(row->label, LV_STYLE_TEXT_COLOR, 0, t, p->tint_ink);
-		local_color(row->artist, LV_STYLE_TEXT_COLOR, 0, t, p->tint_dim);
-		if (row->stats) {
-			local_color(row->stats, LV_STYLE_TEXT_COLOR, 0, t, p->tint_ink);
-			lv_obj_set_style_image_recolor(row->title_star, lv_color_make(246, 211, 45), 0);
-			lv_obj_set_style_image_recolor(row->detail_star, lv_color_make(246, 211, 45), 0);
-		}
-		local_color(row->playmark, LV_STYLE_BG_COLOR, 0, t, p->tint_ink);
-		if (row->menu_btn) {
-			local_color(lv_obj_get_child(row->menu_btn, 0), LV_STYLE_IMAGE_RECOLOR, 0, t, p->tint_ink);
-		}
-		row_update_playmark(p, row); // the number's colour depends on the mark
-		if (!lv_obj_is_hidden(row->check)) {
-			lv_obj_set_style_image_recolor(row->check, t ? p->tint_ink : theme()->accent, 0);
-		}
-	}
-
-	for (int i = 0; i < p->disc_count; i++) {
-		local_color(p->disc_heads[i], LV_STYLE_TEXT_COLOR, 0, t, p->tint_dim);
-	}
-
-	// Selection mode's buttons are the corner's only ones on this page.
-	lv_obj_t *corner[] = {p->sel_queue_btn, p->sel_fav_btn,	  p->sel_add_btn,
-						  p->sel_unfav_btn, p->sel_unlist_btn, p->sel_close_btn};
-	for (size_t i = 0; i < sizeof(corner) / sizeof(corner[0]); i++) {
-		if (corner[i]) {
-			local_color(lv_obj_get_child(corner[i], 0), LV_STYLE_IMAGE_RECOLOR, 0, t, p->tint_ink);
-		}
-	}
-
-	local_color(p->sel_blur, LV_STYLE_BG_COLOR, 0, t, p->tint_bg);
-
-	back_btn_tint_on_screen(p->screen, t, p->tint_ink);
-
-	topbar_tint_on_screen(p->screen, t, p->tint_ink);
-	if (p->head && p->head_titled) {
-	}
-
-	head_paint(p);
-}
-
 // ---------------------------------------------------------------------------
-// The album head
+// The head of an album or a playlist
 // ---------------------------------------------------------------------------
 
+// What is known of it, a line each: the year, how many tracks, how long.
 static void head_metadata_update(panel_t *p, double seconds) {
 	char count[80], duration[24] = "", year[24] = "";
 	snprintf(count, sizeof(count), tr(p->count == 1 ? "playlist_track_2" : "playlist_tracks"), p->count);
@@ -4970,11 +4590,9 @@ static void head_metadata_update(panel_t *p, double seconds) {
 		formatDoubleSeconds(seconds, duration, sizeof(duration));
 	}
 	if (p->head_year > 0) {
-		snprintf(year, sizeof(year), "%d", p->head_year);
+		snprintf(year, sizeof(year), "%d\n", p->head_year);
 	}
-	lv_label_set_text_fmt(p->head_meta, "%s%s%s%s%s", count,
-						  duration[0] ? ALBUM_DETAIL_SEPARATOR : "", duration,
-						  year[0] ? ALBUM_DETAIL_SEPARATOR : "", year);
+	lv_label_set_text_fmt(p->head_meta, "%s%s\n%s", year, count, duration);
 }
 
 static void durations_release(album_durations_t *job) {
@@ -5085,12 +4703,10 @@ static bool head_durations_poll(panel_t *p) {
 	return !done;
 }
 
-// Where the list starts: under the heading row as on every other page, or with
-// the head up at the top of the page, under the status bar only, so the cover
-// stands level with the chevron.
-static void list_place(panel_t *p, bool under_status_bar_only) {
-	int top = under_status_bar_only ? (int)p->cfg->top_bar_height
-									: settingsrow_content_top(p->cfg) + (p->pivot ? PIVOTHEAD_HEIGHT : 0);
+// Where the list starts: under the heading row, and under the section names where
+// there are any.
+static void list_place(panel_t *p) {
+	int top = settingsrow_content_top(p->cfg) + (p->pivot ? PIVOTHEAD_HEIGHT : 0);
 	lv_obj_set_size(p->list, p->cfg->screen_width, p->cfg->screen_height - top);
 	lv_obj_align(p->list, LV_ALIGN_TOP_LEFT, 0, top);
 }
@@ -5109,10 +4725,12 @@ static void corner_place(panel_t *p) {
 // Puts the section names over the list, or takes them away, and moves the list
 // and its A-Z strip to fit. With them there the lit word is the heading.
 static void pivot_place(panel_t *p) {
-	bool want = !p->from_paths && p->filter == LIBRARY_FILTER_NONE && musicpivot_has(p->kind);
+	// The section is the list of playlists (playlistpage.c), and not one of them.
+	bool want = !p->from_paths && p->filter == LIBRARY_FILTER_NONE && p->kind != LIBRARY_LIST_PLAYLIST &&
+				musicpivot_has(p->kind);
 	if (want != p->pivot) {
 		p->pivot = want;
-		list_place(p, false);
+		list_place(p);
 		int top = settingsrow_content_top(p->cfg) + (want ? PIVOTHEAD_HEIGHT : 0);
 		lv_obj_set_height(p->index_bar, p->cfg->screen_height - top - 8);
 		lv_obj_align(p->index_bar, LV_ALIGN_TOP_RIGHT, -2, top + 4);
@@ -5137,8 +4755,8 @@ static void pivot_refresh(panel_t *p) {
 	}
 }
 
-// Takes the head away, gives the page heading back the album's name it was
-// keeping empty and the page back its theme colours.
+// Takes the head away and gives the page heading back the name it was keeping
+// empty.
 static void head_clear(panel_t *p) {
 	head_durations_clear(p);
 	if (p->head) {
@@ -5148,20 +4766,10 @@ static void head_clear(panel_t *p) {
 		p->head = NULL;
 		p->head_cover = NULL;
 		p->head_cover_detail = NULL;
+		p->head_mosaic = NULL;
 		p->head_title = NULL;
-		p->head_artist = NULL;
 		p->head_meta = NULL;
-		memset(p->head_buttons, 0, sizeof(p->head_buttons));
-		p->tinted = false;
-		page_paint(p);
 		lv_label_set_text(p->title_label, p->pivot ? "" : p->title);
-		list_place(p, false);
-	}
-	if (p->head_bar) {
-		lv_obj_set_hidden(p->head_bar, true);
-	}
-	if (p->sel_blur) {
-		lv_obj_set_hidden(p->sel_blur, true);
 	}
 	cover_free(&p->head_preview);
 	if (p->head_has_cover) {
@@ -5172,37 +4780,27 @@ static void head_clear(panel_t *p) {
 	p->head_cover_settled = false;
 	p->head_cover_path[0] = '\0';
 	p->head_height = 0;
-	p->head_title_top = 0;
+	p->head_title_end = 0;
 	p->head_titled = false;
 }
 
-// The head is in the theme's colours, which are hand-set on the artist and the
-// play button, so it is painted again after a change of theme.
-static void head_theme_refresh(void) {
-	if (panel_tracks.head) {
-		head_background_paint(&panel_tracks);
-		head_paint(&panel_tracks);
-		head_bar_update(&panel_tracks);
-	}
+// One of the two lines over the sleeve, in capitals as on Now Playing. A long
+// one runs across and comes to rest.
+static lv_obj_t *head_line(panel_t *p, int y, const lv_font_t *font) {
+	lv_obj_t *label = lv_label_create(p->head);
+	lv_obj_set_pos(label, ROW_PAD, y);
+	lv_obj_set_width(label, lv_obj_get_style_width(p->head, 0) - 2 * ROW_PAD);
+	line_font(label, font);
+	lv_obj_add_style(label, &theme_style_text, 0);
+	lv_obj_set_clickable(label, false);
+	scrolltext_apply(label);
+	return label;
 }
 
-// Album names use Now Playing's delayed, edge-faded marquee.
-static lv_obj_t *head_line(lv_obj_t *parent, const char *text, const lv_font_t *font, bool scroll) {
-	lv_obj_t *label = lv_label_create(parent);
-	lv_obj_set_width(label, lv_pct(94));
-	lv_obj_set_height(label, lv_font_get_line_height(font));
-	lv_obj_set_style_text_font(label, font, 0);
-	lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
-	lv_obj_set_clickable(label, false);
-
-	if (scroll) {
-		scrolltext_apply(label);
-		scrolltext_set(label, text);
-	} else {
-		lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
-		lv_label_set_text(label, text);
-	}
-	return label;
+static void head_line_set(lv_obj_t *label, const char *name) {
+	char text[512];
+	metro_upper(name, text, sizeof(text));
+	scrolltext_set(label, text);
 }
 
 static void play_artist(panel_t *p, bool shuffled);
@@ -5223,81 +4821,51 @@ static void head_play_cb(lv_event_t *e) {
 	play_artist(lv_event_get_user_data(e), false);
 }
 
-static lv_obj_t *head_action(lv_obj_t *parent, const lv_image_dsc_t *icon, const char *text,
-							 lv_event_cb_t cb, panel_t *p) {
-	lv_obj_t *button = lv_btn_create(parent);
-	lv_obj_set_size(button, 0, HEAD_BTN_HEIGHT);
-	lv_obj_set_flex_grow(button, 1);
-	lv_obj_set_flex_flow(button, LV_FLEX_FLOW_ROW);
-	lv_obj_set_flex_align(button, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-	lv_obj_set_style_pad_all(button, 0, 0);
-	lv_obj_set_style_pad_column(button, 8, 0);
-	lv_obj_set_style_bg_opa(button, LV_OPA_COVER, 0);
+static void head_ring(panel_t *p, int x, int y, const lv_image_dsc_t *icon, lv_event_cb_t cb) {
+	lv_obj_t *button = lv_btn_create(p->head);
+	lv_obj_remove_style_all(button);
+	lv_obj_set_size(button, HEAD_RING_SIZE, HEAD_RING_SIZE);
+	lv_obj_set_pos(button, x, y);
 	lv_obj_set_style_radius(button, LV_RADIUS_CIRCLE, 0);
-	lv_obj_set_style_border_width(button, 0, 0);
-	lv_obj_set_style_shadow_width(button, 0, 0);
-	lv_obj_set_style_opa(button, LV_OPA_70, LV_STATE_PRESSED);
+	lv_obj_set_style_border_width(button, HEAD_RING_WIDTH, 0);
+	lv_obj_set_style_border_color(button, theme()->text_primary, 0);
+	lv_obj_set_style_opa(button, LV_OPA_50, LV_STATE_PRESSED);
 	lv_obj_set_event_bubble(button, true);
 	lv_obj_add_event_cb(button, cb, LV_EVENT_CLICKED, p);
 
 	lv_obj_t *image = lv_image_create(button);
 	lv_image_set_src(image, icon);
+	lv_obj_add_style(image, &theme_style_icon, 0);
 	lv_obj_set_style_image_recolor_opa(image, LV_OPA_COVER, 0);
-	lv_obj_set_clickable(image, false);
-
-	lv_obj_t *label = lv_label_create(button);
-	lv_label_set_text(label, tr(text));
-	lv_obj_set_style_text_font(label, &font_ui_24_bold, 0);
-	lv_obj_set_clickable(label, false);
-	return button;
+	lv_obj_center(image);
 }
 
-static void head_build(panel_t *p, const cover_image_t *preview) {
-	head_clear(p);
-
+// The facts, when the head is built and after a change to the list. A playlist
+// has the length of each entry written down; an album's are read off its files.
+static void head_facts_load(panel_t *p) {
+	if (p->head_mosaic) {
+		head_metadata_update(p, library_playlist_seconds(p->filter_value));
+		mosaic_refresh(p->head_mosaic, p->filter_value);
+		return;
+	}
 	library_album_info_t info;
 	library_album_info(p->filter_value, &info);
+	p->head_year = info.year;
+	head_durations_start(p);
+}
 
-	int width = (int)p->cfg->screen_width - 2 * (int)p->cfg->padding;
-
-	// The list up to the status bar, so the head starts on the chevron's row.
-	// The heading and the corner are brought over it, and the bar that covers
-	// the rows going under them sits between.
-	list_place(p, true);
-	lv_obj_move_foreground(p->head_bar);
-	lv_obj_move_foreground(p->title_label);
-	lv_obj_move_foreground(p->corner);
-
-	p->head = lv_obj_create(p->body);
-	lv_obj_remove_style_all(p->head);
-	lv_obj_set_size(p->head, width, LV_SIZE_CONTENT);
-	lv_obj_set_pos(p->head, 0, 0);
-	lv_obj_set_flex_flow(p->head, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_flex_align(p->head, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-	lv_obj_set_style_pad_row(p->head, 6, 0);
-	// The top of the cover level with the top of the chevron, which stands
-	// centred in a corner button's height below the page's padding.
-	lv_obj_set_style_pad_top(p->head,
-							 (int)p->cfg->padding + (CORNER_BUTTON_SIZE - (int)icon_chevron_left.header.h) / 2, 0);
-	lv_obj_set_style_pad_bottom(p->head, HEAD_GAP, 0);
-	lv_obj_set_scrollable(p->head, false);
-	// A part of the page, not a control: a swipe that starts on the cover
-	// scrolls the list, pulls the player in or goes back like one on a row.
-	lv_obj_set_clickable(p->head, false);
-	lv_obj_set_event_bubble(p->head, true);
-
-	// The album glyph on a card until the picture arrives, and for good when
-	// the record has none.
+// The glyph on a plain square until the picture arrives, and for good when the
+// record has none.
+static void head_cover_build(panel_t *p, int y, const cover_image_t *preview) {
 	p->head_cover = lv_image_create(p->head);
 	lv_obj_set_size(p->head_cover, HEAD_COVER_SIZE, HEAD_COVER_SIZE);
-	lv_obj_add_style(p->head_cover, &theme_style_card, 0);
-	lv_obj_set_style_pad_all(p->head_cover, 0, 0);
+	lv_obj_set_pos(p->head_cover, ROW_PAD, y);
+	lv_obj_add_style(p->head_cover, &theme_style_tile, 0);
 	lv_image_set_inner_align(p->head_cover, LV_IMAGE_ALIGN_CENTER);
 	lv_image_set_src(p->head_cover, &icon_album_big);
 	lv_obj_add_style(p->head_cover, &theme_style_icon, 0);
 	lv_obj_set_style_image_recolor_opa(p->head_cover, LV_OPA_COVER, 0);
 	lv_obj_set_clickable(p->head_cover, false);
-	lv_obj_set_style_margin_bottom(p->head_cover, 10, 0);
 
 	// Own the pixels before the source list recycles or releases its rows.
 	if (preview && preview->pixels) {
@@ -5320,53 +4888,12 @@ static void head_build(panel_t *p, const cover_image_t *preview) {
 	lv_obj_center(p->head_cover_detail);
 	lv_obj_set_clickable(p->head_cover_detail, false);
 
-	p->head_title = head_line(p->head, p->title, &font_ui_28, true);
-	lv_obj_add_style(p->head_title, &theme_style_text, 0);
-
-	if (info.artist[0]) {
-		p->head_artist = head_line(p->head, info.artist, &font_ui_24, true);
-	}
-
-	p->head_year = info.year;
-	p->head_meta = head_line(p->head, "", &font_ui_20, false);
-	lv_obj_add_style(p->head_meta, &theme_style_text_dim, 0);
-	head_durations_start(p);
-
-	lv_obj_t *buttons = lv_obj_create(p->head);
-	lv_obj_remove_style_all(buttons);
-	lv_obj_set_size(buttons, lv_pct(96), HEAD_BTN_HEIGHT);
-	lv_obj_set_flex_flow(buttons, LV_FLEX_FLOW_ROW);
-	lv_obj_set_flex_align(buttons, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-	lv_obj_set_style_pad_column(buttons, HEAD_BTN_GAP, 0);
-	lv_obj_set_style_margin_top(buttons, 12, 0);
-	lv_obj_set_scrollable(buttons, false);
-	lv_obj_set_clickable(buttons, false);
-	lv_obj_set_event_bubble(buttons, true);
-	p->head_buttons[0] = head_action(buttons, &icon_play_small, "medialist_play", head_play_cb, p);
-	p->head_buttons[1] = head_action(buttons, &icon_shuffle, "Shuffle", head_shuffle_cb, p);
-	head_background_paint(p);
-	head_paint(p);
-
-	// The real height of all that, for the rows to start under. The screen may
-	// never have been laid out yet -- it is built hidden -- so it is laid out
-	// here rather than read as whatever LVGL started the objects at.
-	lv_obj_update_layout(p->head);
-	p->head_height = lv_obj_get_height(p->head);
-	p->head_title_top = lv_obj_get_y(p->head_title);
-
-	// The page heading stays empty while the head's own title is on screen,
-	// and takes the album's name once it has scrolled under the heading row
-	// (head_follow).
-	p->head_titled = false;
-	lv_label_set_text(p->title_label, "");
-
 	// The cover of the first track, which is what the Albums list shows for
 	// the record too.
 	//
 	// The record that is playing -- "Show album" from the player above all --
-	// has that picture up in the player already, with its colour worked out:
-	// the head starts with it, scaled on the spot, instead of with the glyph
-	// and the theme's colours while the loader gets to it.
+	// has that picture up in the player already: the head starts with it,
+	// scaled on the spot, instead of with the glyph while the loader gets to it.
 	// Reuse the player's cached cover when available; otherwise the worker
 	// uses the prepared album thumbnail.
 	char *path = p->head_cover_path;
@@ -5385,6 +4912,57 @@ static void head_build(panel_t *p, const cover_image_t *preview) {
 	} else {
 		p->head_cover_settled = true;
 	}
+}
+
+static void head_build(panel_t *p, const cover_image_t *preview) {
+	bool playlist = p->kind == LIBRARY_LIST_PLAYLIST;
+	p->head = lv_obj_create(p->body);
+	lv_obj_remove_style_all(p->head);
+	lv_obj_set_pos(p->head, 0, 0);
+	lv_obj_set_width(p->head, (int)p->cfg->screen_width - 2 * (int)p->cfg->padding);
+	lv_obj_set_scrollable(p->head, false);
+	// A part of the page, not a control: a swipe that starts on the cover
+	// scrolls the list, pulls the player in or goes back like one on a row.
+	lv_obj_set_clickable(p->head, false);
+	lv_obj_set_event_bubble(p->head, true);
+
+	int y = 0;
+	if (playlist || p->album_artist[0]) {
+		head_line_set(head_line(p, y, fonts_metro_row_bold()), playlist ? tr("playlist") : p->album_artist);
+		y += lv_font_get_line_height(fonts_metro_row_bold());
+	}
+	p->head_title = head_line(p, y, fonts_metro_row());
+	head_line_set(p->head_title, p->title);
+	y += lv_font_get_line_height(fonts_metro_row());
+	// The page heading stays empty while this name is on screen, and takes it
+	// once it has scrolled away (head_follow).
+	p->head_title_end = y;
+	p->head_titled = false;
+	lv_label_set_text(p->title_label, "");
+
+	y += HEAD_COVER_ABOVE;
+	if (playlist) {
+		p->head_mosaic = mosaic_create(p->head, HEAD_COVER_SIZE, p->filter_value, COVERLOADER_MOSAIC_HEAD);
+		lv_obj_set_pos(p->head_mosaic, ROW_PAD, y);
+	} else {
+		head_cover_build(p, y, preview);
+	}
+
+	int beside = ROW_PAD + HEAD_COVER_SIZE + HEAD_BESIDE;
+	p->head_meta = lv_label_create(p->head);
+	lv_obj_set_pos(p->head_meta, beside, y - 4); // the capitals level with the sleeve
+	lv_obj_set_width(p->head_meta, lv_obj_get_style_width(p->head, 0) - beside);
+	lv_obj_add_style(p->head_meta, &theme_style_text_dim, 0);
+	lv_obj_set_style_text_font(p->head_meta, fonts_metro_line(), 0);
+	p->head_year = 0;
+	head_facts_load(p);
+
+	int rings = y + HEAD_COVER_SIZE - HEAD_RING_SIZE;
+	head_ring(p, beside, rings, &icon_play_small, head_play_cb);
+	head_ring(p, beside + HEAD_RING_SIZE + HEAD_BESIDE, rings, &icon_shuffle, head_shuffle_cb);
+
+	p->head_height = y + HEAD_COVER_SIZE + HEAD_GAP;
+	lv_obj_set_height(p->head, p->head_height);
 }
 
 static void head_drop_preview(panel_t *p) {
@@ -5413,14 +4991,6 @@ static void head_show_image(panel_t *p, const cover_image_t *image) {
 		album_art_reset_opacity(detail);
 		head_drop_preview(p);
 	}
-	if (!album_head_muted && tint_from_cover(p)) {
-		p->tinted = true;
-		page_paint(p);
-	} else if (p->tinted) {
-		// A picture with no colour to give, in place of one that had.
-		p->tinted = false;
-		page_paint(p);
-	}
 }
 
 // The player's picture at the head, when the record is the one playing. True
@@ -5445,9 +5015,12 @@ static bool head_from_player(panel_t *p, const char *first_path) {
 	return shown != 0 && cover_known_id(first_path, &first) && first == shown;
 }
 
-// Collects the head's picture once the worker has it, and paints the page in
-// its colours. True while it is still coming.
+// Collects the head's picture once the worker has it. True while it is still
+// coming.
 static bool head_poll(panel_t *p) {
+	if (p->head_mosaic) {
+		return mosaic_poll(p->head_mosaic);
+	}
 	if (!p->head || !p->head_cover_requested || p->head_cover_settled) {
 		return false;
 	}
@@ -5462,46 +5035,22 @@ static bool head_poll(panel_t *p) {
 		return false;
 	}
 	if (finished) {
-		p->head_cover_settled = true; // no artwork: the glyph stays, and the theme's colours
+		p->head_cover_settled = true; // no artwork: the glyph stays
 		return false;
 	}
 	return true;
 }
 
-// The heading row follows the head: empty while the head's title is below it,
-// the album's name and a bar behind it from the moment the title reaches the
-// row -- before it can run under the chevron.
+// The heading row follows the head: empty while the name is below it, and the
+// name once that has scrolled away.
 static void head_follow(panel_t *p) {
 	if (!p->head) {
 		return;
 	}
-	int row = settingsrow_content_top(p->cfg) - (int)p->cfg->top_bar_height;
-	bool past = lv_obj_get_scroll_y(p->list) > p->head_title_top - row;
-	if (past == p->head_titled) {
-		return;
-	}
-	p->head_titled = past;
-	lv_label_set_text(p->title_label, past ? p->title : "");
-	head_bar_update(p);
-}
-
-// The bar is up while the title has gone under the heading row. Below that
-// point the head's cover can be under the corner, and while rows are being
-// chosen the corner is full of selection mode's buttons: a blur goes behind
-// them, so they read over the picture without hiding it.
-static void head_bar_update(panel_t *p) {
-	if (!p->head_bar) {
-		return;
-	}
-	bool bar = p->head && p->head_titled;
-	lv_obj_set_hidden(p->head_bar, !bar);
-	if (p->sel_blur) {
-		bool blur = p->head && p->selecting && !bar;
-		lv_obj_set_hidden(p->sel_blur, !blur);
-		if (blur) {
-			lv_obj_move_foreground(p->sel_blur);
-			lv_obj_move_foreground(p->corner);
-		}
+	bool past = lv_obj_get_scroll_y(p->list) >= p->head_title_end;
+	if (past != p->head_titled) {
+		p->head_titled = past;
+		lv_label_set_text(p->title_label, past ? p->title : "");
 	}
 }
 
@@ -5511,82 +5060,26 @@ static void album_extras_clear(panel_t *p) {
 	disc_heads_clear(p);
 }
 
-// Builds them for the list now loaded: disc headings on a record of more than
-// one disc, and the head when the alternative album view is on. The head
-// first, because the headings are placed under it.
+// Builds them for the list now loaded: the head over an album or a playlist, and
+// disc headings on a record of more than one disc. The head first, because the
+// headings are placed under it.
 static void album_extras_build(panel_t *p, const cover_image_t *preview) {
 	bool is_album = panel_is_album(p);
-	if (is_album && album_head) {
+	if (is_album || p->kind == LIBRARY_LIST_PLAYLIST) {
 		head_build(p, preview);
 	}
 	panel_count_update(p);
-	if (!is_album) {
-		return;
+	if (is_album) {
+		album_places_load(p);
 	}
-	album_places_load(p);
 
-	// Building the head moves the list up to the status bar. On a list that
-	// was scrolled to its end, LVGL pulls the scroll back to fit, and the
-	// scroll event binds rows before the head has a height or the rows their
-	// track numbers: they land at the top, over the cover. row_bind() leaves a
-	// row whose index has not changed where it is, so every row is bound again
-	// now that the head and the discs are known.
+	// A list that was scrolled to its end is pulled back to fit while the head
+	// is being built, and the scroll event binds rows before the head has a
+	// height or the rows their track numbers: they land at the top, over the
+	// cover. row_bind() leaves a row whose index has not changed where it is, so
+	// every row is bound again now that the head and the discs are known.
 	for (int i = 0; i < ROW_POOL; i++) {
 		p->rows[i].index = -2;
-	}
-}
-
-bool medialist_album_head(void) {
-	load_view_settings();
-	return album_head;
-}
-
-void medialist_set_album_head(bool on) {
-	load_view_settings();
-	if (album_head == on) {
-		return;
-	}
-	album_head = on;
-	config_set_int("library", "album_head", on ? 1 : 0);
-	config_save();
-
-	// An album left open behind the settings is laid out again, so going back
-	// to it shows the change rather than the layout it was opened with.
-	panel_t *p = &panel_tracks;
-	if (!p->rows[0].button || !panel_is_album(p) || !p->ix) {
-		return;
-	}
-	for (int i = 0; i < ROW_POOL; i++) {
-		row_drop_thumb(p, &p->rows[i]);
-		p->rows[i].index = -2;
-	}
-	// circle-play only without the head, whose buttons stand in for it.
-	show_corner(p->play_btn, !on);
-	p->corner_slots = on ? 0 : 1;
-	title_fit(p, p->corner_slots);
-	album_extras_clear(p);
-	album_extras_build(p, NULL);
-	lv_obj_set_height(p->body, body_height(p));
-	lv_obj_scroll_to_y(p->list, 0, LV_ANIM_OFF);
-	p->saved_scroll = 0;
-	window_update(p);
-}
-
-bool medialist_album_head_muted(void) {
-	load_view_settings();
-	return album_head_muted;
-}
-
-void medialist_set_album_head_muted(bool muted) {
-	load_view_settings();
-	album_head_muted = muted;
-	config_set_bool("library", "album_head_muted", muted);
-	config_save();
-
-	panel_t *p = &panel_tracks;
-	if (p->head) {
-		p->tinted = !muted && p->head_has_cover && tint_from_cover(p);
-		page_paint(p);
 	}
 }
 
@@ -5836,20 +5329,14 @@ static void medialist_open_list(const char *title, library_list_t kind, library_
 	bool want_album = artist_tracks || artist_records_page;
 	// The circle-play menu, wherever "play all of this" is a question worth
 	// asking: an artist's records, an artist's tracks, all the records, all the
-	// tracks, the favourites, the most played, a playlist, inside one album. Not
-	// on the name lists, where a row is not a set of tracks.
+	// tracks, the favourites, the most played. Not on the name lists, where a row
+	// is not a set of tracks, and not over an album or a playlist, whose head has
+	// buttons of its own for it.
 	bool want_play = artist_albums || (kind == LIBRARY_LIST_ALBUMS && filter == LIBRARY_FILTER_NONE) ||
-					 kind == LIBRARY_LIST_FAVOURITES || kind == LIBRARY_LIST_PLAYLIST ||
-					 kind == LIBRARY_LIST_MOST_PLAYED ||
+					 kind == LIBRARY_LIST_FAVOURITES || kind == LIBRARY_LIST_MOST_PLAYED ||
 					 (kind == LIBRARY_LIST_TRACKS &&
 					  (filter == LIBRARY_FILTER_NONE || filter == LIBRARY_FILTER_ARTIST ||
-					   filter == LIBRARY_FILTER_ALBUM_ARTIST || filter == LIBRARY_FILTER_ALBUM));
-
-	// One album under the head: the head's own buttons are the circle-play
-	// menu's choices, so the corner does not offer them a second time.
-	if (album_head && kind == LIBRARY_LIST_TRACKS && filter == LIBRARY_FILTER_ALBUM) {
-		want_play = false;
-	}
+					   filter == LIBRARY_FILTER_ALBUM_ARTIST));
 
 	bool want_sort = sortable;
 	bool want_reverse = kind == LIBRARY_LIST_FAVOURITES;
@@ -5933,7 +5420,7 @@ static void medialist_open_list(const char *title, library_list_t kind, library_
 	p->ix = library_index_open(kind, filter, filter_value, order, desc);
 	p->count = library_index_count(p->ix);
 
-	// One album: the head, when it is on, and the disc headings.
+	// The head of an album or a playlist, and the disc headings.
 	album_extras_clear(p);
 	album_extras_build(p, preview);
 
@@ -6121,6 +5608,12 @@ void medialist_playlist_renamed(const char *old_name, const char *new_name) {
 	}
 	// The heading is the playlist's name here, and the list is still on screen
 	// behind the page the rename was typed on.
+	if (p->head_mosaic) {
+		head_line_set(p->head_title, new_name);
+		mosaic_refresh(p->head_mosaic, new_name);
+		lv_label_set_text(p->title_label, p->head_titled ? new_name : "");
+		return;
+	}
 	lv_label_set_text(p->title_label, new_name);
 }
 
@@ -6169,7 +5662,6 @@ void medialist_init(gui_config_t *cfg) {
 	power_pause_in_standby(index_timer);
 	theme_register_refresh(index_theme_refresh);
 	theme_register_refresh(lists_theme_refresh);
-	theme_register_refresh(head_theme_refresh);
 }
 
 // ---------------------------------------------------------------------------

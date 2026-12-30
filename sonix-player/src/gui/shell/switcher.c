@@ -13,6 +13,7 @@
 #include "src/gui/library/libraryscan.h"
 #include "src/gui/shell/main_menu.h"
 #include "src/gui/library/medialist.h"
+#include "src/gui/library/playlistpage.h"
 #include "src/gui/library/music.h"
 #include "src/gui/library/musicpivot.h"
 #include "src/gui/nowplaying/player.h"
@@ -23,17 +24,8 @@
 #include "src/gui/nowplaying/trackmenu.h"
 
 static lv_obj_t *back_btn;
-// Ring colour state: in the ink of a tinted page, unless the player is over it.
 static bool chevron_in_player;
 static bool chevron_dim; // back_btn_dim()
-
-// A page painted in a colour of its own -- an album in the colours of its
-// sleeve -- and the colour the chevron takes on it so it stays readable.
-// `chevron_page` is the page being shown, set as it is loaded: the active
-// screen is still the previous one at that moment.
-static lv_obj_t *chevron_tint_screen;
-static lv_color_t chevron_tint;
-static lv_obj_t *chevron_page;
 
 // Where the back button goes. A page can be reached by more than one route --
 // the player from the Musica page or from a track in the browser -- so the way
@@ -63,7 +55,7 @@ static void history_push(lv_obj_t *screen) {
 // A Metro music section is the music page itself, so the music page right under
 // one is not somewhere to go back to: the chevron would bring up the same list.
 static void history_drop_own_page(void) {
-	while (medialist_section_on_screen() && screen_history_len > 0 &&
+	while ((medialist_section_on_screen() || playlistpage_is_section(lv_screen_active())) && screen_history_len > 0 &&
 		   screen_history[screen_history_len - 1] == music_screen) {
 		screen_history_len--;
 	}
@@ -266,8 +258,7 @@ static void back_underlay_build(void) {
 	// floating button is busy riding the page being dragged, so the underlay
 	// carries a plain copy at the same spot.
 	if (target != main_menu_screen && !(target && pivothead_read(target, NULL, NULL, NULL))) {
-		ring_ink(back_ring_create(back_underlay, NULL),
-				 target && target == chevron_tint_screen ? chevron_tint : theme()->text_primary);
+		ring_ink(back_ring_create(back_underlay, NULL), theme()->text_primary);
 	}
 
 	// The iOS dimming: the parked page sits in shadow until it comes forward.
@@ -465,7 +456,8 @@ void switch_screen(lv_obj_t *target_screen) {
 		if (screen_history_len > 0 && screen_history[screen_history_len - 1] == target_screen) {
 			screen_history_len--;
 		} else {
-			history_push(medialist_is_music_page(current) ? music_screen : current);
+			bool music = medialist_is_music_page(current) || playlistpage_is_section(current);
+			history_push(music ? music_screen : current);
 		}
 	}
 
@@ -500,9 +492,7 @@ static void load_screen(lv_obj_t *target_screen) {
 		// left halfway through by the chevron.
 		lv_obj_set_hidden(back_btn, page_has_no_chevron(target_screen) && !player_sheet_is_open());
 	}
-	chevron_page = target_screen;
 	chevron_apply_color();
-	topbar_page_shown(target_screen);
 
 	// Re-read the folder on the way in: the card may have finished mounting
 	// (or changed) since the browser last looked at it.
@@ -689,26 +679,12 @@ static void chevron_apply_color(void) {
 	if (!back_btn) {
 		return;
 	}
-	bool tinted = !chevron_in_player && chevron_tint_screen && chevron_page == chevron_tint_screen;
-	ring_ink(back_btn, tinted ? chevron_tint : theme()->text_primary);
+	ring_ink(back_btn, theme()->text_primary);
 	lv_obj_set_style_opa(back_btn, chevron_in_player && chevron_dim ? LV_OPA_20 : LV_OPA_COVER, 0);
 }
 
 void back_btn_dim(bool dim) {
 	chevron_dim = dim;
-	chevron_apply_color();
-}
-
-void back_btn_tint_on_screen(lv_obj_t *screen, bool on, lv_color_t color) {
-	if (on) {
-		chevron_tint_screen = screen;
-		chevron_tint = color;
-	} else if (chevron_tint_screen == screen) {
-		chevron_tint_screen = NULL;
-	}
-	if (!chevron_page) {
-		chevron_page = lv_screen_active();
-	}
 	chevron_apply_color();
 }
 

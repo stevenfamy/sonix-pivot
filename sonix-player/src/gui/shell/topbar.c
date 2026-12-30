@@ -76,23 +76,6 @@ static lv_timer_t *jack_timer;
 static int last_battery_percent = -2;
 static int last_battery_charging = -1;
 
-// The bar has no ground of its own: the signs stand on whatever page is shown.
-// A page painted in a colour of its own -- an album in its sleeve's -- has them
-// in the ink worked out for it. Only while that page is the one shown:
-// `tint_page` is the page being shown, set as it is loaded.
-//
-// The glyphs and the labels wear two styles added after the theme's, empty
-// until a tint is in force; the red of a low battery is set on the label itself
-// and wins over any style.
-static lv_obj_t *tint_screen;
-static lv_obj_t *tint_page;
-static lv_color_t tint_ink;
-static bool tint_active;
-static bool tint_held;	// topbar_tint_hold()
-static bool over_player; // topbar_over_player()
-static lv_style_t tint_text_style;
-static lv_style_t tint_icon_style;
-
 static lv_timer_t *clock_timer;
 static lv_timer_t *radio_timer;
 
@@ -582,15 +565,6 @@ void topbar_init(gui_config_t *cfg) {
 	lv_obj_add_style(signs, &theme_style_text, 0); // the labels take it from here
 	topbar_refresh_clock();
 
-	// The tint's two styles, after the theme's so that they win over it; empty
-	// until a tinted page is shown (topbar_tint_on_screen).
-	lv_style_init(&tint_text_style);
-	lv_style_init(&tint_icon_style);
-	lv_obj_add_style(signs, &tint_text_style, 0);
-	for (size_t i = 0; i < sizeof(icons) / sizeof(icons[0]); i++) {
-		lv_obj_add_style(*icons[i], &tint_icon_style, 0);
-	}
-
 	// Ten seconds keeps the minute from ever looking stale and costs nothing.
 	clock_timer = lv_timer_create(clock_timer_cb, 10000, NULL);
 	clock_set_change_hook(clock_changed);
@@ -652,65 +626,6 @@ bool topbar_signs(lv_area_t *area) {
 }
 
 bool topbar_is_hidden(void) { return top_bar && lv_obj_is_hidden(top_bar); }
-
-// Puts the bar in the tint or back in the theme, for the page now shown.
-static void tint_apply(void) {
-	if (!top_bar) {
-		return;
-	}
-	bool active = tint_screen && tint_page == tint_screen && !tint_held && !over_player;
-	if (active == tint_active && !active) {
-		return;
-	}
-	tint_active = active;
-
-	if (active) {
-		lv_style_set_text_color(&tint_text_style, tint_ink);
-		lv_style_set_image_recolor(&tint_icon_style, tint_ink);
-		lv_style_set_image_recolor_opa(&tint_icon_style, LV_OPA_COVER);
-	} else {
-		lv_style_remove_prop(&tint_text_style, LV_STYLE_TEXT_COLOR);
-		lv_style_remove_prop(&tint_icon_style, LV_STYLE_IMAGE_RECOLOR);
-		lv_style_remove_prop(&tint_icon_style, LV_STYLE_IMAGE_RECOLOR_OPA);
-	}
-	lv_obj_report_style_change(&tint_text_style);
-	lv_obj_report_style_change(&tint_icon_style);
-}
-
-void topbar_tint_on_screen(lv_obj_t *screen, bool on, lv_color_t ink) {
-	if (on) {
-		tint_screen = screen;
-		tint_ink = ink;
-		tint_active = false; // apply again even if it was on: the colours are new
-	} else if (tint_screen == screen) {
-		tint_screen = NULL;
-	}
-	if (!tint_page) {
-		tint_page = lv_screen_active();
-	}
-	tint_apply();
-}
-
-void topbar_page_shown(lv_obj_t *screen) {
-	tint_page = screen;
-	tint_apply();
-}
-
-void topbar_tint_hold(bool held) {
-	if (tint_held == held) {
-		return;
-	}
-	tint_held = held;
-	tint_apply();
-}
-
-void topbar_over_player(bool over) {
-	if (over_player == over) {
-		return;
-	}
-	over_player = over;
-	tint_apply();
-}
 
 void topbar_bring_to_front(void) {
 	if (top_bar) {

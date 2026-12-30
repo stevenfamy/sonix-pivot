@@ -4,6 +4,7 @@
 
 #include "src/gui/library/medialist.h"
 #include "src/gui/library/music.h"
+#include "src/gui/library/playlistpage.h"
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/settings/musicsettings.h"
 #include "src/gui/shell/metrotext.h"
@@ -16,7 +17,7 @@
 #define PIVOT_SETTINGS (-1) // the last word: music settings, whose button is on the tile page
 
 // The Music tiles that are lists, by the ids music.c gives them. The others
-// (playlists, browse, CoverFlow) are pages of their own.
+// (browse, CoverFlow) are pages of their own.
 static const struct {
 	const char *id;
 	library_list_t kind;
@@ -25,6 +26,7 @@ static const struct {
 	{"artists", LIBRARY_LIST_ARTISTS},	{"album_artists", LIBRARY_LIST_ALBUM_ARTISTS},
 	{"genres", LIBRARY_LIST_GENRES},	{"years", LIBRARY_LIST_YEARS},
 	{"favourites", LIBRARY_LIST_FAVOURITES}, {"most_played", LIBRARY_LIST_MOST_PLAYED},
+	{"playlists", LIBRARY_LIST_PLAYLIST},
 };
 #define SECTION_COUNT (int)(sizeof(SECTIONS) / sizeof(SECTIONS[0]))
 
@@ -54,7 +56,12 @@ bool musicpivot_has(library_list_t kind) {
 
 static void open_section(int tile, bool replace) {
 	const tile_choice_t *choice = &music_tile_order.choices[tile];
-	medialist_open_section(tr(choice->entry.label), SECTIONS[section_of_tile(tile)].kind, replace);
+	library_list_t kind = SECTIONS[section_of_tile(tile)].kind;
+	if (kind == LIBRARY_LIST_PLAYLIST) {
+		playlistpage_open_section(replace);
+	} else {
+		medialist_open_section(tr(choice->entry.label), kind, replace);
+	}
 }
 
 // The tile of the section music opens on, -1 when the tile page is to show.

@@ -33,7 +33,7 @@ This is everything Sonix Pivot can do today, on the **HiBy R1**.
 - **Split artists and genres** - a track with "A & B" or "A feat. B" shows up under both names. You choose the symbols that split them, and you can add names that must never be split.
 - **Join albums** - tracks of the same album in the same folder become one album, even if the artists are different.
 - **Detect changes** - new tracks are added by themselves when the player starts, when the microSD goes back in, after USB or after Wi-Fi transfer. It can also pick up tracks you retagged.
-- **Alternative album view** - one cover above the title, artist, track count, total duration, year, and Play and Shuffle buttons. Long titles and artist names scroll. Track durations appear beside play counts. The muted background option uses a gradient across albums.
+- **Album page** - the artist and album in capitals over the cover, with the year, number of tracks and length beside it and round Play and Shuffle buttons, then the numbered tracks with their length and play count.
 - **Tapping an artist, a genre or a year** can open its albums instead of its tracks.
 - **Show artist** under the title in the lists you choose.
 - **Quality badge** under the title: lossy, CD, Hi-Res or DSD.
@@ -41,7 +41,7 @@ This is everything Sonix Pivot can do today, on the **HiBy R1**.
 - **Favourites** and **Most played** - the player counts how many times you listen to every track.
 - **Selection** - long press a track, album or artist to select more, then add them all to the queue, to the favourites or to a playlist, or remove them from a playlist.
 - **Delete tracks** from the card, after asking (turn it on in the settings first).
-- **Playlists** - create, rename, reorder and delete. You can back them up to the card as `.m3u` files that other players can read, and import `.m3u` playlists back, even when some files were moved.
+- **Playlists** - one of the words of the Music page, each with the covers of its first four albums. Create, rename, reorder and delete. You can back them up to the card as `.m3u` files that other players can read, and import `.m3u` playlists back, even when some files were moved.
 
 ## Playback
 

@@ -72,6 +72,7 @@ const lv_font_t *fonts_metro_heading_least(void); // for a long word with button
 const lv_font_t *fonts_metro_clock(void);
 // The names in the Metro music lists and the settings, 32px.
 const lv_font_t *fonts_metro_row(void);
+const lv_font_t *fonts_metro_row_bold(void); // who made the album, over its name
 // The line under a setting's name, and a name too long for the size above, 24px.
 const lv_font_t *fonts_metro_line(void);
 // The Metro now-playing page: the artist in bold, or the album and the title,

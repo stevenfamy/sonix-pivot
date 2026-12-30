@@ -11,7 +11,7 @@
 // The Metro theme's music page: no tiles, but the lists themselves with the
 // section names across the top, the way the Zune's pivot had them. There is
 // one strip of words, and it goes to whichever of the list screens
-// (medialist.c) is showing a section.
+// (medialist.c, playlistpage.c) is showing a section.
 
 // The big "music" over the strip is the way back, in place of the chevron, and
 // this is where it ends; the page's buttons go to the right of it.
