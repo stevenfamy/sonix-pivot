@@ -9,6 +9,7 @@
 #include "src/system/audio/swvolume.h"
 #include "src/system/audio/eq.h"
 #include "src/system/audio/decimate.h"
+#include "src/system/audio/fade.h"
 #include "src/system/core/config.h"
 #include "src/system/device/power.h"
 #include "src/system/core/utils.h"
@@ -469,32 +470,13 @@ void audio_set_fade(bool enabled, int seconds) {
 	fprintf(stderr, "audio: fade %s (%d s)\n", enabled ? "on" : "off", seconds);
 }
 
-// 0..1024 for a position in the track. Unity everywhere but the two ends.
-static int fade_gain_q10(double pos_secs, double total_secs) {
-	if (!fade_enabled) {
-		return 1024;
-	}
+// Which ends of the track carry on into a neighbour (audio_set_fade_join).
+static volatile bool fade_join_in;
+static volatile bool fade_join_out;
 
-	double span = (double)fade_secs;
-	int gain = 1024;
-
-	if (pos_secs < span) {
-		int in_gain = (int)((pos_secs / span) * 1024.0);
-		gain = in_gain < gain ? in_gain : gain;
-	}
-	if (total_secs > span * 2 && pos_secs > total_secs - span) {
-		double left = total_secs - pos_secs;
-		int out_gain = left > 0 ? (int)((left / span) * 1024.0) : 0;
-		gain = out_gain < gain ? out_gain : gain;
-	}
-
-	if (gain < 0) {
-		gain = 0;
-	}
-	if (gain > 1024) {
-		gain = 1024;
-	}
-	return gain;
+void audio_set_fade_join(bool in, bool out) {
+	fade_join_in = in;
+	fade_join_out = out;
 }
 
 static void fade_apply_s16(short *samples, int count, int gain) {
@@ -3058,7 +3040,8 @@ static void play_wav_file(const char *filepath) {
 
 		snd_pcm_uframes_t frames_to_write = (snd_pcm_uframes_t)frames_read;
 		if (fade_enabled && !pure_now()) {
-			int gain = fade_gain_q10((double)bytes_played / bytes_per_sec, (double)info.data_size / bytes_per_sec);
+			int gain = fade_gain_q10((double)bytes_played / bytes_per_sec, (double)info.data_size / bytes_per_sec, fade_secs,
+									 fade_join_in, fade_join_out);
 			int samples = (int)frames_to_write * info.channels;
 			if (info.out_bits == 32) {
 				fade_apply_s32((int32_t *)buffer, samples, gain);
@@ -3831,7 +3814,8 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 
 		// The fade is a gain, so it is one more thing a DoP stream cannot have.
 		if (fade_enabled && !passthrough && !pure_now()) {
-			int gain = fade_gain_q10((double)bytes_played / bytes_per_sec, (double)total_frames / sample_rate);
+			int gain = fade_gain_q10((double)bytes_played / bytes_per_sec, (double)total_frames / sample_rate, fade_secs,
+									 fade_join_in, fade_join_out);
 			int samples = (int)frames_read * channels;
 			if (out_bits == 32) {
 				fade_apply_s32((int32_t *)buffer, samples, gain);

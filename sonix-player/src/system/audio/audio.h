@@ -128,6 +128,12 @@ bool audio_get_bit_perfect(void);
 // 1..12.
 void audio_set_fade(bool enabled, int seconds);
 
+// The ends of the track that are played without that fade, because the music
+// runs through them: the start, when it follows the track before on the same
+// record, and the end, when the next track does. Set before the track is
+// started; the end may be corrected while it plays.
+void audio_set_fade_join(bool in, bool out);
+
 void audio_resume();
 
 void audio_stop();

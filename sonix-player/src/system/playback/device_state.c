@@ -521,12 +521,23 @@ static double podcast_resume(const char *filepath) {
 	return -1.0;
 }
 
+// Whether the track loaded carries on from the one before it, which leaves its
+// start out of the fade. Said just before every load, as the engine takes the
+// track at once; its end is looked at when it comes near
+// (device_state_read_ahead()).
+static bool fade_joined_in;
+
+static void fade_join_start(bool joined) {
+	fade_joined_in = joined;
+	audio_set_fade_join(joined, false);
+}
+
 // Loads metadata for `filepath` and starts playback, without touching the
 // folder queue. Shared by fresh selections, queue advances, and replays.
 //
 // `position` is where to start; below zero means the beginning, which is what
-// every caller but the resume below wants.
-static void load_and_play_at(const char *filepath, double position) {
+// every caller but the resume below wants. `joined` is for fade_join_start().
+static void load_and_play_at(const char *filepath, double position, bool joined) {
 	// A position picked on the outgoing track means nothing on this one, and
 	// the track can change under a held button -- the queue advances on its
 	// own when the outgoing one ends.
@@ -569,6 +580,7 @@ static void load_and_play_at(const char *filepath, double position) {
 	if (position <= 0) {
 		position = podcast_resume(current_metadata_file);
 	}
+	fade_join_start(joined);
 	if (position > 0) {
 		audio_play_at(current_metadata_file, position);
 	} else {
@@ -584,7 +596,7 @@ static void load_and_play_at(const char *filepath, double position) {
 	queue_persist();
 }
 
-static void load_and_play(const char *filepath) { load_and_play_at(filepath, -1.0); }
+static void load_and_play(const char *filepath) { load_and_play_at(filepath, -1.0, false); }
 
 // The same without starting: the track comes up paused at its beginning, and
 // play starts it. The queue is left as it is.
@@ -601,6 +613,7 @@ static void load_paused(const char *filepath) {
 	replaygain_load(&current_metadata);
 	apply_track_speed();
 
+	fade_join_start(false);
 	audio_play_paused(current_metadata_file, 0);
 	note_started(false);
 	audiobook_suppress_rewind_once();
@@ -643,6 +656,7 @@ void device_state_restore_file(const char *filepath, double position) {
 	replaygain_load(&current_metadata);
 	apply_track_speed();
 
+	fade_join_start(false);
 	audio_play_paused(current_metadata_file, position);
 	note_started(true);
 	device_state_remember_restored(current_metadata_file, position);
@@ -726,6 +740,7 @@ void device_state_restore_index(library_index_t *ix, int start_index, const char
 	queue_ever_saved = true;
 	restore_queue_album();
 
+	fade_join_start(false);
 	audio_play_paused(current_metadata_file, position);
 	note_started(true);
 	device_state_remember_restored(current_metadata_file, position);
@@ -777,6 +792,7 @@ void device_state_restore_list(const char *const *list, int count, int start_ind
 	queue_ever_saved = true;
 	restore_queue_album();
 
+	fade_join_start(false);
 	audio_play_paused(current_metadata_file, position);
 	note_started(true);
 	device_state_remember_restored(current_metadata_file, position);
@@ -815,6 +831,7 @@ void device_state_play_file_at(const char *filepath, double position) {
 	replaygain_load(&current_metadata);
 	apply_track_speed();
 
+	fade_join_start(false);
 	audio_play_at(current_metadata_file, position);
 	note_started(false);
 
@@ -925,7 +942,7 @@ void device_state_play_list_ordered_at(const char *const *list, int count, int s
 	started_file[0] = '\0';
 	char path[512];
 	if (playlist_current_path(path, sizeof(path))) {
-		load_and_play_at(path, position);
+		load_and_play_at(path, position, false);
 	}
 }
 
@@ -1312,6 +1329,34 @@ static bool chain_beside(bool forward) {
 	return false;
 }
 
+typedef struct {
+	int disc;
+	int track;
+} place_t;
+
+static void place_cb(size_t index, const char *album, int disc, int track, void *user) {
+	(void)album;
+	((place_t *)user)[index] = (place_t){disc, track};
+}
+
+// Whether `next` comes right after `path` on the same record: the next track
+// number, or the first of the next disc. False without the tags to say so.
+static bool follows_on(const char *path, const char *next) {
+	char album[256];
+	char next_album[256];
+	if (!library_track_album_value(path, album, sizeof(album)) ||
+		!library_track_album_value(next, next_album, sizeof(next_album)) || strcmp(album, next_album) != 0) {
+		return false;
+	}
+	const char *const paths[] = {path, next};
+	place_t at[2] = {{0}};
+	if (library_track_places(paths, 2, place_cb, at) != 2 || at[0].track <= 0) {
+		return false;
+	}
+	return at[1].disc == at[0].disc ? at[1].track == at[0].track + 1
+									: at[1].disc == at[0].disc + 1 && at[1].track == 1;
+}
+
 bool device_state_advance_auto(char *out_path, size_t out_size) {
 	if (radio_is_active()) {
 		return false; // a stream never finishes, so there is nothing to advance to
@@ -1337,7 +1382,7 @@ bool device_state_advance_auto(char *out_path, size_t out_size) {
 		if (audiobook_stop_at_chapter_end()) {
 			load_paused(next);
 		} else {
-			load_and_play(next);
+			load_and_play_at(next, -1.0, follows_on(current_metadata_file, next));
 		}
 		if (out_path && out_size > 0) {
 			snprintf(out_path, out_size, "%s", next);
@@ -1370,7 +1415,7 @@ bool device_state_advance_auto(char *out_path, size_t out_size) {
 		return false;
 	}
 
-	load_and_play(path);
+	load_and_play_at(path, -1.0, follows_on(current_metadata_file, path));
 
 	if (out_path && out_size > 0) {
 		strncpy(out_path, path, out_size - 1);
@@ -1386,25 +1431,29 @@ bool device_state_advance_auto(char *out_path, size_t out_size) {
 #define READAHEAD_SETTLE_SECS 3.0
 
 void device_state_read_ahead(double position, double total) {
-	// Only where gapless can use it: what it buys is the next track opening
-	// before the queue held at the end of this one runs out.
-	if (!audio_get_gapless() || radio_is_active() || total <= 0.0 || position < READAHEAD_SETTLE_SECS ||
-		total - position > READAHEAD_LEAD_SECS) {
+	if (radio_is_active() || total <= 0.0 || total - position > READAHEAD_LEAD_SECS) {
 		return;
 	}
 	// The same ends device_state_advance_auto() stops at. At the end of the
 	// queue, which record or folder follows (if any) is decided when the track
 	// ends, so there is nothing to read ahead of.
-	if (audiobook_is_playing() && !audiobook_has_next_part()) {
-		return;
-	}
-	if (playlist_at_end() && playlist_get_mode() != PLAYBACK_MODE_REPEAT_ONE) {
-		return;
+	char next[512];
+	bool known = !(audiobook_is_playing() && !audiobook_has_next_part()) &&
+				 !(playlist_at_end() && playlist_get_mode() != PLAYBACK_MODE_REPEAT_ONE) &&
+				 playlist_peek_auto(next, sizeof(next));
+
+	// Asked at every poll, since the queue can still change under the last
+	// seconds. A book that stops at the end of the chapter does not run on.
+	if (config_get_bool("audio", "fade", false)) {
+		bool stops = audiobook_is_playing() && audiobook_stop_at_chapter_end();
+		audio_set_fade_join(fade_joined_in, known && !stops && follows_on(current_metadata_file, next));
 	}
 
-	char next[512];
-	if (!playlist_peek_auto(next, sizeof(next)) || strcmp(next, current_metadata_file) == 0) {
-		return; // nothing next, or this track again, which is already read
+	// Only where gapless can use it: what it buys is the next track opening
+	// before the queue held at the end of this one runs out.
+	if (!known || !audio_get_gapless() || position < READAHEAD_SETTLE_SECS ||
+		strcmp(next, current_metadata_file) == 0) {
+		return; // or this track again, which is already read
 	}
 	// Asked once per track: the poll comes round twice a second.
 	static char asked[512];
@@ -1561,7 +1610,7 @@ audio_status_t device_state_toggle_play_pause(void) {
 			if (interrupted_pos > 0 && strcmp(interrupted_file, current_metadata_file) == 0) {
 				resume = interrupted_pos;
 			}
-			load_and_play_at(current_metadata_file, resume);
+			load_and_play_at(current_metadata_file, resume, false);
 			return AUDIO_STATUS_PLAYING;
 		}
 		return AUDIO_STATUS_STOPPED;

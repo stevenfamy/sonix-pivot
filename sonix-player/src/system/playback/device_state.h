@@ -180,6 +180,8 @@ void device_state_seek(double seconds);
 // poll. In the last seconds of a track, with gapless on, reads the next one
 // off the card ahead of time (readahead.h), so it opens in time to follow on
 // without a gap.
+// Also leaves the fade out of its end when the next one follows it on the same
+// record.
 void device_state_read_ahead(double position, double total);
 
 // Running through the track with a held button, without asking the decoder for
