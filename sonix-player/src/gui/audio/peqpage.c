@@ -194,7 +194,7 @@ static void build_graph(lv_obj_t *parent) {
 	lv_obj_align(graph, LV_ALIGN_TOP_MID, 0, 0);
 	lv_obj_set_clickable(graph, false);
 	lv_obj_set_style_border_width(graph, 0, 0);
-	lv_obj_set_style_radius(graph, 8, 0);
+	lv_obj_set_style_radius(graph, 0, 0);
 	lv_obj_set_style_pad_all(graph, 6, 0);
 	lv_chart_set_type(graph, LV_CHART_TYPE_LINE);
 	lv_chart_set_point_count(graph, GRAPH_POINTS);
@@ -572,7 +572,7 @@ static lv_obj_t *entry_key(lv_obj_t *parent, const char *text, const lv_image_ds
 	lv_obj_set_size(btn, lv_pct(width_pct), lv_pct(18));
 	lv_obj_add_style(btn, &theme_style_card, 0);
 	lv_obj_add_style(btn, &theme_style_card_pressed, LV_STATE_PRESSED);
-	lv_obj_set_style_radius(btn, 14, 0);
+	lv_obj_set_style_radius(btn, 0, 0);
 	lv_obj_set_style_border_width(btn, 0, 0);
 	lv_obj_set_style_shadow_width(btn, 0, 0);
 	lv_obj_add_event_cb(btn, cb, LV_EVENT_CLICKED, (void *)user);
@@ -628,7 +628,7 @@ static void build_entry_layer(gui_config_t *cfg) {
 	lv_obj_set_size(field, cfg->screen_width - 2 * cfg->padding, 84);
 	lv_obj_align(field, LV_ALIGN_TOP_LEFT, cfg->padding, top + 66);
 	lv_obj_add_style(field, &theme_style_card, 0);
-	lv_obj_set_style_radius(field, 12, 0);
+	lv_obj_set_style_radius(field, 0, 0);
 	lv_obj_set_style_border_width(field, 0, 0);
 	lv_obj_set_style_shadow_width(field, 0, 0);
 	lv_obj_set_scrollable(field, false);

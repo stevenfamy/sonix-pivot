@@ -16,6 +16,7 @@
 #include "src/gui/shell/gui.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/shell/keyboard.h"
+#include "src/gui/shell/metrolist.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/switcher.h"
 #include "src/gui/shell/theme.h"
@@ -806,18 +807,7 @@ static void build_pages(gui_config_t *config) {
 
 	// The database download sits in the title's corner.
 	settingsrow_title_corner_slots(settingsrow_page_title(search_screen), config, 1);
-	lv_obj_t *update_btn = lv_btn_create(search_screen);
-	lv_obj_set_size(update_btn, 56, 56);
-	lv_obj_set_style_bg_opa(update_btn, LV_OPA_TRANSP, 0);
-	lv_obj_set_style_border_width(update_btn, 0, 0);
-	lv_obj_set_style_shadow_width(update_btn, 0, 0);
-	lv_obj_set_style_pad_all(update_btn, 0, 0);
-	lv_obj_align(update_btn, LV_ALIGN_TOP_RIGHT, -config->padding, config->padding + config->top_bar_height);
-	lv_obj_add_event_cb(update_btn, update_database, LV_EVENT_CLICKED, NULL);
-	lv_obj_t *update_icon = lv_image_create(update_btn);
-	lv_image_set_src(update_icon, &icon_autoeq_update);
-	lv_obj_add_style(update_icon, &theme_style_icon, 0);
-	lv_obj_center(update_icon);
+	metrolist_button(search_screen, config, 0, &icon_autoeq_update, update_database);
 
 	search_keyboard = keyboard_create(search_screen, config->screen_width, 316, search_field, &icon_search, NULL, search_accept, NULL);
 
@@ -825,11 +815,11 @@ static void build_pages(gui_config_t *config) {
 	search_list = settingsrow_page(results_screen, config, "peq_autoeq_results");
 	results_empty = lv_label_create(results_screen);
 	lv_label_set_text(results_empty, tr("peq_autoeq_no_results"));
+	lv_label_set_long_mode(results_empty, LV_LABEL_LONG_WRAP);
 	lv_obj_add_style(results_empty, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(results_empty, &font_ui_24, 0);
-	lv_obj_set_width(results_empty, config->screen_width - 2 * config->padding);
-	lv_obj_set_style_text_align(results_empty, LV_TEXT_ALIGN_CENTER, 0);
-	lv_obj_align(results_empty, LV_ALIGN_TOP_MID, 0, settingsrow_content_top(config) + 100);
+	lv_obj_set_style_text_font(results_empty, fonts_metro_line(), 0);
+	lv_obj_set_width(results_empty, config->screen_width - 2 * SETTINGSROW_LEFT);
+	lv_obj_set_pos(results_empty, SETTINGSROW_LEFT, settingsrow_content_top(config) + METROLIST_GAP);
 	lv_obj_set_hidden(results_empty, true);
 }
 

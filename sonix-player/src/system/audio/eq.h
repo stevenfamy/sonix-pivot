@@ -27,8 +27,6 @@ void eq_init(void);
 void eq_set_enabled(bool enabled); // saved to config
 bool eq_get_enabled(void);
 
-void eq_set_band(int band, int gain_db); // whole dB, clamped, saved to config
-
 // Tenths of a dB, clamped and rounded to EQ_STEP_TENTHS. The setter does not
 // write the file: eq_save() does, when a finger lifts.
 void eq_set_band_tenths(int band, int tenths);
@@ -38,10 +36,13 @@ void eq_save(void);
 void eq_set_width(int width); // saved to config
 int eq_get_width(void);
 
-// The graphic equaliser's response at each of `count` frequencies in `freqs`
-// (Hz), into `out_tenths` in tenths of a dB, as the engine builds it at
-// `sample_rate`: the curve the page draws.
-void eq_response_curve(const int *freqs, int count, int sample_rate, int *out_tenths);
+// The part one band has in the curve the page draws, as the engine builds it,
+// in thousandths of a dB. The points stand EQ_CURVE_STEPS to the octave, which
+// is the distance between two bands, from half an octave below the first band to
+// half of one above the last. The parts of all ten add up to the curve.
+#define EQ_CURVE_STEPS 16
+#define EQ_CURVE_POINTS (EQ_BANDS * EQ_CURVE_STEPS + 1)
+void eq_band_curve(int band, int16_t out[EQ_CURVE_POINTS]);
 
 // Every band back to 0 dB.
 void eq_reset(void);
@@ -64,6 +65,11 @@ bool eq_preset_load(const char *name);
 bool eq_preset_delete(const char *name);
 typedef bool (*eq_preset_name_cb_t)(const char *name, void *user);
 int eq_preset_for_each(eq_preset_name_cb_t cb, void *user);
+
+// The preset applied, loaded or saved last, until a band or the width is
+// changed: the tag of a ready-made one, or "/" and the name of one of the
+// user's, which cannot have that sign in it. "" for none. [eq] preset.
+const char *eq_preset_current(void);
 
 // The band centre frequencies, for the UI's labels.
 extern const int eq_band_freq[EQ_BANDS];

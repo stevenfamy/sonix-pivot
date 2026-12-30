@@ -272,6 +272,7 @@ static void band_store(int i) {
 
 void eq_init(void) {
 	eq_enabled = (int)config_get_int("eq", "enabled", 0);
+	bool flat = true;
 	for (int i = 0; i < EQ_BANDS; i++) {
 		char key[16];
 		snprintf(key, sizeof(key), "t%d", i);
@@ -281,6 +282,10 @@ void eq_init(void) {
 			t = config_get_int("eq", key, 0) * 10;
 		}
 		band_tenths[i] = band_clamp(t);
+		flat = flat && band_tenths[i] == 0;
+	}
+	if (flat && !config_get("eq", "preset", NULL)) {
+		config_set("eq", "preset", EQ_DEFAULT_PRESETS[0].name); // nothing chosen yet
 	}
 	long width = config_get_int("eq", "width", EQ_WIDTH_NORMAL);
 	eq_width = width >= 0 && width < EQ_WIDTHS ? (int)width : EQ_WIDTH_NORMAL;
@@ -333,11 +338,23 @@ void eq_set_enabled(bool enabled) {
 
 bool eq_get_enabled(void) { return eq_enabled != 0; }
 
+const char *eq_preset_current(void) { return config_get("eq", "preset", ""); }
+
+static void own_preset_current(const char *name) {
+	char mark[128];
+	snprintf(mark, sizeof(mark), "/%s", name);
+	config_set("eq", "preset", mark);
+}
+
 void eq_set_band_tenths(int band, int tenths) {
 	if (band < 0 || band >= EQ_BANDS) {
 		return;
 	}
-	band_tenths[band] = band_clamp(tenths);
+	tenths = band_clamp(tenths);
+	if (tenths != band_tenths[band]) {
+		config_set("eq", "preset", "");
+	}
+	band_tenths[band] = tenths;
 	settings_version++;
 	band_store(band);
 }
@@ -346,14 +363,12 @@ int eq_get_band_tenths(int band) { return (band >= 0 && band < EQ_BANDS) ? band_
 
 void eq_save(void) { config_save(); }
 
-void eq_set_band(int band, int gain_db) {
-	eq_set_band_tenths(band, gain_db * 10);
-	config_save();
-}
-
 void eq_set_width(int width) {
 	if (width < 0 || width >= EQ_WIDTHS) {
 		return;
+	}
+	if (width != eq_width) {
+		config_set("eq", "preset", "");
 	}
 	eq_width = width;
 	settings_version++;
@@ -428,8 +443,10 @@ void eq_apply_preset(const eq_preset_t *preset) {
 		return;
 	}
 	for (int i = 0; i < EQ_BANDS; i++) {
-		eq_set_band(i, preset->gain_db[i]);
+		eq_set_band_tenths(i, preset->gain_db[i] * 10);
 	}
+	config_set("eq", "preset", preset->name);
+	config_save();
 }
 
 void eq_presets_set_dir(const char *sd_root) {
@@ -526,6 +543,8 @@ bool eq_preset_save(const char *name) {
 	}
 	fprintf(f, "w=%d\n", eq_width);
 	fclose(f);
+	own_preset_current(name);
+	config_save();
 	return true;
 }
 
@@ -549,6 +568,7 @@ bool eq_preset_load(const char *name) {
 		eq_width = width;
 		config_set_int("eq", "width", width);
 	}
+	own_preset_current(name);
 	settings_version++;
 	config_save();
 	return true;
@@ -560,7 +580,15 @@ bool eq_preset_delete(const char *name) {
 	}
 	char path[700];
 	snprintf(path, sizeof(path), "%s/%s.ini", eq_preset_dir, name);
-	return remove(path) == 0;
+	if (remove(path) != 0) {
+		return false;
+	}
+	const char *current = eq_preset_current();
+	if (current[0] == '/' && strcasecmp(current + 1, name) == 0) {
+		config_set("eq", "preset", "");
+		config_save();
+	}
+	return true;
 }
 
 int eq_preset_for_each(eq_preset_name_cb_t cb, void *user) {
@@ -591,11 +619,8 @@ int eq_preset_for_each(eq_preset_name_cb_t cb, void *user) {
 	return count;
 }
 
-void eq_reset(void) {
-	for (int i = 0; i < EQ_BANDS; i++) {
-		eq_set_band(i, 0);
-	}
-}
+// The first ready-made one is the flat one.
+void eq_reset(void) { eq_apply_preset(&EQ_DEFAULT_PRESETS[0]); }
 
 // ---------------------------------------------------------------------------
 // PEQ: what the UI touches
@@ -1505,18 +1530,22 @@ static double biquad_gain_db_at(const biquad_t *f, double w) {
 	return 10.0 * log10(ratio);
 }
 
-// The graphic equaliser's ten filters at `rate`, for measuring its curve:
-// `live[i]` false for a band at 0 dB, which adds nothing. False when the rate
-// is unusable.
+// One of the graphic equaliser's filters at `rate`, for measuring its curve.
+// False for a band at 0 dB, which adds nothing.
+static bool graphic_filter(biquad_t *f, int band, int rate) {
+	int tenths = band_tenths[band];
+	memset(f, 0, sizeof(*f));
+	return tenths != 0 &&
+		   biquad_set_coeffs(f, F_PEAK, eq_band_freq[band], (double)tenths / 10.0, EQ_WIDTH_Q[eq_width], rate);
+}
+
+// All ten. False when the rate is unusable.
 static bool graphic_filters(biquad_t f[EQ_BANDS], bool live[EQ_BANDS], int rate) {
 	if (rate <= 0) {
 		return false;
 	}
 	for (int i = 0; i < EQ_BANDS; i++) {
-		int tenths = band_tenths[i];
-		memset(&f[i], 0, sizeof(f[i]));
-		live[i] = tenths != 0 &&
-				  biquad_set_coeffs(&f[i], F_PEAK, eq_band_freq[i], (double)tenths / 10.0, EQ_WIDTH_Q[eq_width], rate);
+		live[i] = graphic_filter(&f[i], i, rate);
 	}
 	return true;
 }
@@ -1554,13 +1583,29 @@ static double graphic_peak_db(int rate) {
 	return peak;
 }
 
-void eq_response_curve(const int *freqs, int count, int sample_rate, int *out_tenths) {
-	biquad_t f[EQ_BANDS];
-	bool live[EQ_BANDS];
-	bool ok = graphic_filters(f, live, sample_rate);
-	for (int i = 0; i < count; i++) {
-		double db = ok ? graphic_db_at(f, live, (double)freqs[i], sample_rate) : 0.0;
-		out_tenths[i] = (int)(db >= 0 ? db * 10.0 + 0.5 : db * 10.0 - 0.5);
+// The curve as a 96 kHz stream has it. Nearer the rates of CD and 48 kHz the
+// top band is squeezed against half the rate and the curve drops to 0 dB past
+// 20 kHz, which nobody hears and which would only look like a fault.
+#define CURVE_RATE 96000
+// The first band's centre as the octave scale has it (eq_band_freq rounds it).
+#define CURVE_FIRST_CENTRE 31.25
+
+void eq_band_curve(int band, int16_t out[EQ_CURVE_POINTS]) {
+	// The page asks for one at every step of a drag: what depends on the
+	// frequencies alone is worked out once.
+	static double cos1[EQ_CURVE_POINTS], sin1[EQ_CURVE_POINTS];
+	if (sin1[0] == 0.0) {
+		for (int i = 0; i < EQ_CURVE_POINTS; i++) {
+			double w = 2.0 * M_PI / CURVE_RATE * CURVE_FIRST_CENTRE * pow(2.0, (double)i / EQ_CURVE_STEPS - 0.5);
+			cos1[i] = cos(w);
+			sin1[i] = sin(w);
+		}
+	}
+	biquad_t f;
+	bool live = graphic_filter(&f, band, CURVE_RATE);
+	for (int i = 0; i < EQ_CURVE_POINTS; i++) {
+		double c = cos1[i], s = sin1[i];
+		out[i] = live ? (int16_t)lround(10000.0 * log10(biquad_power_ratio_at(&f, c, s, 2.0 * c * c - 1.0, 2.0 * s * c))) : 0;
 	}
 }
 

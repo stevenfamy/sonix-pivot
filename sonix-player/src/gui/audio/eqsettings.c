@@ -8,6 +8,7 @@
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/shell/keyboard.h"
+#include "src/gui/shell/metrolist.h"
 #include "src/gui/shell/popover.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/switcher.h"
@@ -99,7 +100,6 @@ static void menu_delete_action(void *user) {
 }
 
 static void preset_menu_cb(lv_event_t *e) {
-	lv_event_stop_bubbling(e);
 	const char *name = lv_event_get_user_data(e);
 	if (!name) {
 		return;
@@ -121,45 +121,16 @@ static bool add_preset_row(const char *name, void *user) {
 		return true;
 	}
 
-	lv_obj_t *row = lv_btn_create(list_container);
-	settingsrow_plain(row);
-	lv_obj_set_size(row, lv_pct(100), 84);
-	lv_obj_set_style_pad_column(row, 14, 0);
-	lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
-	lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-	lv_obj_add_event_cb(row, preset_clicked_cb, LV_EVENT_CLICKED, owned);
+	lv_obj_t *row = metrolist_row(list_container, 84, preset_clicked_cb, owned);
+	lv_obj_set_hidden(row, false);
 	lv_obj_add_event_cb(row, preset_row_delete_cb, LV_EVENT_DELETE, owned);
 
-	lv_obj_t *icon = lv_image_create(row);
-	lv_image_set_src(icon, &icon_equalizer);
-	lv_obj_add_style(icon, &theme_style_icon, 0);
-	lv_obj_set_style_image_recolor_opa(icon, LV_OPA_COVER, 0);
-
 	lv_obj_t *label = lv_label_create(row);
-	lv_label_set_text(label, name);
 	lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
 	lv_obj_set_flex_grow(label, 1);
-	lv_obj_add_style(label, &theme_style_text, 0);
-	lv_obj_set_style_text_font(label, fonts_metro_line(), 0);
-	// Two lines at most, the second ending in an ellipsis.
-	lv_obj_set_style_max_height(label,
-								2 * lv_font_get_line_height(fonts_metro_line()) +
-									lv_obj_get_style_text_line_space(label, LV_PART_MAIN),
-								0);
-
-	lv_obj_t *menu_btn = lv_btn_create(row);
-	lv_obj_set_size(menu_btn, 44, 44);
-	lv_obj_set_style_bg_opa(menu_btn, LV_OPA_TRANSP, 0);
-	lv_obj_set_style_border_width(menu_btn, 0, 0);
-	lv_obj_set_style_shadow_width(menu_btn, 0, 0);
-	lv_obj_set_style_pad_all(menu_btn, 0, 0);
-	lv_obj_add_event_cb(menu_btn, preset_menu_cb, LV_EVENT_CLICKED, owned);
-
-	lv_obj_t *dots = lv_image_create(menu_btn);
-	lv_image_set_src(dots, &icon_ellipsis_vertical);
-	lv_obj_add_style(dots, &theme_style_icon, 0);
-	lv_obj_set_style_image_recolor_opa(dots, LV_OPA_COVER, 0);
-	lv_obj_center(dots);
+	lv_obj_t *menu = metrolist_row_menu(row, preset_menu_cb, owned);
+	metrolist_name(label, name,
+				   (int)config->screen_width - 2 * SETTINGSROW_LEFT - METROLIST_GAP - lv_obj_get_style_width(menu, 0), 2);
 
 	return true;
 }
@@ -268,25 +239,8 @@ static void build_name_dialog(gui_config_t *cfg) {
 	lv_obj_set_scrollable(name_layer, false);
 	lv_obj_set_hidden(name_layer, true);
 
-	lv_obj_t *heading = lv_label_create(name_layer);
-	settingsrow_set_name(heading, "preset_name");
-	lv_obj_add_style(heading, &theme_style_text, 0);
-	lv_obj_set_style_text_font(heading, fonts_metro_row(), 0);
-	lv_obj_align(heading, LV_ALIGN_TOP_LEFT, cfg->padding, cfg->padding + cfg->top_bar_height + 10);
-
-	lv_obj_t *cancel = lv_btn_create(name_layer);
-	lv_obj_set_size(cancel, 56, 56);
-	lv_obj_align(cancel, LV_ALIGN_TOP_RIGHT, -cfg->padding, cfg->padding + cfg->top_bar_height);
-	lv_obj_set_style_bg_opa(cancel, LV_OPA_TRANSP, 0);
-	lv_obj_set_style_border_width(cancel, 0, 0);
-	lv_obj_set_style_shadow_width(cancel, 0, 0);
-	lv_obj_set_style_pad_all(cancel, 0, 0);
-	lv_obj_add_event_cb(cancel, name_cancel_cb, LV_EVENT_CLICKED, NULL);
-
-	lv_obj_t *cancel_icon = lv_image_create(cancel);
-	lv_image_set_src(cancel_icon, &icon_close);
-	lv_obj_add_style(cancel_icon, &theme_style_icon, 0);
-	lv_obj_center(cancel_icon);
+	settingsrow_title(name_layer, cfg, "preset_name");
+	metrolist_button(name_layer, cfg, 0, &icon_close, name_cancel_cb);
 
 	name_field = lv_textarea_create(name_layer);
 	lv_textarea_set_one_line(name_field, true);
