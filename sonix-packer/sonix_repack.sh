@@ -38,9 +38,9 @@ cat "$OTA"/rootfs.squashfs.* > "$W/old.squashfs"
 unsquashfs -q -d "$W/root" "$W/old.squashfs" > /dev/null
 [ -x "$W/root/usr/bin/sonix_player" ] || { echo "$SRC is not a Sonix image" >&2; exit 1; }
 [ -f "$W/root/module_driver/x1600_hiby_r1_sound_card.sh" ] || { echo "$SRC is not for a HiBy R1: refusing" >&2; exit 1; }
-# Everything below writes through these paths: a symlink in an image would
-# send the writes outside the work folder.
-for p in usr usr/bin usr/resource usr/resource/sonix usr/bin/sonix_player usr/bin/sonix_launch; do
+# Everything below writes or deletes through these paths: a symlink in an image would
+# send it outside the work folder.
+for p in etc usr usr/bin usr/lib usr/share usr/resource usr/resource/sonix usr/bin/sonix_player usr/bin/sonix_launch; do
 	[ ! -L "$W/root/$p" ] || { echo "$SRC has a symlink at $p: refusing" >&2; exit 1; }
 done
 
