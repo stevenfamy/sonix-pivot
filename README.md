@@ -39,8 +39,10 @@ Qobuz, iPod mode, the other themes and all visualisers but one
   modelled on it. No code was taken from it.
 - **Fonts**: **[Selawik](https://github.com/microsoft/Selawik)** by Microsoft for
   the Metro look, and [Caveat](https://github.com/googlefonts/caveat) for the
-  cassette's label, both under the SIL Open Font License 1.1 (`selawik-OFL.txt`,
-  `caveat-OFL.txt`). Many of the icons are from [Lucide](https://lucide.dev).
+  cassette's label, and
+  [Zen Kaku Gothic New](https://github.com/googlefonts/zen-kakugothic) for Japanese,
+  all under the SIL Open Font License 1.1 (the `-OFL.txt` files beside the fonts).
+  Many of the icons are from [Lucide](https://lucide.dev).
 - **Game Boy**: [Gearboy](https://github.com/drhelius/Gearboy) by Ignacio Sánchez.
 - **What comes from the internet**: artist photos from
   [Deezer](https://www.deezer.com) and [TheAudioDB](https://www.theaudiodb.com), artists'

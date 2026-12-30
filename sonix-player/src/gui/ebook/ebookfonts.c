@@ -28,7 +28,7 @@ static const char *const FACE_FILES[FACE_COUNT] = {
 	"Bookerly-BoldItalic.ttf",
 };
 
-// Rodin has no italic: the slanted styles come back as missing and fall back
+// Zen Kaku Gothic has no italic: the slanted styles come back as missing and fall back
 // to the upright ones.
 static const char *const JAPANESE_FILES[FACE_COUNT] = {
 	"japanese.otf",
@@ -64,11 +64,10 @@ static lv_font_t *open_face(face_t which, int size) {
 	// neither the publisher's italic nor the designer's.
 	lv_font_t *font = lv_freetype_font_create(path, LV_FREETYPE_FONT_RENDER_MODE_BITMAP, (uint32_t)size,
 											  LV_FREETYPE_FONT_STYLE_NORMAL);
-	// Rodin's line is two ems tall -- its hhea line gap is a whole em -- which
-	// sets a book double-spaced. A line of one and a half ems, the em box (0.12
-	// below the baseline to 0.88 above) in the middle of it, is how Japanese
-	// prose is usually leaded; the spacing setting adds to it as it does to
-	// Bookerly's.
+	// A line of one and a half ems, the em box (0.12 below the baseline to 0.88
+	// above) in the middle of it, is how Japanese prose is usually leaded,
+	// whatever the face says of itself; the spacing setting adds to it as it does
+	// to Bookerly's.
 	if (font && face_files == JAPANESE_FILES) {
 		font->line_height = size * 3 / 2;
 		font->base_line = size * 37 / 100;

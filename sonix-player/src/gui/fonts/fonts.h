@@ -18,13 +18,13 @@
 //                 matched to MiSans
 //   thai.otf      MiSans Thai
 //   arabic.otf    MiSans Arabic
-//   japanese.otf  FOT-Rodin, for kana, kanji and CJK punctuation when the
+//   japanese.otf  Zen Kaku Gothic New, for kana, kanji and CJK punctuation when the
 //                 interface is in Japanese
 //
 // The last four each have a -bold file for the bold sizes, optional like
 // bold.otf. fonts_init() opens them once and builds one fallback chain per
 // size: default answers first, Korean, Thai and Arabic fill in what it lacks.
-// In Japanese, Rodin answers the CJK letters ahead of default (see fonts.c).
+// In Japanese, Zen Kaku Gothic answers the CJK letters ahead of default (see fonts.c).
 // FreeType maps the files -- nothing is decoded up front -- and rendered
 // glyphs live in the shared FTC cache (LV_FREETYPE_CACHE_FT_GLYPH_CNT), so
 // memory stays flat no matter how much text is on screen.
