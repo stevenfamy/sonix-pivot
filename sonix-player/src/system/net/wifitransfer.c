@@ -5,7 +5,9 @@
 #include <dirent.h>
 #include <errno.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <limits.h>
 #include <sys/mount.h>
@@ -17,6 +19,7 @@
 
 #include "src/system/net/mdns.h"
 #include "src/system/device/system.h"
+#include "src/system/device/usb.h"
 #include "src/system/net/webpage.h"
 #include "src/system/net/wifi.h"
 #include "src/system/core/lang.h"
@@ -91,7 +94,9 @@ static int run(const char *path, char *const argv[]) {
 	return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 }
 
-static bool process_running(const char *name) {
+// Whether a process has one of these names, each of which is also sent `sig`
+// unless that is 0. The list ends with NULL.
+static bool signal_processes(const char *const *names, int sig) {
 	DIR *proc = opendir("/proc");
 	if (!proc) {
 		return false;
@@ -100,23 +105,31 @@ static bool process_running(const char *name) {
 	bool found = false;
 	struct dirent *de;
 
-	while (!found && (de = readdir(proc)) != NULL) {
+	while ((!found || sig) && (de = readdir(proc)) != NULL) {
 		if (de->d_name[0] < '0' || de->d_name[0] > '9') {
 			continue; // not a pid
 		}
 
 		char path[320];
-		snprintf(path, sizeof(path), "/proc/%s/comm", de->d_name);
+		snprintf(path, sizeof(path), "/proc/%s/stat", de->d_name);
 
 		FILE *f = fopen(path, "r");
 		if (!f) {
 			continue;
 		}
 
-		char comm[64] = "";
-		if (fgets(comm, sizeof(comm), f)) {
-			comm[strcspn(comm, "\r\n")] = '\0';
-			found = (strcmp(comm, name) == 0);
+		// "pid (name) state ...". One that has ended and only waits to be
+		// collected keeps its name, and is not running.
+		char comm[64] = "", run_state = 'Z';
+		if (fscanf(f, "%*d (%63[^)]) %c", comm, &run_state) == 2 && run_state != 'Z') {
+			for (int i = 0; names[i]; i++) {
+				if (strcmp(comm, names[i]) == 0) {
+					found = true;
+					if (sig) {
+						kill((pid_t)atoi(de->d_name), sig);
+					}
+				}
+			}
 		}
 		fclose(f);
 	}
@@ -124,6 +137,17 @@ static bool process_running(const char *name) {
 	closedir(proc);
 	return found;
 }
+
+static bool process_running(const char *name) { return signal_processes((const char *const[]){name, NULL}, 0); }
+
+// The programs of the page that work on the card. Each lives for as long as its
+// one request does, whatever `mv` or `rm` it runs included. Under both names: the
+// page asks for `upload`, a link to upload.cgi, and with nosymlinkcheck (see
+// write_config) thttpd runs the link under the link's own name.
+static const char *const card_programs[] = {"upload",	  "download",	"create",	"move",		"delete",	"upload.cgi",
+											"download.cgi", "create.cgi", "move.cgi", "delete.cgi", NULL};
+
+bool wifitransfer_working(void) { return signal_processes(card_programs, 0); }
 
 static bool exists(const char *path) { return access(path, F_OK) == 0; }
 
@@ -673,11 +697,25 @@ static void stop_server(void) {
 		}
 	}
 
-	// After the programs that were reading through it, not before.
+	// cgic_disable knows them by their .cgi names only. Just these two: the others
+	// have an `mv` or `rm` do the work, which would go on without them and unseen.
+	signal_processes((const char *const[]){"upload", "download", NULL}, SIGTERM);
+
+	// After the programs that were reading through it, not before: they were only
+	// asked to end, and one in the middle of a write takes a moment.
+	for (int i = 0; i < 20 && wifitransfer_working(); i++) {
+		usleep(100 * 1000);
+	}
 	unbind_card();
 }
 
 static bool start_server(void) {
+	// Not while a computer has the card: the page would show, and fill, the empty
+	// folder the card is mounted on. The watchdog comes back to it.
+	if (usb_storage_active()) {
+		return false;
+	}
+
 	bind_card();
 
 	if (process_running("thttpd")) {
@@ -835,10 +873,23 @@ void wifitransfer_address(char *out, int size) {
 }
 
 void wifitransfer_watchdog(void) {
-	if (!g_enabled || !wifitransfer_available() || process_running("thttpd")) {
+	if (!g_enabled || !wifitransfer_available() || process_running("thttpd") || usb_storage_active()) {
 		return;
 	}
 
-	printf("wifitransfer: the server went away; starting it again\n");
+	printf("wifitransfer: the server is not up; starting it again\n");
 	wifitransfer_set_enabled(true);
+}
+
+// The bind mount is the reason this exists. Unmounting the card where the player
+// has it leaves it mounted under the programs' name, so the player would go on
+// writing to a card the computer is writing to as well.
+void wifitransfer_let_go(void) {
+	pthread_mutex_lock(&lock);
+	if (g_card_bound || process_running("thttpd")) {
+		printf("wifitransfer: the card is going to a computer; stopping the server\n");
+		stop_server();
+		running_cache_generation++;
+	}
+	pthread_mutex_unlock(&lock);
 }

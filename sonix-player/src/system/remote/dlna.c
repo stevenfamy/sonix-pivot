@@ -21,6 +21,7 @@
 #include "src/system/decode/growfile.h"
 #include "src/system/net/http.h"
 #include "src/system/device/sysserver.h"
+#include "src/system/device/usb.h"
 #include "src/system/core/utils.h"
 #include "src/system/core/lang.h"
 
@@ -63,6 +64,10 @@
 static pthread_mutex_t state_lock = PTHREAD_MUTEX_INITIALIZER;
 static dlna_state_t state;
 static unsigned state_serial;
+
+// A counter, not a flag: an abandoned download keeps running until it notices,
+// and its exit must not clear the indicator for the one just started.
+static int fetching_count;
 
 // The path DLNA is playing, as reported by the UI. Empty when playback belongs
 // to someone else.
@@ -112,6 +117,13 @@ void dlna_get_state(dlna_state_t *out) {
 	pthread_mutex_lock(&state_lock);
 	*out = state;
 	pthread_mutex_unlock(&state_lock);
+}
+
+bool dlna_fetching(void) {
+	pthread_mutex_lock(&state_lock);
+	bool on = fetching_count > 0;
+	pthread_mutex_unlock(&state_lock);
+	return on;
 }
 
 unsigned dlna_serial(void) {
@@ -408,7 +420,7 @@ static unsigned generation_now(void) {
 
 // Cuts off the running download, if any: the reader on that socket returns at
 // once instead of sitting there until the timeout expires.
-static void fetch_abandon(void) {
+void dlna_fetch_abandon(void) {
 	pthread_mutex_lock(&fetch_lock);
 	fetch_generation++;
 	if (fetch_fd >= 0) {
@@ -578,10 +590,6 @@ static void prune_cache(const char *keep) {
 	closedir(d);
 }
 
-// A counter, not a flag: an abandoned download keeps running until it notices,
-// and its exit must not clear the indicator for the one just started.
-static int fetching_count;
-
 static void set_fetching(bool on) {
 	pthread_mutex_lock(&state_lock);
 	fetching_count += on ? 1 : -1;
@@ -606,7 +614,7 @@ static void push_play(const fetch_job_t *job) {
 	snprintf(cmd.path, sizeof(cmd.path), "%s", job->path);
 
 	// The lock is held across queue_push, not just for the comparison:
-	// fetch_abandon() bumps the generation and clears the queue under the same
+	// dlna_fetch_abandon() bumps the generation and clears the queue under the same
 	// lock, so either this command lands first (and the clear takes it away) or
 	// it never lands. There is nothing in between.
 	pthread_mutex_lock(&fetch_lock);
@@ -628,6 +636,13 @@ static void *fetch_thread(void *arg) {
 	bool ok = false;
 
 	set_fetching(true);
+
+	// After saying so: the USB export raises its flag first and then waits for
+	// the fetches to end, so one of the two always sees the other.
+	if (usb_storage_active()) {
+		set_error(tr("usb_storage_shared"));
+		goto done_label;
+	}
 
 	if (!http_stream_open(&stream, job->url, FETCH_TIMEOUT_SECS)) {
 		const char *why = http_last_error();
@@ -914,7 +929,7 @@ static void handle(int fd, const char *cmd) {
 		}
 
 		// A new URL cancels the running download and the commands it queued.
-		fetch_abandon();
+		dlna_fetch_abandon();
 
 		fetch_job_t *job = calloc(1, sizeof(*job));
 		if (!job) {
@@ -946,7 +961,7 @@ static void handle(int fd, const char *cmd) {
 	}
 
 	if (strcmp(cmd, "stop") == 0) {
-		fetch_abandon();
+		dlna_fetch_abandon();
 		dlna_command_t c = {.kind = DLNA_CMD_STOP};
 		queue_push(&c);
 		return;
@@ -1162,7 +1177,7 @@ static void service_stop(void) {
 		pthread_mutex_unlock(&ctl_lock);
 	}
 
-	fetch_abandon();
+	dlna_fetch_abandon();
 	server_stopping = true;
 
 	if (server_live) {
@@ -1184,7 +1199,7 @@ static void service_stop(void) {
 	// and may still be between "there is enough" and its queue_push. This
 	// bumps the generation and clears together, so what comes later never
 	// lands.
-	fetch_abandon();
+	dlna_fetch_abandon();
 
 	pthread_mutex_lock(&state_lock);
 	memset(&state, 0, sizeof(state));

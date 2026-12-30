@@ -1,6 +1,7 @@
 #include "usb.h"
 
 #include "src/system/device/adb.h"
+#include "src/system/device/ota.h"
 #include "src/system/device/power.h"
 #include "src/system/device/sysinfo.h"
 
@@ -17,7 +18,12 @@
 #include "src/system/library/audiobookdb.h"
 #include "src/system/library/filetree.h"
 #include "src/system/library/library.h"
+#include "src/system/net/wifitransfer.h"
+#include "src/system/remote/dlna.h"
+#include "src/system/streaming/podcastdl.h"
+#include "src/system/streaming/podcaststate.h"
 #include "src/system/streaming/radio.h"
+#include "src/system/streaming/streamturn.h"
 #include "src/system/core/logging.h"
 #include "src/system/bluetooth/btlog.h"
 #include "src/system/device/sysserver.h"
@@ -58,6 +64,7 @@ static const char *const VBUS_CANDIDATES[] = {
 // the check is two sysfs reads.
 #define POLL_SECONDS 1
 #define POLL_SECONDS_STANDBY 4
+#define SETTLE_POLLS 4
 
 static char sd_device[128];
 static char sd_mount[256];
@@ -125,6 +132,11 @@ bool usb_storage_active(void) { return storage_active; }
 static void popup_connected_cb(void *unused) {
 	(void)unused;
 	gui_notify_popup("usb_storage_shared");
+}
+
+static void popup_waiting_cb(void *unused) {
+	(void)unused;
+	gui_notify_popup("usb_storage_waiting");
 }
 
 static void popup_disconnected_cb(void *unused) {
@@ -682,6 +694,41 @@ static bool host_ejected(void) {
 	return ejected;
 }
 
+// Whether the player is saving something the computer has to wait for: a job of
+// the file manager's, an episode or a firmware being downloaded, a file coming in
+// over the Wi-Fi transfer. The unmount below would only hide the card from it,
+// and it would write on beside the computer.
+static bool card_in_use(void) {
+	return filetree_busy() || podcastdl_busy() || ota_busy() || wifitransfer_working();
+}
+
+// What only feeds playback is not waited for, since playback stops anyway: an
+// episode or a DLNA track being streamed is cut off. False when one does not let
+// go in time, stuck in a connection being opened.
+static bool streams_let_go(void) {
+	streamturn_abandon_all();
+	dlna_fetch_abandon();
+	for (int i = 0; i < 100 && !dac_owns_usb && (streamturn_busy() || dlna_fetching()); i++) {
+		usleep(100 * 1000);
+	}
+	return !streamturn_busy() && !dlna_fetching();
+}
+
+// Opens again what the export closed on the card.
+static void card_files_reopen(void) {
+	char db_path[512];
+	snprintf(db_path, sizeof(db_path), "%s/.local/library.db", sd_mount);
+	library_open(db_path);
+	snprintf(db_path, sizeof(db_path), "%s/.local/audiobooks.db", sd_mount);
+	audiobookdb_open(db_path);
+	if (mount_still_up()) {
+		radio_store_open(sd_mount);
+		podcaststate_set_root(sd_mount);
+	}
+	logging_resume_after_usb();
+	btlog_card_attach(sd_mount);
+}
+
 // Hands the card to the host. Ordering is what the stock player does: stop
 // touching the filesystem, unmount, then export the raw device.
 static void storage_export(void) {
@@ -700,9 +747,9 @@ static void storage_export(void) {
 	// snapshot of the filesystem.
 	storage_active = true;
 
-	// Looked at again now that the flag is up: the file manager raises its own
-	// first and then looks at this one, so one of the two always gives way.
-	if (filetree_busy()) {
+	// Looked at again now that the flag is up: each of them raises its own first
+	// and then looks at this one, so one of the two always gives way.
+	if (card_in_use()) {
 		storage_active = false;
 		return;
 	}
@@ -715,6 +762,20 @@ static void storage_export(void) {
 	// of play would otherwise read as "the track ended, start it again".
 	device_state_note_storage_gone();
 	audio_stop();
+	// That can take seconds, in which DAC mode may have taken the controller or a
+	// file started coming in over Wi-Fi. Nothing is closed yet, so it is only put
+	// off; the watcher comes back to it.
+	if (!streams_let_go() || dac_owns_usb || card_in_use()) {
+		fprintf(stderr, "usb: the card is still in use; trying again\n");
+		storage_active = false;
+		return;
+	}
+	if (audio_get_status() != AUDIO_STATUS_STOPPED) { // play was pressed meanwhile
+		device_state_note_storage_gone();
+		audio_stop();
+	}
+	wifitransfer_let_go();
+	podcaststate_set_root(NULL);
 	library_close();
 	cover_set_cache_dir(NULL);
 	audiobookdb_close();
@@ -749,6 +810,11 @@ static void storage_export(void) {
 	}
 	if (dac_owns_usb) {
 		fprintf(stderr, "usb: DAC mode took the controller; export abandoned\n");
+		// Never unmounted, so the supervisor will see nothing to put back.
+		if (mount_still_up()) {
+			card_files_reopen();
+			cover_set_cache_dir(sd_mount);
+		}
 		storage_active = false; // the supervisor is wanted again
 		return;
 	}
@@ -856,14 +922,7 @@ static void storage_restore(void) {
 	fprintf(stderr, "usb: card remounted on %s: %s\n", sd_mount, mount_still_up() ? "yes" : "NO");
 
 	// The databases and the log live on the card that just came back.
-	char db_path[512];
-	snprintf(db_path, sizeof(db_path), "%s/.local/library.db", sd_mount);
-	library_open(db_path);
-	snprintf(db_path, sizeof(db_path), "%s/.local/audiobooks.db", sd_mount);
-	audiobookdb_open(db_path);
-	if (mount_still_up()) radio_store_open(sd_mount);
-	logging_resume_after_usb();
-	btlog_card_attach(sd_mount);
+	card_files_reopen();
 
 	storage_active = false;
 
@@ -918,6 +977,9 @@ static void *usb_thread(void *arg) {
 	// The gadget is unbound from the controller while the device sits in
 	// standby with no cable (see below).
 	bool parked = false;
+
+	// How many more looks must find the card free before it goes to the host.
+	int settle = 0;
 
 	unsigned seen_owner = __atomic_load_n(&owner_serial, __ATOMIC_SEQ_CST);
 
@@ -977,6 +1039,7 @@ static void *usb_thread(void *arg) {
 				exported = false;
 			}
 			await_unplug = false;
+			settle = 0;
 
 			// No cable, panel dark: take the gadget off the controller. A
 			// bound gadget keeps the USB PHY and the OTG block clocked --
@@ -1068,9 +1131,16 @@ static void *usb_thread(void *arg) {
 			continue;
 		}
 
-		// A file being copied or moved ends first: the unmount below would only
-		// hide the card from it, and it would write on beside the computer.
-		if (filetree_busy()) {
+		// What is being saved ends first. And a few looks more after that: files
+		// sent over Wi-Fi come one by one, with a gap between them.
+		if (card_in_use()) {
+			if (settle == 0 && !suppress_popups) {
+				gui_post(popup_waiting_cb, NULL);
+			}
+			settle = SETTLE_POLLS;
+			continue;
+		}
+		if (settle > 0 && --settle > 0) {
 			continue;
 		}
 

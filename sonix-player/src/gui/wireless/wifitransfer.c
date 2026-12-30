@@ -22,6 +22,7 @@
 #include "src/system/net/wifi.h"
 #include "src/system/device/led.h"
 #include "src/system/device/system.h"
+#include "src/system/device/usb.h"
 #include "src/system/net/wifitransfer.h"
 #include "src/system/streaming/radio.h"
 #include "src/system/streaming/streamturn.h"
@@ -184,7 +185,7 @@ static void refresh(void) {
 	// also copies the web page into the writable partition. Until thttpd is
 	// actually listening there is no point printing an address for it.
 	if (!wifitransfer_running()) {
-		set_text(status_label, tr("turning_on"));
+		set_text(status_label, tr(usb_storage_active() ? "usb_storage_shared" : "turning_on"));
 		hide(url_label);
 		hide(addr_label);
 		hide(warn1_label);

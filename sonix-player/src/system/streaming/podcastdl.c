@@ -11,6 +11,7 @@
 #include <unistd.h>
 
 #include "src/system/device/system.h"
+#include "src/system/device/usb.h"
 #include "src/system/net/http.h"
 #include "src/system/core/utils.h"
 #include "src/system/streaming/podcaststate.h"
@@ -321,7 +322,7 @@ bool podcastdl_start(const podcast_episode_t *episode, const char *feed_title, c
 	pthread_mutex_lock(&lock);
 	bool busy = state == PODCASTDL_RUNNING;
 	pthread_mutex_unlock(&lock);
-	if (busy) {
+	if (busy || usb_storage_active()) {
 		return false;
 	}
 
@@ -361,6 +362,14 @@ bool podcastdl_start(const podcast_episode_t *episode, const char *feed_title, c
 	bytes_total = 0;
 	cancel_asked = false;
 	pthread_mutex_unlock(&lock);
+
+	// Again now that this counts as running: the USB export raises its flag first
+	// and then looks for a download, so one of the two always gives way.
+	if (usb_storage_active()) {
+		free(job);
+		set_state(PODCASTDL_FAILED);
+		return false;
+	}
 
 	pthread_t thread;
 	pthread_attr_t attr;

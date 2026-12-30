@@ -12,6 +12,7 @@
 
 #include "src/system/decode/growfile.h"
 #include "src/system/net/http.h"
+#include "src/system/device/usb.h"
 #include "src/system/streaming/podcastdl.h"
 #include "src/system/streaming/streamturn.h"
 
@@ -832,6 +833,15 @@ bool podcastcache_start(long long episode_id, const char *url, const char *mime,
 	// played -- the opposite of what is wanted. Abandoning belongs to whoever
 	// received a user command, which is the page: see streamturn_abandon_all().
 	busy_acquire();
+
+	// Asked with the turn in hand: the USB export raises its flag first and then
+	// waits for the turn to come free, so one of the two always sees the other.
+	if (usb_storage_active()) {
+		set_error(tr("usb_storage_shared"));
+		busy_release();
+		free(d);
+		return false;
+	}
 
 	// The generation is taken AFTER the wait: a value read before it would be
 	// stale by the time the turn arrives, and an episode change that happened

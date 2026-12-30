@@ -83,6 +83,13 @@ typedef struct {
 // The current state. Safe to call from the UI thread: copied under the lock.
 void dlna_get_state(dlna_state_t *out);
 
+// Whether a track is still being written to the card, an abandoned one that has
+// not noticed yet included.
+bool dlna_fetching(void);
+
+// Cuts off the track being fetched, if any.
+void dlna_fetch_abandon(void);
+
 // Bumped on every change, so a page repaints when there is something new
 // instead of on every tick.
 unsigned dlna_serial(void);

@@ -1,6 +1,8 @@
 #ifndef STREAMTURN_H
 #define STREAMTURN_H
 
+#include <stdbool.h>
+
 // The download turn: one download at a time, across all services.
 //
 // Prefetch calls the start path for upcoming tracks, and that returns as soon
@@ -23,6 +25,9 @@ void streamturn_release(void);
 // Waits until nothing is downloading, without taking the turn. For work that
 // should only run ahead when it disturbs nobody.
 void streamturn_wait_idle(void);
+
+// Whether something is downloading right now.
+bool streamturn_busy(void);
 
 // ---------------------------------------------------------------------------
 // Abandoning every download, whoever owns it

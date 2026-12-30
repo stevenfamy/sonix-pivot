@@ -33,6 +33,7 @@
 // SQLite is vendored: this header, not the system's.
 #include "src/system/db/sqlite3.h"
 #include "src/system/device/sysinfo.h"
+#include "src/system/device/usb.h"
 #include "src/system/core/utils.h"
 #include "src/system/net/wifi.h"
 
@@ -1671,7 +1672,7 @@ static sqlite3 *thumbs_open(void) {
 	pthread_mutex_lock(&lock);
 	snprintf(path, sizeof(path), "%s", thumbs_path);
 	pthread_mutex_unlock(&lock);
-	if (!path[0]) {
+	if (!path[0] || usb_storage_active()) {
 		return NULL;
 	}
 	if (thumbs_db && strcmp(thumbs_db_path, path) == 0) {
@@ -2965,6 +2966,17 @@ static void *sonixlink_worker(void *unused) {
 			last_seen_ms = now_ms();
 			pthread_mutex_unlock(&lock);
 			printf("sonixlink: a phone connected over Bluetooth\n");
+		}
+
+		// A card on its way to a computer cannot be unmounted with a file open on
+		// it, not even one that is only read.
+		if (usb_storage_active()) {
+			thumbs_forget();
+			for (int i = 0; i < MAX_CLIENTS; i++) {
+				if (clients[i].fd >= 0 && clients[i].file) {
+					client_close(&clients[i]);
+				}
+			}
 		}
 
 		if (!sonixlink_get_enabled()) {

@@ -16,6 +16,7 @@
 #include "src/system/device/firmware.h"
 #include "src/system/device/sysinfo.h"
 #include "src/system/device/system.h"
+#include "src/system/device/usb.h"
 #include "src/system/net/http.h"
 #include "src/system/net/wifi.h"
 
@@ -392,7 +393,7 @@ static ota_result_t do_download(void) {
 	// Not just the path: while the card is shared with a computer the bare
 	// mount point is on the internal storage, and the download would land there.
 	const char *root = storage_sd_root();
-	if (!root || !*root || !storage_sd_ready()) {
+	if (!root || !*root || !storage_sd_ready() || usb_storage_active()) {
 		return OTA_NO_CARD;
 	}
 

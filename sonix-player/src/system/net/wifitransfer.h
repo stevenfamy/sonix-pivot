@@ -81,4 +81,12 @@ void wifitransfer_address(char *out, int size);
 // cadence. Does nothing when the feature is off.
 void wifitransfer_watchdog(void);
 
+// Whether one of the server's programs is at work on the card right now: a file
+// being sent or fetched, a folder being moved or deleted. Reads /proc.
+bool wifitransfer_working(void);
+
+// Stops the server because the card is about to leave for a computer. The
+// switch stays as it is, and the watchdog starts it again once the card is back.
+void wifitransfer_let_go(void);
+
 #endif /* WIFITRANSFER_H */

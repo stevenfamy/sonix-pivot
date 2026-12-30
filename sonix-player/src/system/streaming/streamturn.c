@@ -26,6 +26,13 @@ void streamturn_release(void) {
 	pthread_mutex_unlock(&lock);
 }
 
+bool streamturn_busy(void) {
+	pthread_mutex_lock(&lock);
+	bool now = busy;
+	pthread_mutex_unlock(&lock);
+	return now;
+}
+
 // One registrant today -- podcasts -- plus margin.
 //
 // The table has its own lock: registration comes from the main thread at
