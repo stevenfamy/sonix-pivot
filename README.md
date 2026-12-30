@@ -5,8 +5,10 @@ the replacement player for HiBy R1 players, built on top of
 Joseph Malam's **[Sonix Visualiser](https://github.com/josephmalam/sonix-visualiser)**.
 
 It adds **Metro**, a theme inspired by the Zune HD: big lowercase words on
-black instead of tiles. Everything else Sonix and Sonix Visualiser do is still
-here, see **[FEATURES.md](FEATURES.md)**.
+black instead of tiles. Most of what Sonix and Sonix Visualiser do is still here,
+see **[FEATURES.md](FEATURES.md)**. Some of it was taken out on purpose: Tidal,
+Qobuz, iPod mode, the other themes and all visualisers but one
+([the full list](#removed-from-sonix-and-sonix-visualiser)).
 
 > [!Note]
 > AI-assisted coding tools were used in developing this fork.
@@ -78,6 +80,19 @@ with Microsoft or HiBy.
   first and the others by title, and **bookmarks**, every mark grouped by book.
 - **files** shows the way to a folder as words: tap one to go back up to it. Moving
   and copying pick their folder the same way, and never write over a file.
+- **dac** shows every sample rate the player offers a computer, with the one in
+  use large in its place. It can be turned on again after a start that failed, a
+  rate the output refuses stays on the page as an error, and turning it off never
+  holds the screen up.
+- **gearboy** has three words: **gb**, **gbc** and **settings**. The game played
+  last comes first.
+- **metronome** has a pendulum over a bar of beats, and the tempo on a dial to
+  drag, like a radio's.
+- **stopwatch** takes laps: up to 99, the newest first, each with its time and the
+  total.
+- **The Wi-Fi transfer's web page** has the same look, on a phone as on a
+  computer, and the way to the folder in words. It counts the files of an upload
+  and looks at the card before it says that something is done.
 - **Lyrics search** lists the lyrics with the song's length first, then the others;
   tap one to read it before applying it.
 - **stats** is built like the music page: **week**, **month**, **year** and
@@ -108,6 +123,9 @@ with Microsoft or HiBy.
   from their place on Home into the heading of their page and shrink back, and any other Home
   word grows and fades into its page.
   Swipes still follow the finger.
+- **Now Playing**: with the lyrics up, the ring in the corner goes back to the
+  album art, and from there out of the player. The controls show **HI-RES** on
+  a lossless file of more than 16 bits or 48 kHz, and on DSD.
 - **Status bar**: one line at the right, on Now Playing as well: the clock,
   Wi-Fi and Bluetooth while they are on (faded until something is connected),
   play or pause, and the battery as a percentage with a bolt while it charges.
@@ -163,12 +181,17 @@ with Microsoft or HiBy.
 - **Cassette** in the song's menu: the song as a tape across the screen, its
   reels turning while it plays. It is Joseph's, and the one of his visualisers
   kept here.
-- **Removed**: Tidal, Qobuz, iPod mode, the Ribbons and Pulse lines
-  visualisers, the Dark, Light and SimpleDark themes with their dynamic tint,
-  the Waveform and Alternative player layouts, and the settings for the clock's
-  place, the battery percentage and the status bar over the player, and the volume,
-  headphone, library and SonixLink signs of the status bar. The sections below that are inherited from Sonix Player and Sonix
-  Visualiser still mention them.
+
+### Removed from Sonix and Sonix Visualiser
+
+- Tidal and Qobuz
+- iPod mode, and the Waveform and Alternative player layouts
+- The Ribbons and Pulse lines visualisers
+- The Dark, Light and SimpleDark themes with their dynamic tint
+- The settings for the clock's place, the battery percentage and the status bar
+  over the player, and the volume, headphone, library and SonixLink signs of the
+  status bar
+- Support for the R3 Pro II
 
 Design notes: Metro home [spec](docs/superpowers/specs/2026-12-17-metro-home-design.md)
 and [plan](docs/superpowers/plans/2026-12-17-metro-home.md), Metro lists
@@ -346,7 +369,7 @@ usr/
     └── sonix/
         ├── language/                    the 12 .ini files
         ├── components/
-        │   ├── streaming-keys.bin       Tidal / Qobuz / Podcast Index / Last.fm keys, sealed - see "Streaming keys" below.
+        │   ├── streaming-keys.bin       Podcast Index / Last.fm keys, sealed - see "Streaming keys" below.
         │   └── system-info.json         its device-name picks the player the simulator plays
         ├── fonts/                       the interface faces, and ebook/ with Bookerly for the EPUB reader
         └── gui/                         some of the .png assets the UI loads at runtime - the rest are inside the binary.
@@ -356,7 +379,7 @@ The easiest way to get one is to copy `usr/resource/` out of
 `sonix-packer/assets/R1/` into `usr/resource/` next to `sonix_player_host`: the
 language files, the fonts, the images and `system-info.json` come with it.
 
-Without the language files the interface draws raw tags instead of words, and says so on the first line of the log. Without `streaming-keys.bin` everything works except Tidal, Qobuz and Last.fm. The simulator also reads a plain `streaming-keys.ini` in the same folder.
+Without the language files the interface draws raw tags instead of words, and says so on the first line of the log. Without `streaming-keys.bin` everything works except Last.fm. The simulator also reads a plain `streaming-keys.ini` in the same folder.
 
 Fonts are looked for in `usr/resource/sonix/fonts` first and fall back to
 `assets/fonts` in the repo, so a tree without a resource folder still has text.
@@ -495,7 +518,7 @@ assets/R1/
 │       └── sonix/
 │           ├── language/            the 12 .ini files
 │           ├── components/
-│           │   ├── streaming-keys.bin   Tidal / Qobuz / Podcast Index / Last.fm keys, sealed - see "Streaming keys" below.
+│           │   ├── streaming-keys.bin   Podcast Index / Last.fm keys, sealed - see "Streaming keys" below.
 │           │   ├── system-info.json     required: names the player, and the packer writes to it
 │           │   └── GB*-Database.dat     the Game Boy ROM databases
 │           ├── fonts/               default.otf, bold.otf, then japanese, korean, thai and arabic .otf, each with a -bold;
@@ -513,7 +536,7 @@ stops if either is wrong.
 
 Podcasts can search Apple Podcasts, browse its top shows and stream audio from publisher RSS feeds without a key. Podcast Index remains available for builds with its keys configured.
 
-Tidal, Qobuz, optional Podcast Index access and Last.fm use application keys, and they are
+Last.fm and the optional Podcast Index access use application keys, and they are
 not in this repository: provide your own (for Last.fm, an API account from
 last.fm/api). They go into the image sealed, so that unpacking
 it does not hand them out as a text file.
@@ -706,7 +729,7 @@ limit), kernel `kernel/xImage-R1` 2,940,992 bytes, `r1.upt` 46,647,296 bytes.
 The CJK and default fonts are most of the overlay (25 MB of fonts); Selawik,
 the Metro font, is 44 KB.
 
-**Expected warnings.** "no streaming-keys.bin": Tidal, Qobuz, podcasts and
+**Expected warnings.** "no streaming-keys.bin": Podcast Index and
 Last.fm are off in a build without keys (see Streaming keys). "no
 kernel/modules.builtin-R1": every stock module is kept; harmless.
 
@@ -895,7 +918,7 @@ sonix-player/
 │   │   │   ├── settings/            18 files, one page each
 │   │   │   ├── shell/               28 files: theme, screen switcher, status bar, control centre,
 │   │   │   │                        keyboard, popups, toasts, settings rows, first start, icons.c
-│   │   │   ├── streaming/           Tidal, Qobuz, podcast and radio pages, OPML import
+│   │   │   ├── streaming/           podcast and radio pages, OPML import
 │   │   │   └── wireless/            Wi-Fi, file transfer, AirPlay, DLNA, SonixLink
 │   │   │
 │   │   ├── system/                  
@@ -916,7 +939,7 @@ sonix-player/
 │   │   │   ├── net/                 HTTP, TLS, HLS, mDNS, transfer page
 │   │   │   ├── playback/            queue, play history, device state, audiobooks, sleep timers
 │   │   │   ├── remote/              AirPlay, DLNA, SonixLink
-│   │   │   └── streaming/           Tidal, Qobuz, radio and podcast clients, downloads, OPML, caches
+│   │   │   └── streaming/           radio and podcast clients, downloads, OPML, caches
 │   │   │
 │   │   └── main.c                   entry point: display, input, and the startup order
 │   │
@@ -926,7 +949,7 @@ sonix-player/
 │   │
 │   ├── web/                         Wi-Fi transfer page, source of src/system/net/webpage.h
 │   │   ├── icons/                   26 Lucide glyphs, inlined as <symbol>
-│   │   ├── img/                     favicon-web.png, logo-web.png
+│   │   ├── img/                     favicon-web.png
 │   │   └── index.html               the template
 │   │
 │   ├── generate_compile_commands.py 

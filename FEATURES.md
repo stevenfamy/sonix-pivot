@@ -1,8 +1,8 @@
 # Features
 
-This is everything Sonix Player can do today, on the **HiBy R1**.
+This is everything Sonix Pivot can do today, on the **HiBy R1**.
 
-> If something is not on this page, Sonix Player does not do it yet. It is not a bug: open a **Feature request**.
+> If something is not on this page, Sonix Pivot does not do it. It is not a bug: open a **Feature request**.
 
 ---
 
@@ -98,8 +98,6 @@ This is everything Sonix Player can do today, on the **HiBy R1**.
 
 > Streaming needs Wi-Fi.
 
-- **Tidal** - sign in with the code on screen or the QR code. Low, High, CD and Hi-Res quality. Search, albums, artists, playlists, favourites, new releases, most streamed and recommended. You can add and remove favourites and manage your playlists from the player.
-- **Qobuz** - sign in with your account. MP3 320, FLAC 16/44.1, 24/96 and 24/192. Search, albums, artists, playlists, favourites and new releases. You can add and remove favourites and manage your playlists from the player.
 - **Radio** - thousands of stations by country, language or genre, plus search, favourites and recently played. MP3, AAC and FLAC stations.
   > **My stations** - write your own list in a `radio.txt` file in the root of the card, one station per line: `name, address`.
 - **Last.fm** - scrobbles what you listen to. Without Wi-Fi the plays are kept and sent the next time the player connects.
@@ -147,6 +145,7 @@ This is everything Sonix Player can do today, on the **HiBy R1**.
 
 - **File manager** - browse the card, create folders, rename, move, copy and delete. It never writes over a file. Pictures and text files open right there.
 - **Metronome** - 30 to 250 BPM, up to 7 beats per bar, and tap tempo.
+- **Stopwatch** - with up to 99 laps.
 - **Game Boy** (Gearboy) - plays Game Boy and Game Boy Color games, with their real names, save states, five palettes, shaders and color correction.
   > ROMs go in `Games/GB` and `Games/GBC`. The boot ROMs (optional) go in `Games/Bios`: `dmg_boot.bin` and `cgb_boot.bin`.
 - **Flappy Bird**, with sounds.

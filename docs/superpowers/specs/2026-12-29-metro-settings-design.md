@@ -186,3 +186,19 @@ The last four pages with the old cards, each picked from two or three pictures.
   tapped with an apply button. The same length means within 2 seconds, as LRCLIB has it.
 - **Podcast import**: followed, found and not found. The page is its own report; following
   while the lookup still runs is fine, the rest can be followed after.
+
+## DAC, Gearboy, metronome, stopwatch, transfer page and the player
+
+- **DAC**: every rate offered, the one in use large in its place. One worker thread does
+  the starting and stopping; the page only records what is wanted, so it never waits. A
+  refused rate stays on the page as an error and is tried again every 5 seconds.
+- **Gearboy**: gb, gbc and settings. A scan runs on a thread, and the list is drawn again
+  the moment its result is taken over, wherever the page is: the rows point into it.
+- **Metronome**: a pendulum over the beats, and a dial to drag for the tempo.
+- **Stopwatch**: laps, up to 99. The digits have cells of their own, so they do not shift.
+- **Transfer page**: `web/index.html`, made into `webpage.h` by `tools/web_to_c.py`. The
+  firmware's own CGI programs run `rm` and `mv` through a shell and escape only a part of
+  what it reads, so the page escapes the rest before it sends a name.
+- **Lyrics**: the ring goes back to the album art first.
+- **HI-RES**: a lossless file above 16 bits or above 48 kHz, and DSD. The bitrate has no
+  say in it. The words are ours, not the Hi-Res Audio logo, which is a trademark.
