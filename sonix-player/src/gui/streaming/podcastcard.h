@@ -23,9 +23,8 @@
 #define PODCASTCARD_MAX_SHOWS 128
 
 // The coverloader slots the podcasts on the card use (see coverloader.h).
-#define PODCASTCARD_SLOT_ROWS 91	   // twelve, for the rows of the list
-#define PODCASTCARD_SLOT_HERO 103	   // the cover at the head of a podcast's page
-#define PODCASTCARD_SLOT_LISTENING 104 // four, for the episodes being listened to
+#define PODCASTCARD_SLOT_ROWS 91  // twelve, for the rows of the list
+#define PODCASTCARD_SLOT_HERO 103 // the cover at the head of a podcast's page
 
 typedef struct {
 	char name[256];		// the folder's name; "" for the files straight in Podcast

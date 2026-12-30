@@ -55,6 +55,13 @@ with Microsoft or HiBy.
   **finished**, **bookmarks** and **settings**. Tap one or swipe between them. It
   opens on the books you are in, or on the library when there are none. Each book
   shows its author under the title, and a long title gets two lines.
+- **radio** has six words: **favourites**, **recent**, **my stations**, **country**,
+  **language** and **genre**. The magnifier beside the heading searches; without
+  Wi-Fi the last three offer the Wi-Fi settings instead.
+- **podcasts** has five: **continue**, for the episodes you are in the middle of,
+  **followed**, **on the card**, **trending** and **settings**. A podcast's own page
+  has **to hear**, **all** and **heard** under its cover; hold an episode to choose
+  several.
 - **stats** is built like the music page: **week**, **month**, **year** and
   **all** are the words across the top. Tap one, or swipe left and right between
   them. Each is one page to scroll: the listening time, a chart (a square for
@@ -83,7 +90,7 @@ with Microsoft or HiBy.
   play or pause, and the battery as a percentage with a bolt while it charges.
   The volume shows in the pop-up of the volume keys, now on every page.
 - **Back**: one big ring in the top left corner, the same as on Now Playing; on
-  music, audiobooks, stats, wireless, more and settings the big heading does it
+  music, audiobooks, radio, podcasts, stats, wireless, more and settings the big heading does it
   instead. Pulling down from it opens the quick panel too.
 - **Lock screen**, also after funeOS (Settings > Screen > Screensaver): a large
   clock over a photo of the artist, with the cover, title, artist and album at

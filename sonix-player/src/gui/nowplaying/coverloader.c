@@ -376,7 +376,7 @@ static void *worker(void *arg) {
 		} else if (index >= COVERLOADER_AUDIOBOOKS_BASE &&
 				   index < COVERLOADER_AUDIOBOOKS_BASE + COVERLOADER_AUDIOBOOKS_COUNT) {
 			found = audiobook_thumb(path, size, index, generation, &image);
-		} else if (index >= COVERLOADER_ALBUM_GRID_BASE) {
+		} else if (index >= COVERLOADER_ALBUM_GRID_BASE && index < COVERLOADER_LISTENING_BASE) {
 			found = cover_album_tile(path, size, &image);
 		} else if (share_w > 0) {
 			found = cover_load_shared(path, share_w, share_h, size, &image);

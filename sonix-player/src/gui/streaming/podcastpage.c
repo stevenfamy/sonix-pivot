@@ -12,9 +12,12 @@
 #include "src/gui/shell/dialog.h"
 #include "src/system/playback/sleeptimer.h"
 #include "src/gui/shell/icons.h"
+#include "src/gui/shell/gridpage.h"
 #include "src/gui/shell/keyboard.h"
+#include "src/gui/shell/metrolist.h"
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/shell/pagetimer.h"
+#include "src/gui/shell/pivothead.h"
 #include "src/gui/shell/popover.h"
 #include "src/gui/shell/toast.h"
 #include "src/gui/nowplaying/cover.h"
@@ -25,7 +28,6 @@
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/spinner.h"
 #include "src/gui/shell/switcher.h"
-#include "src/gui/shell/tabbar.h"
 #include "src/gui/shell/theme.h"
 #include "src/gui/wireless/wifisettings.h"
 #include "src/system/decode/growfile.h"
@@ -72,8 +74,8 @@
 //
 // A podcast's episodes go up to the catalogue's own maximum per request, 1000.
 // Search results and the chart stop at four pages, like the radio stations.
-// The arrays are static and sized for the larger of the two; their pages only
-// take memory once entries are written into them.
+// The arrays are static; their pages only take memory once entries are written
+// into them.
 #define PODCAST_MAX_HELD PODCASTPAGE_FEED_MAX
 #define PODCAST_FEEDS_MAX (4 * PODCAST_LIMIT)
 
@@ -88,65 +90,27 @@
 #define PODCAST_QUEUE_MAX (4 * PODCAST_LIMIT)
 
 lv_obj_t *podcast_screen;
-lv_obj_t *podcast_list_screen; // the same object: see podcastpage.h
-#define list_screen podcast_screen
 static lv_obj_t *search_screen;
-static lv_obj_t *settings_screen;
+static lv_obj_t *found_screen;	  // what a search found
+static lv_obj_t *settings_screen; // the settings alone, for the control centre
 
 static lv_obj_t *busy_layer;
-static lv_obj_t *busy_label;
-static lv_obj_t *search_btn;
-static lv_obj_t *settings_btn;
 
-// The three tabs at the top -- the followed podcasts, the ones on the card and
-// the chart -- and the row that holds them. Shown only while one of the lists
-// they name is underneath: on search results they would not be telling the
-// truth, because what is on screen is none of them.
-static lv_obj_t *pill_row;
-static tabbar_t section_tabs;
-#define TAB_FOLLOWED 0
-#define TAB_CARD 1
-#define TAB_TRENDING 2
+// The words of the page.
+enum { WORD_CONTINUE, WORD_FOLLOWED, WORD_CARD, WORD_TRENDING, WORD_SETTINGS, WORDS };
+static const char *const WORD_TAGS[WORDS] = {"podcast_continue", "podcast_pill_followed", "podcast_pill_card",
+											 "podcast_pill_trending", "settings"};
+static int lit = WORD_FOLLOWED;
 
-// Without a network, or without the keys, the line that says so above the
-// podcasts on the card -- which are all that can be listened to then.
-static lv_obj_t *offline_banner;
-static lv_obj_t *offline_label;
-static bool offline;
+static gui_config_t *g_cfg;
+static int page_top; // where the lists start, under the words
+static int row_width;
 
-// Above the followed podcasts and the ones on the card: "Now listening", the
-// episode in the player, and under "Continue listening" the ones left halfway
-// most recently. They scroll with the list, in a block above its rows.
-#define LISTEN_ROWS 4 // the first for the episode in the player
+static bool online; // when the page last looked
+static bool network_up(void);
 
-typedef struct {
-	lv_obj_t *button;
-	lv_obj_t *thumb;
-	lv_obj_t *title;
-	lv_obj_t *detail;
-	lv_obj_t *bar;
-	lv_obj_t *action; // play, or pause on the episode in the player
-	lv_obj_t *action_icon;
-	cover_image_t image;
-	char cover_path[512]; // the file the picture is of; "" for none
-	bool cover_waiting;
-	podcaststate_t state;
-} listen_row_t;
-
-static lv_obj_t *top_block;
-static lv_obj_t *now_header;
-static lv_obj_t *continue_header;
-static listen_row_t listen[LISTEN_ROWS];
-
-// What the "on the card" pill shows when the Podcast folder is empty: how to
-// fill it.
-static lv_obj_t *card_empty;
-
-// The notice that takes the list's place when the section cannot work at all:
-// no card.
-static lv_obj_t *note_label;
-static lv_obj_t *note_wifi_row; // the "Wi-Fi settings" row under the network notice
-static void note_wifi_row_cb(lv_event_t *e);
+static bool turn(int step, bool now);
+static void show_word(int word, bool slide);
 
 // ---------------------------------------------------------------------------
 // the worker
@@ -157,24 +121,17 @@ typedef enum {
 	JOB_SEARCH,	  // search podcasts by name
 	JOB_TRENDING, // the current chart
 	JOB_FEED,	  // one podcast's episodes, for its page (podcastcard.c)
-	JOB_FOLLOWED, // the followed podcasts, which live on the card
 	JOB_PLAY,	  // download an episode and start it
-	JOB_CARD,	  // the podcasts in the card's Podcast folder: drawn on the spot, never queued
 	JOB_RESUME,	  // an episode of the catalogue left halfway: its podcast's list, then play it
 } job_kind_t;
 
 typedef struct {
 	job_kind_t kind;
-	char text[160];	 // the query, or the title the list will carry
+	char text[160];	 // the query
 	long long id;	 // the podcast's or the episode's id (64 bit: see podcast.h)
-	int index;		 // for JOB_PLAY: which row was tapped; for JOB_FEED: the request's number
+	int index;		 // for JOB_PLAY: which row was tapped; otherwise the request's number
 	long long feed;	 // for JOB_RESUME: the episode's podcast; for JOB_FEED: whether to ask its record too
-	int want;		 // how many entries in all; 0 means one page
-	// Whether this is the SAME list continuing rather than a new one. Set only
-	// by the paging at the bottom of the list, never inferred from `want`: a
-	// list can open asking for more than one page, and a continuation keeps the
-	// rows already drawn and appends after them.
-	bool more;
+	int want;		 // how many entries in all
 } job_t;
 
 static pthread_mutex_t job_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -184,48 +141,48 @@ static job_t pending;
 static bool have_pending;
 static bool worker_started;
 
-// The results. Two arrays and not one because a podcast and an episode do not
-// share fields, and merging them into a single struct would leave half the
-// fields empty in every row.
-static podcast_feed_t result_feeds[PODCAST_MAX_HELD];
+// The answer to the last search or chart, written by the worker, which the GUI
+// copies into the list it is for.
+static podcast_feed_t answer_feeds[PODCAST_FEEDS_MAX];
+static int answer_count; // -1 on failure
+static int answer_want;	 // how many entries were asked for
+static int answer_raw;	 // how many the catalogue SENT, before the discards: this
+						 // is what says whether the answer was full
+static unsigned answer_number;
+static char answer_error[256];
+
+static char play_error[256]; // of the last attempt to play
+
+// The open podcast's episodes, for its page.
 static podcast_episode_t result_episodes[PODCAST_MAX_HELD];
-static int result_count;
-static int result_from; // from which row the on-screen list is (re)drawn
-static int result_want; // how many entries were asked for
-static int result_raw;	// how many the catalogue SENT, before the discards: this
-						// is what says whether the answer was full (an episode without
-						// audio dropped mid-page must not make a full page look
-						// short)
-static job_kind_t result_kind;
-static char result_error[256];
-static char result_title[160];
 
 // The worker waits for the GUI to have taken the result before picking up the
 // next job: without that, a second job could rewrite the arrays while the first
 // was still being drawn.
 static bool result_pending;
 
-// Kept for the heading, whose reserved width follows the corner buttons.
-static gui_config_t *g_cfg;
-
-// The podcaststate_revision() the page was last drawn with.
-static unsigned states_seen;
-
 static void *worker_main(void *arg);
-static void refresh_page_state(void);
-static bool refresh_notes(void);
-static void refresh_corner_buttons(void);
-static bool network_up(void);
-static void refresh_section_tabs(void);
-static void row_clicked_cb(lv_event_t *e);
-static bool job_is_list(job_kind_t kind);
-static void list_nav_drop(void);
-static void list_nav_commit(void);
-static void fill_list(int from);
-static void busy_hide(void);
 static void prefetch_urgent(const char *wanted_path);
-static bool show_card_now(void);
 static void backfill_start(void);
+
+// The podcasts of the catalogue: the chart, which is kept once it has come, and
+// what the last search found. One request at a time, whose number says whether
+// an answer is still the one wanted: words change faster than the network
+// answers.
+typedef struct {
+	podcast_feed_t feeds[PODCAST_FEEDS_MAX];
+	int count;
+	int want; // the limit the list was asked with
+	bool loaded;
+	bool more; // the answer was full: there may be more
+	char error[256];
+} catalogue_t;
+
+static catalogue_t trending;
+static catalogue_t found;
+static char found_text[160];
+static catalogue_t *asked_for; // NULL when nothing is on its way
+static unsigned asked_number;
 
 static void submit(const job_t *job) {
 	pthread_mutex_lock(&job_lock);
@@ -233,10 +190,14 @@ static void submit(const job_t *job) {
 	// another job is told, so that it asks again rather than wait for nothing.
 	bool dropped = have_pending && pending.kind == JOB_FEED && job->kind != JOB_FEED;
 	unsigned dropped_ticket = (unsigned)pending.index;
+	bool list_dropped = have_pending && (pending.kind == JOB_SEARCH || pending.kind == JOB_TRENDING);
 	pending = *job;
 	have_pending = true;
 	pthread_cond_signal(&job_ready);
 	pthread_mutex_unlock(&job_lock);
+	if (list_dropped) {
+		asked_for = NULL; // the page asks again
+	}
 	if (dropped) {
 		podcastcard_feed_loaded(dropped_ticket, -1, NULL, NULL);
 	}
@@ -253,24 +214,13 @@ static void job_result_taken(void) {
 // the waiting veil
 // ---------------------------------------------------------------------------
 
-static void busy_show_text(bool with_text) {
-	if (!busy_layer) {
-		return;
+// Over the wait before an episode starts, until playback has really begun.
+static void busy_show(void) {
+	if (busy_layer) {
+		lv_obj_set_hidden(busy_layer, false);
+		lv_obj_move_foreground(busy_layer);
 	}
-	if (busy_label) {
-		if (with_text) {
-			lv_obj_set_hidden(busy_label, false);
-		} else {
-			lv_obj_set_hidden(busy_label, true);
-		}
-	}
-	lv_obj_set_hidden(busy_layer, false);
-	lv_obj_move_foreground(busy_layer);
 }
-
-// Waiting for a list: the spinner says enough, and the list being replaced is
-// what the user is looking at anyway.
-static void busy_show(void) { busy_show_text(false); }
 
 static void busy_hide(void) {
 	if (busy_layer) {
@@ -297,12 +247,11 @@ static void build_busy_layer(void) {
 
 	// Under the spinner, because a spinner alone over a list that is still
 	// there reads as "the page is stuck" rather than "your episode is coming".
-	busy_label = lv_label_create(busy_layer);
+	lv_obj_t *busy_label = lv_label_create(busy_layer);
 	lv_label_set_text(busy_label, tr("loading"));
 	lv_obj_set_style_text_color(busy_label, lv_color_white(), 0);
 	lv_obj_set_style_text_font(busy_label, &font_ui_22, 0);
 	lv_obj_set_style_margin_top(busy_label, 16, 0);
-	lv_obj_set_hidden(busy_label, true);
 }
 
 // ---------------------------------------------------------------------------
@@ -312,23 +261,15 @@ static void build_busy_layer(void) {
 // that are VISIBLE and change hands as the list scrolls (see streamart.h).
 // ---------------------------------------------------------------------------
 
-#define ROW_THUMB 60
+#define ROW_THUMB 72
 
-static lv_obj_t *list_container;
-static lv_obj_t *list_title;
-static lv_obj_t *list_empty;
+// Which podcasts the rows are drawn from.
+typedef enum { LIST_FOLLOWED, LIST_CARD, LIST_TRENDING, LIST_SEARCH } list_t;
 
-// What is drawn right now, which is not the same as result_kind: result_* says
-// what the worker is working on, and while an episode downloads that job is
-// JOB_PLAY -- but the screen still holds the list with its tappable rows.
-// Whatever answers a tap has to look at what is visible, not at what is being
-// done.
-static job_kind_t list_kind;
-
-// Paging, as in the radio: the last request came back full to the limit, so
-// there may be more -- and one request at a time.
-static bool page_more;
-static bool page_loading;
+static lv_obj_t *podcast_list; // on the page, or on found_screen
+static lv_obj_t *list_message;
+static list_t list_kind;
+static const podcast_feed_t *feeds; // the podcasts drawn; NULL for the card's
 static int list_count;
 
 // The rows, of which there are twelve however long the list is.
@@ -347,8 +288,8 @@ static int list_count;
 // Everything ABOUT an entry -- its cover, whether that cover failed, which row
 // lent it -- stays indexed by the entry, not by the widget. The widget is only
 // what draws it this second.
-#define ROW_HEIGHT 88
-#define ROW_GAP 12
+#define ROW_HEIGHT 100
+#define ROW_GAP 8
 #define ROW_PITCH (ROW_HEIGHT + ROW_GAP)
 #define ROW_POOL 12
 
@@ -358,8 +299,6 @@ typedef struct {
 	lv_obj_t *title;
 	lv_obj_t *detail;
 	lv_obj_t *menu_btn;
-	lv_obj_t *badge;	  // on the cover of a podcast on the card: where it came from
-	lv_obj_t *badge_icon;
 	// The entry drawn on it: -1 for a row with nothing to show, and -2 for one
 	// that must be redrawn even though its number has not changed -- the list
 	// reloaded underneath it to the same length.
@@ -371,6 +310,8 @@ static row_t rows[ROW_POOL];
 // The podcasts on the card, when that is the list on screen.
 static podcastcard_show_t card_shows[PODCASTCARD_MAX_SHOWS];
 
+static podcast_feed_t followed[PODCASTSUBS_MAX];
+
 // How many episodes the card holds for each followed podcast, for the line
 // under its name.
 static int followed_on_card[PODCASTSUBS_MAX];
@@ -380,9 +321,11 @@ static int followed_on_card[PODCASTSUBS_MAX];
 // scroll.
 static lv_obj_t *list_body;
 
-static char row_cover_url[PODCAST_MAX_HELD][STREAMART_URL_MAX];
-static cover_image_t row_images[PODCAST_MAX_HELD];
-static bool row_has_image[PODCAST_MAX_HELD];
+// Where each entry's cover comes from: its address, or on the card the file it
+// is read from.
+static char row_cover_url[PODCAST_FEEDS_MAX][STREAMART_URL_MAX];
+static cover_image_t row_images[PODCAST_FEEDS_MAX];
+static bool row_has_image[PODCAST_FEEDS_MAX];
 
 // Which row the picture on this one belongs to, or -1 for a row showing the
 // microphone. A row that owns its picture points at itself.
@@ -395,14 +338,14 @@ static bool row_has_image[PODCAST_MAX_HELD];
 // The rule is the address, not the kind of list: a show that does give its
 // episodes their own artwork still gets it, and a search result listing the same
 // podcast twice fetches its cover once.
-static int row_image_source[PODCAST_MAX_HELD];
+static int row_image_source[PODCAST_FEEDS_MAX];
 
 // This row has already asked for its cover and did not get one: dead address,
 // image that will not decode, host that never answers. Without this memory the
 // reload pass -- which restarts at every slot that frees up -- would ask again,
 // and again, forever: one broken row would keep the loader busy and the good
 // covers would never arrive.
-static bool row_art_failed[PODCAST_MAX_HELD];
+static bool row_art_failed[PODCAST_FEEDS_MAX];
 
 // The token that says "these slots are mine": only its address counts, never
 // its value.
@@ -421,6 +364,8 @@ static lv_timer_t *art_timer;
 // is the entry it asked for, or -1.
 static int card_slot_entry[ROW_POOL];
 
+static bool listen_art_pending(void);
+
 static bool art_any_pending(void) {
 	for (int i = 0; i < ROW_ART_SLOTS; i++) {
 		if (slot_owner[i] >= 0) {
@@ -432,12 +377,7 @@ static bool art_any_pending(void) {
 			return true;
 		}
 	}
-	for (int i = 0; i < LISTEN_ROWS; i++) {
-		if (listen[i].cover_waiting) {
-			return true;
-		}
-	}
-	return false;
+	return listen_art_pending();
 }
 
 static void card_art_release(int pool) {
@@ -483,8 +423,6 @@ static void paint_thumb(lv_obj_t *thumb, int index) {
 	if (index >= 0 && row_has_image[index]) {
 		lv_obj_remove_style(thumb, &theme_style_icon, 0);
 		lv_obj_set_style_image_recolor_opa(thumb, LV_OPA_TRANSP, 0);
-		lv_obj_set_style_radius(thumb, 6, 0);
-		lv_obj_set_style_clip_corner(thumb, true, 0);
 		lv_image_set_src(thumb, &row_images[row_image_source[index]].dsc);
 		return;
 	}
@@ -493,8 +431,6 @@ static void paint_thumb(lv_obj_t *thumb, int index) {
 	lv_image_set_src(thumb, &icon_podcast_list);
 	lv_obj_add_style(thumb, &theme_style_icon, 0);
 	lv_obj_set_style_image_recolor_opa(thumb, LV_OPA_COVER, 0);
-	lv_obj_set_style_clip_corner(thumb, false, 0);
-	lv_obj_set_style_radius(thumb, 0, 0);
 }
 
 // Records that the picture belonging to `owner` is the one for `row`, and draws
@@ -520,7 +456,7 @@ static int cover_owner_for(const char *url) {
 	if (!url[0]) {
 		return -1;
 	}
-	for (int row = 0; row < PODCAST_MAX_HELD; row++) {
+	for (int row = 0; row < PODCAST_FEEDS_MAX; row++) {
 		if (row_has_image[row] && row_image_source[row] == row && strcmp(row_cover_url[row], url) == 0) {
 			return row;
 		}
@@ -532,7 +468,7 @@ static int cover_owner_for(const char *url) {
 // now, including the ones off screen, because the cost of handing over a
 // pointer is nothing and it stops them from ever asking.
 static void lend_cover(int owner) {
-	for (int row = 0; row < PODCAST_MAX_HELD; row++) {
+	for (int row = 0; row < PODCAST_FEEDS_MAX; row++) {
 		if (row == owner || row >= list_count || row_has_image[row]) {
 			continue;
 		}
@@ -547,7 +483,7 @@ static void lend_cover(int owner) {
 // a podcast is retried once per episode.
 static void fail_cover(int owner) {
 	row_art_failed[owner] = true;
-	for (int row = 0; row < PODCAST_MAX_HELD; row++) {
+	for (int row = 0; row < PODCAST_FEEDS_MAX; row++) {
 		if (row != owner && !row_has_image[row] && row_cover_url[row][0] &&
 			strcmp(row_cover_url[row], row_cover_url[owner]) == 0) {
 			row_art_failed[row] = true;
@@ -564,7 +500,7 @@ static void art_poll_cb(lv_timer_t *timer) {
 
 	for (int slot = 0; slot < ROW_ART_SLOTS; slot++) {
 		int row = slot_owner[slot];
-		if (row < 0 || row >= PODCAST_MAX_HELD) {
+		if (row < 0 || row >= PODCAST_FEEDS_MAX) {
 			continue;
 		}
 		cover_image_t image;
@@ -603,12 +539,12 @@ static void art_poll_cb(lv_timer_t *timer) {
 		card_slot_entry[i] = -1;
 		freed = true;
 		if (!got) {
-			if (row < PODCAST_MAX_HELD) {
+			if (row < PODCAST_FEEDS_MAX) {
 				row_art_failed[row] = true;
 			}
 			continue;
 		}
-		if (list_kind != JOB_CARD || row >= list_count || row_has_image[row]) {
+		if (list_kind != LIST_CARD || row >= list_count || row_has_image[row]) {
 			cover_free(&image);
 			continue;
 		}
@@ -666,7 +602,7 @@ static void card_art_request_visible(void) {
 }
 
 static void art_request_visible(void) {
-	if (list_kind == JOB_CARD) {
+	if (list_kind == LIST_CARD) {
 		card_art_request_visible();
 		return;
 	}
@@ -710,7 +646,6 @@ static void art_request_visible(void) {
 
 static void maybe_load_more(void);
 static void row_detail(int index, char *out, size_t size);
-static bool kind_has_row_menu(job_kind_t kind);
 
 // Puts entry `index` on one pooled widget, or hides it when there is no entry.
 // Nothing is created here: the widgets were built once and only ever change
@@ -747,50 +682,24 @@ static void row_bind(row_t *row, int index) {
 	lv_obj_set_hidden(row->button, false);
 	lv_obj_set_y(row->button, index * ROW_PITCH);
 
-	const char *title =
-		list_kind == JOB_CARD ? podcastcard_show_name(&card_shows[index]) : result_feeds[index].title;
-	lv_label_set_text(row->title, title);
-
-	// Where a podcast on the card came from: downloaded here, or copied in.
-	if (list_kind == JOB_CARD) {
-		lv_image_set_src(row->badge_icon, card_shows[index].downloaded ? &icon_download_badge : &icon_sd_card_badge);
-		lv_obj_set_hidden(row->badge, false);
-	} else {
-		lv_obj_set_hidden(row->badge, true);
-	}
+	// The three dots are where a podcast of the catalogue is followed, or no
+	// longer; the ones on the card have none.
+	bool menu = list_kind != LIST_CARD;
+	metrolist_name(row->title, menu ? feeds[index].title : podcastcard_show_name(&card_shows[index]),
+				   row_width - ROW_THUMB - METROLIST_GAP - (menu ? 52 + METROLIST_GAP : 0), 2);
+	lv_obj_set_hidden(row->menu_btn, !menu);
 
 	char detail[200];
 	row_detail(index, detail, sizeof(detail));
-	if (detail[0]) {
-		lv_label_set_text(row->detail, detail);
-		lv_obj_set_hidden(row->detail, false);
-	} else {
-		lv_obj_set_hidden(row->detail, true);
-	}
-
-	// The three dots belong to a podcast, not to an episode, and the same pool
-	// serves both: built on every row, shown on the lists that have something
-	// to put in it.
-	if (kind_has_row_menu(list_kind)) {
-		lv_obj_set_hidden(row->menu_btn, false);
-	} else {
-		lv_obj_set_hidden(row->menu_btn, true);
-	}
+	lv_label_set_text(row->detail, detail);
+	lv_obj_set_hidden(row->detail, !detail[0]);
 
 	paint_thumb(row->thumb, index);
 }
 
 // Slides the pool to wherever the list has been scrolled to.
 static void window_update(void) {
-	if (!list_container) {
-		return;
-	}
-
-	// From the top of the rows, under whatever sits above them.
-	int scroll = lv_obj_get_scroll_y(list_container) - lv_obj_get_y(list_body);
-	if (scroll < 0) {
-		scroll = 0; // the elastic overscroll at the top
-	}
+	int scroll = lv_obj_get_scroll_y(podcast_list);
 
 	// One row of overdraw above, so a row arriving from the top is already
 	// drawn rather than appearing as the gap reaches it.
@@ -835,7 +744,7 @@ static void art_forget_rows(void) {
 		}
 		rows[i].index = -1;
 	}
-	for (int row = 0; row < PODCAST_MAX_HELD; row++) {
+	for (int row = 0; row < PODCAST_FEEDS_MAX; row++) {
 		row_cover_url[row][0] = '\0';
 		row_has_image[row] = false;
 		row_art_failed[row] = false;
@@ -860,7 +769,7 @@ static void art_drop_pictures(void) {
 	for (int i = 0; i < ROW_POOL; i++) {
 		card_art_release(i);
 	}
-	for (int row = 0; row < PODCAST_MAX_HELD; row++) {
+	for (int row = 0; row < PODCAST_FEEDS_MAX; row++) {
 		row_has_image[row] = false;
 		row_image_source[row] = -1;
 		cover_free(&row_images[row]);
@@ -872,7 +781,7 @@ static void art_drop_pictures(void) {
 	}
 }
 
-// Two hundred and forty rows of 60x60 is 1.7 MB, held until the list is
+// Two hundred and forty rows of 72x72 is 2.4 MB, held until the list is
 // rebuilt, so the pictures are given back a while after the page is left. Not
 // the moment it is left: tapping an episode goes to the player and coming
 // straight back is the ordinary way to use this page, and freeing on the way out
@@ -883,10 +792,13 @@ static lv_timer_t *art_drop_timer;
 
 static void art_drop_cb(lv_timer_t *timer) {
 	lv_timer_pause(timer);
+	if (lv_screen_active() == podcast_screen || lv_screen_active() == found_screen) {
+		return;
+	}
 	art_drop_pictures();
 
 	// And back to the kernel, not merely back to the arena. A thumbnail is
-	// 7200 bytes, well under the 96 kB mmap threshold main.c sets, so the
+	// 10 kB, well under the 96 kB mmap threshold main.c sets, so the
 	// thumbnails come out of the heap rather than out of their own mappings
 	// and freeing them alone leaves the arena holding the space.
 	malloc_trim(0);
@@ -894,11 +806,9 @@ static void art_drop_cb(lv_timer_t *timer) {
 
 static void list_loaded_cb(lv_event_t *e) {
 	(void)e;
+	trending.error[0] = found.error[0] = '\0'; // opened again, asked for again
 	if (art_drop_timer) {
 		lv_timer_pause(art_drop_timer); // back before the wait ran out
-	}
-	if (!list_container) {
-		return; // the screen exists before the page inside it does
 	}
 	// Whatever was given back while the page was away is asked for again. Free
 	// when nothing was dropped: every row still holding its picture is skipped.
@@ -918,133 +828,28 @@ static void list_unloaded_cb(lv_event_t *e) {
 // the rows
 // ---------------------------------------------------------------------------
 
-// The three-dot menu is where following a podcast of the catalogue is chosen;
-// the podcasts on the card have none.
-static bool kind_has_row_menu(job_kind_t kind) {
-	return kind == JOB_SEARCH || kind == JOB_TRENDING || kind == JOB_FOLLOWED;
-}
-
+static void row_clicked_cb(lv_event_t *e);
 static void row_menu_cb(lv_event_t *e);
 
-// The twelve rows, built once. Everything that can differ between one entry and
-// the next is created here and shown or hidden at bind time: a recycled widget
-// cannot grow a subtitle it was not born with.
-static void build_rows(int width) {
+static lv_obj_t *row_thumb(lv_obj_t *button) {
+	lv_obj_t *thumb = lv_image_create(button);
+	lv_obj_set_size(thumb, ROW_THUMB, ROW_THUMB);
+	lv_image_set_inner_align(thumb, LV_IMAGE_ALIGN_CENTER);
+	return thumb;
+}
+
+// The twelve rows, built once.
+static void build_list(void) {
+	podcast_list = metrolist_create(podcast_screen, g_cfg, page_top, turn, list_scrolled_cb, &list_body, &list_message);
 	for (int i = 0; i < ROW_POOL; i++) {
 		row_t *row = &rows[i];
-
-		row->button = lv_btn_create(list_body);
-		lv_obj_set_size(row->button, width, ROW_HEIGHT);
-		lv_obj_set_x(row->button, 0);
-		lv_obj_add_style(row->button, &theme_style_card, 0);
-		lv_obj_add_style(row->button, &theme_style_card_pressed, LV_STATE_PRESSED);
-		lv_obj_set_style_radius(row->button, 12, 0);
-		lv_obj_set_style_border_width(row->button, 0, 0);
-		lv_obj_set_style_shadow_width(row->button, 0, 0);
-		lv_obj_set_style_pad_hor(row->button, 16, 0);
-		lv_obj_set_style_pad_ver(row->button, 0, 0);
-		lv_obj_set_style_pad_column(row->button, 8, 0);
-		lv_obj_set_scrollable(row->button, false);
-		lv_obj_set_hidden(row->button, true);
-		lv_obj_set_flex_flow(row->button, LV_FLEX_FLOW_ROW);
-		lv_obj_set_flex_align(row->button, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-		// Gestures (back, and pulling the player in) often start on a row, and a
-		// button keeps the press to itself.
-		lv_obj_set_event_bubble(row->button, true);
-		lv_obj_add_event_cb(row->button, row_clicked_cb, LV_EVENT_CLICKED, NULL);
-
-		// The thumbnail is always there, even when the catalogue gives no
-		// address: a row without it comes up with nothing on the left, text
-		// against the edge and out of line with every other row. With no
-		// address the grey microphone stays, which is the honest answer --
-		// there is no cover.
-		row->thumb = lv_image_create(row->button);
-		lv_obj_set_size(row->thumb, ROW_THUMB, ROW_THUMB);
-		lv_image_set_inner_align(row->thumb, LV_IMAGE_ALIGN_CENTER);
-		lv_obj_set_event_bubble(row->thumb, true);
+		row->button = metrolist_row(list_body, ROW_HEIGHT, row_clicked_cb, row);
+		row->thumb = row_thumb(row->button);
 		paint_thumb(row->thumb, -1);
-
-		// Over the cover's corner, out of the row's layout.
-		row->badge = lv_obj_create(row->button);
-		lv_obj_remove_style_all(row->badge);
-		lv_obj_set_ignore_layout(row->badge, true);
-		lv_obj_set_size(row->badge, 24, 24);
-		lv_obj_set_style_radius(row->badge, LV_RADIUS_CIRCLE, 0);
-		lv_obj_set_style_bg_opa(row->badge, LV_OPA_COVER, 0);
-		lv_obj_set_style_bg_color(row->badge, theme()->screen_bg, 0);
-		lv_obj_set_pos(row->badge, ROW_THUMB - 10, (ROW_HEIGHT + ROW_THUMB) / 2 - 18);
-		lv_obj_set_event_bubble(row->badge, true);
-		lv_obj_set_hidden(row->badge, true);
-		row->badge_icon = lv_image_create(row->badge);
-		lv_image_set_src(row->badge_icon, &icon_sd_card_badge);
-		lv_obj_add_style(row->badge_icon, &theme_style_icon, 0);
-		lv_obj_center(row->badge_icon);
-		lv_obj_set_event_bubble(row->badge_icon, true);
-
-		lv_obj_t *texts = lv_obj_create(row->button);
-		lv_obj_set_flex_grow(texts, 1);
-		lv_obj_set_height(texts, LV_SIZE_CONTENT);
-		lv_obj_set_style_bg_opa(texts, 0, 0);
-		lv_obj_set_style_border_width(texts, 0, 0);
-		lv_obj_set_style_pad_all(texts, 0, 0);
-		lv_obj_set_style_pad_row(texts, 6, 0);
-		lv_obj_set_scrollable(texts, false);
-		lv_obj_set_event_bubble(texts, true);
-		lv_obj_set_flex_flow(texts, LV_FLEX_FLOW_COLUMN);
-		lv_obj_set_flex_align(texts, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-
-		row->title = lv_label_create(texts);
-		lv_label_set_long_mode(row->title, LV_LABEL_LONG_DOT);
-		lv_obj_set_width(row->title, lv_pct(100));
-		lv_obj_set_height(row->title, lv_font_get_line_height(&font_ui_22));
-		lv_obj_add_style(row->title, &theme_style_text, 0);
-		lv_obj_set_style_text_font(row->title, &font_ui_22, 0);
-
-		row->detail = lv_label_create(texts);
-		lv_label_set_long_mode(row->detail, LV_LABEL_LONG_DOT);
-		lv_obj_set_width(row->detail, lv_pct(100));
-		lv_obj_set_height(row->detail, lv_font_get_line_height(&font_ui_18));
-		lv_obj_add_style(row->detail, &theme_style_text_dim, 0);
-		lv_obj_set_style_text_font(row->detail, &font_ui_18, 0);
-
-		row->menu_btn = lv_btn_create(row->button);
-		lv_obj_set_size(row->menu_btn, 44, 44);
-		lv_obj_set_style_bg_opa(row->menu_btn, LV_OPA_TRANSP, 0);
-		lv_obj_set_style_border_width(row->menu_btn, 0, 0);
-		lv_obj_set_style_shadow_width(row->menu_btn, 0, 0);
-		lv_obj_set_style_pad_all(row->menu_btn, 0, 0);
-		lv_obj_set_hidden(row->menu_btn, true);
-		lv_obj_add_event_cb(row->menu_btn, row_menu_cb, LV_EVENT_CLICKED, NULL);
-
-		lv_obj_t *dots = lv_image_create(row->menu_btn);
-		lv_image_set_src(dots, &icon_ellipsis_vertical);
-		lv_obj_add_style(dots, &theme_style_icon, 0);
-		lv_obj_set_style_image_recolor_opa(dots, LV_OPA_COVER, 0);
-		lv_obj_center(dots);
-
+		metrolist_row_text(row->button, &row->title, &row->detail);
+		row->menu_btn = metrolist_row_menu(row->button, row_menu_cb, row);
 		row->index = -1;
 	}
-}
-
-// Which entry a pressed widget is showing. The number cannot be carried in the
-// callback's user data: the widget that is entry 3 one moment is entry 51 the
-// next.
-static int row_index_of(const lv_obj_t *button) {
-	for (int i = 0; i < ROW_POOL; i++) {
-		if (rows[i].button == button) {
-			return rows[i].index;
-		}
-	}
-	return -1;
-}
-
-static int menu_index_of(const lv_obj_t *menu_btn) {
-	for (int i = 0; i < ROW_POOL; i++) {
-		if (rows[i].menu_btn == menu_btn) {
-			return rows[i].index;
-		}
-	}
-	return -1;
 }
 
 // "1 h 12 min", "43 min", "" when the catalogue does not say.
@@ -1073,7 +878,7 @@ static void row_detail(int index, char *out, size_t size) {
 	if (index < 0 || index >= list_count) {
 		return;
 	}
-	if (list_kind == JOB_CARD) {
+	if (list_kind == LIST_CARD) {
 		const podcastcard_show_t *show = &card_shows[index];
 		char total[48];
 		if (show->episodes == 1) {
@@ -1090,241 +895,83 @@ static void row_detail(int index, char *out, size_t size) {
 		}
 		return;
 	}
-	const podcast_feed_t *f = &result_feeds[index];
-	if (f->episode_count > 0 && f->author[0]) {
-		snprintf(out, size, tr("podcast_episodes"), f->author, f->episode_count);
+	const podcast_feed_t *f = &feeds[index];
+	// How many are on the card, or else how many there are.
+	int on_card = list_kind == LIST_FOLLOWED ? followed_on_card[index] : 0;
+	char count[64] = "";
+	if (on_card > 0) {
+		snprintf(count, sizeof(count), tr("podcast_on_card_count"), on_card);
+	} else if (f->episode_count == 1) {
+		snprintf(count, sizeof(count), "%s", tr("podcast_one_episode"));
 	} else if (f->episode_count > 0) {
-		snprintf(out, size, tr("podcast_episodes_2"), f->episode_count);
-	} else {
-		snprintf(out, size, "%s", f->author);
+		snprintf(count, sizeof(count), tr("podcast_episodes_2"), f->episode_count);
 	}
-	// A followed podcast with episodes on the card says so.
-	if (list_kind == JOB_FOLLOWED && index < PODCASTSUBS_MAX && followed_on_card[index] > 0) {
-		size_t n = strlen(out);
-		char on_card[48];
-		snprintf(on_card, sizeof(on_card), tr("podcast_on_card_count"), followed_on_card[index]);
-		snprintf(out + n, size - n, "%s%s", n ? " \xC2\xB7 " : "", on_card);
-	}
+	snprintf(out, size, "%s%s%s", f->author, f->author[0] && count[0] ? " \xC2\xB7 " : "", count);
 }
 
-static void refresh_listening(void);
-static void refresh_card_empty(void);
+// What an entry's cover is told by.
+static void cover_key(int index, char *out, size_t size) {
+	snprintf(out, size, "%s", list_kind == LIST_CARD ? card_shows[index].first : feeds[index].image);
+}
 
-// `from` is the first NEW entry: 0 is a different list, a higher value is
-// another page of the same one appended at the end. No widget is created or
-// destroyed either way -- the list is only as long as the body object says it
-// is, and the pool slides over it.
-static void fill_list(int from) {
-	if (from == 0) {
+// Draws `count` podcasts, the ones of `of` or the card's. The same ones as
+// before, or more of them at the end, keep their pictures. `message` is what an
+// empty list says.
+static void list_draw(list_t kind, const podcast_feed_t *of, int count, bool to_top, const char *message) {
+	bool keep = kind == list_kind && count >= list_count;
+	list_kind = kind;
+	feeds = of;
+	char key[STREAMART_URL_MAX];
+	for (int i = 0; keep && i < list_count; i++) {
+		cover_key(i, key, sizeof(key));
+		keep = strcmp(key, row_cover_url[i]) == 0;
+	}
+	if (!keep) {
 		art_forget_rows();
 	}
-
-	list_kind = result_kind;
-	list_count = result_count;
-
-	// The addresses of every entry, on screen or not, because the lending looks
-	// for a row that already holds this address and the row that holds it is
-	// usually one nobody can see.
-	for (int i = from; i < result_count && i < PODCAST_MAX_HELD && list_kind != JOB_CARD; i++) {
-		snprintf(row_cover_url[i], sizeof(row_cover_url[0]), "%s", result_feeds[i].image);
-	}
-	if (list_kind == JOB_FOLLOWED) {
-		for (int i = 0; i < list_count && i < PODCASTSUBS_MAX; i++) {
-			followed_on_card[i] = podcastcard_count_for_title(result_feeds[i].title);
-		}
+	list_count = count;
+	for (int i = 0; i < count; i++) {
+		cover_key(i, row_cover_url[i], sizeof(row_cover_url[i]));
 	}
 
-	// The entries under the pool have changed even where their numbers have
-	// not: a search that returns the same count as the last one would otherwise
-	// leave every row saying what it said before.
 	for (int i = 0; i < ROW_POOL; i++) {
-		rows[i].index = -2;
+		rows[i].index = -2; // what an entry says may have changed
 	}
-	lv_obj_set_height(list_body, list_count > 0 ? list_count * ROW_PITCH : ROW_PITCH);
-
-	if (from == 0) {
-		lv_obj_scroll_to_y(list_container, 0, LV_ANIM_OFF);
+	if (!count) {
+		lv_label_set_text(list_message, message);
+	}
+	lv_obj_set_hidden(list_message, count > 0);
+	metrolist_set_height(podcast_list, list_body, count * ROW_PITCH);
+	if (to_top) {
+		lv_obj_scroll_to_y(podcast_list, 0, LV_ANIM_OFF);
 	}
 	window_update();
+}
 
-	// The pills only on the three lists they name. The title says "Podcasts"
-	// there, because the lit pill already says which one is on screen;
-	// elsewhere it says what is on screen, which is the query or the podcast's
-	// name.
-	bool home_view = list_kind == JOB_FOLLOWED || list_kind == JOB_TRENDING || list_kind == JOB_CARD;
-	if (pill_row) {
-		if (home_view) {
-			lv_obj_set_hidden(pill_row, false);
-		} else {
-			lv_obj_set_hidden(pill_row, true);
+// Reads a list again and draws it.
+static void list_show(list_t kind, bool to_top) {
+	if (kind == LIST_FOLLOWED) {
+		int n = podcastsubs_list(followed, PODCASTSUBS_MAX);
+		for (int i = 0; i < n; i++) {
+			followed_on_card[i] = podcastcard_count_for_title(followed[i].title);
 		}
-	}
-	// The magnifier and the gear belong to the SECTION, not to what is inside
-	// it: on search results they go away together with the pills.
-	refresh_corner_buttons();
-	refresh_section_tabs();
-	if (list_title) {
-		if (home_view) {
-			settingsrow_set_name(list_title, "podcasts");
-		} else {
-			lv_label_set_text(list_title, result_title);
-		}
-	}
-
-	if (list_count == 0 && list_kind != JOB_CARD) {
-		// The empty notice says what to do when there is something to do. It is
-		// where the hint lives: under the notice it appears only to someone
-		// whose list really is empty, rather than as a subtitle that stays over
-		// a full one.
-		lv_label_set_text(list_empty,
-						  list_kind == JOB_FOLLOWED ? tr("podcast_none_followed") : tr("nothing_to_show"));
-		lv_obj_set_hidden(list_empty, false);
+		list_draw(kind, followed, n, to_top, tr("podcast_none_followed"));
+	} else if (kind == LIST_CARD) {
+		// How to fill the folder, and what a filled one looks like.
+		char empty[768];
+		snprintf(empty, sizeof(empty), "%s\n\n%s\n\n%s/\n   %s/\n      cover.jpg\n      2026-10-05 %s.mp3",
+				 tr("podcast_card_empty_title"), tr("podcast_card_empty_text"), PODCASTDL_FOLDER, tr("podcast_tree_show"),
+				 tr("podcast_tree_episode"));
+		list_draw(kind, NULL, podcastcard_shows(card_shows, PODCASTCARD_MAX_SHOWS), to_top, empty);
 	} else {
-		lv_obj_set_hidden(list_empty, true);
-	}
-	refresh_card_empty();
-	refresh_listening();
-
-	// A result can land after a notice has taken the page over -- the request
-	// was already on the wire when the Wi-Fi went. The list is filled anyway,
-	// so the page is whole once the notice goes, but it stays out of sight
-	// underneath it instead of half showing through.
-	if (note_label && !lv_obj_is_hidden(note_label)) {
-		lv_obj_set_hidden(pill_row, true);
-		lv_obj_set_hidden(list_container, true);
-		lv_obj_set_hidden(list_empty, true);
+		const catalogue_t *c = kind == LIST_SEARCH ? &found : &trending;
+		list_draw(kind, c->feeds, c->count, to_top,
+				  c->error[0] ? c->error : tr(c->loaded ? "nothing_to_show" : "loading"));
 	}
 }
 
 // ---------------------------------------------------------------------------
-// the list history
-//
-// Every list lives on ONE screen, so the global screen manager has nothing to
-// stack: this page keeps the stack itself. A step is
-// committed only once the result has really arrived, since committing it at
-// request time would leave the history pointing at a page nobody ever saw.
-// ---------------------------------------------------------------------------
-
-#define LIST_HISTORY_DEPTH 8
-static job_t list_history[LIST_HISTORY_DEPTH];
-static int list_history_len;
-static job_t current_list_job;
-static bool have_current_list;
-
-static job_t inflight_job;
-static bool inflight_valid;
-static bool inflight_is_back; // a back step consumes a rung instead of adding one
-static bool inflight_is_root; // a pill: the stack restarts from there
-
-static bool job_is_list(job_kind_t kind) {
-	return kind != JOB_PLAY && kind != JOB_RESUME && kind != JOB_FEED && kind != JOB_NONE;
-}
-
-// The jobs that start playback rather than draw a list.
-static bool job_plays(job_kind_t kind) { return kind == JOB_PLAY || kind == JOB_RESUME; }
-
-static bool same_list(const job_t *a, const job_t *b) {
-	return a->kind == b->kind && a->id == b->id && strcmp(a->text, b->text) == 0;
-}
-
-static void list_nav_drop(void) { inflight_valid = false; }
-
-static void list_nav_commit(void) {
-	if (!inflight_valid) {
-		return;
-	}
-	inflight_valid = false;
-
-	if (inflight_is_back) {
-		if (list_history_len > 0) {
-			list_history_len--;
-		}
-		current_list_job = inflight_job;
-		have_current_list = true;
-		return;
-	}
-
-	// A pill is the section's root, not a step into something. Going from "My
-	// podcasts" to "Trending" and then back must leave the section, not bounce
-	// between the two.
-	if (inflight_is_root) {
-		list_history_len = 0;
-		current_list_job = inflight_job;
-		have_current_list = true;
-		return;
-	}
-
-	// Entering from outside: the stack restarts here.
-	//
-	// The search screen is NOT "outside": it is a keyboard sitting on top of
-	// this page, and the results it brings are a step INSIDE the list that was
-	// being looked at. Without this second condition a search would clear the
-	// stack, and the chevron from the results would leave the section instead
-	// of returning to the pills.
-	lv_obj_t *active = lv_screen_active();
-	if (active != list_screen && active != search_screen) {
-		list_history_len = 0;
-		current_list_job = inflight_job;
-		have_current_list = true;
-		return;
-	}
-
-	// The same list reloaded is not a step forward.
-	if (have_current_list && same_list(&current_list_job, &inflight_job)) {
-		return;
-	}
-
-	if (have_current_list && list_history_len < LIST_HISTORY_DEPTH) {
-		list_history[list_history_len++] = current_list_job;
-	}
-	current_list_job = inflight_job;
-	have_current_list = true;
-}
-
-static void run(const job_t *job);
-static void start_worker(void);
-static void busy_show(void);
-
-// The back step is prepared by hand rather than through run(), so that
-// inflight_is_back stays raised until list_nav_commit() reads it. run() only
-// hands the job to the worker; the commit happens much later, when the result
-// comes back from the network, and a flag lowered straight after run() would
-// have the back step stacked as a step forward.
-// The guard's peek, for the back swipe: is there a rung to consume inside the
-// page? It moves nothing -- it only keeps another screen's page from being
-// drawn under the finger.
-static bool list_back_has_step(void) { return list_history_len > 0; }
-
-static bool list_back_guard(void) {
-	if (list_history_len == 0) {
-		have_current_list = false;
-		return false; // the stack is empty: leave the page
-	}
-	// The top step is PEEKED at and redone; the stack only shortens once the
-	// result has arrived (list_nav_commit).
-	job_t previous = list_history[list_history_len - 1];
-	// The card's podcasts are not the worker's: they are drawn on the spot.
-	if (previous.kind == JOB_CARD) {
-		if (show_card_now()) {
-			return true;
-		}
-	}
-	inflight_job = previous;
-	inflight_valid = true;
-	inflight_is_back = true;
-	inflight_is_root = false;
-	page_more = false;
-	page_loading = false;
-	start_worker();
-	if (previous.kind != JOB_FOLLOWED) {
-		busy_show();
-	}
-	submit(&previous);
-	return true;
-}
-
-// ---------------------------------------------------------------------------
-// starting a job
+// asking the catalogue
 // ---------------------------------------------------------------------------
 
 static void start_worker(void) {
@@ -1338,65 +985,83 @@ static void start_worker(void) {
 	}
 }
 
-static void run_ex(const job_t *job, bool root) {
-	if (job_is_list(job->kind)) {
-		inflight_job = *job;
-		inflight_valid = true;
-		inflight_is_back = false;
-		inflight_is_root = root;
-		// A new list is starting: the old one's paging must not fire while it is
-		// awaited.
-		page_more = false;
-		page_loading = false;
-	}
-	start_worker();
-	// No veil for "My podcasts": that list is on the card, comes back the
-	// instant it is asked for, and a veil that appears and vanishes in the same
-	// frame is only a black flash at every entry into the section.
-	//
-	// The veil DOES cover the wait before an episode starts, and it stays up
-	// until job_done_cb takes it down, which is the moment playback has really
-	// begun -- a timed toast would leave before the download it is about.
-	if (job->kind != JOB_FOLLOWED) {
-		busy_show_text(job_plays(job->kind));
-	}
-	submit(job);
-}
-
-static void run(const job_t *job) { run_ex(job, false); }
-
-// A higher limit when the scroll comes near the bottom: like the radio, except
-// the catalogue has no offset, so the same request is made again asking for one
-// more page. No veil and no history -- it is the SAME list continuing (inflight
-// deliberately stays off), and the rows already there stay usable meanwhile.
-static void maybe_load_more(void) {
-	if (page_loading || !page_more) {
+// Asks for the list, or for more of it: the catalogue has no offset, so that is
+// the same request with a higher limit. Does nothing while the list is on its
+// way or another job is waiting; the page's timer comes back to it.
+static void catalogue_ask(catalogue_t *c, bool more) {
+	pthread_mutex_lock(&job_lock);
+	bool waiting = have_pending && pending.kind != JOB_SEARCH && pending.kind != JOB_TRENDING;
+	pthread_mutex_unlock(&job_lock);
+	if (waiting || asked_for == c || c->error[0] || (more ? !c->more : c->loaded)) {
 		return;
 	}
-	if (lv_screen_active() != list_screen || !have_current_list || !job_is_list(current_list_job.kind) ||
-		current_list_job.kind == JOB_FOLLOWED || current_list_job.kind == JOB_CARD) {
-		return;
+	job_t job = {0};
+	job.kind = c == &found ? JOB_SEARCH : JOB_TRENDING;
+	if (c == &found) {
+		snprintf(job.text, sizeof(job.text), "%s", found_text);
 	}
-	// A sideways drag (back, or pulling the player in) moves this list too:
-	// that is not a request for more rows.
-	if (player_sheet_drag_active() || switcher_back_drag_active()) {
-		return;
-	}
-	// Within one screen of the bottom is enough: the request takes a moment,
-	// and reaching the last row only to find the list stops there is exactly
-	// what this replaces.
-	if (lv_obj_get_scroll_bottom(list_container) > lv_obj_get_height(list_container)) {
-		return;
-	}
-	page_loading = true;
-	job_t job = current_list_job;
-	// From the LIMIT asked for last time, not from the cleaned-up count: the
-	// discards (episodes with no audio) must not shift the step of the next
-	// request.
-	job.want = result_want + PODCAST_LIMIT;
-	job.more = true;
+	job.want = LV_MIN((more ? c->want : 0) + PODCAST_LIMIT, PODCAST_FEEDS_MAX);
+	job.index = (int)++asked_number;
 	start_worker();
 	submit(&job);
+	asked_for = c;
+}
+
+static void catalogue_forget(catalogue_t *c) {
+	c->count = 0;
+	c->loaded = false;
+	c->more = false;
+	c->error[0] = '\0';
+	if (asked_for == c) {
+		asked_for = NULL;
+		asked_number++; // an answer on its way is no longer wanted
+	}
+}
+
+// The answer, on the GUI thread.
+static void list_done_cb(void *user) {
+	(void)user;
+	catalogue_t *c = answer_number == asked_number ? asked_for : NULL;
+	if (c) {
+		asked_for = NULL;
+		if (answer_count >= 0) {
+			memcpy(c->feeds, answer_feeds, sizeof(c->feeds[0]) * (size_t)answer_count);
+			c->count = answer_count;
+			c->want = answer_want;
+			c->loaded = true;
+			c->more = answer_raw >= answer_want && answer_want < PODCAST_FEEDS_MAX;
+		} else {
+			// Not asked again until the list is next opened.
+			snprintf(c->error, sizeof(c->error), "%s", answer_error);
+			if (c->loaded) {
+				toast_error(answer_error); // what is there stays
+			}
+		}
+	}
+	job_result_taken();
+	list_t kind = c == &found ? LIST_SEARCH : LIST_TRENDING;
+	if (c && list_kind == kind) {
+		list_show(kind, false);
+	}
+}
+
+// Within one screen of the bottom is enough: the request takes a moment.
+static void maybe_load_more(void) {
+	// A sideways drag (back, or pulling the player in) moves this list too:
+	// that is not a request for more rows.
+	if (metrolist_dragged() || lv_obj_get_scroll_bottom(podcast_list) > lv_obj_get_height(podcast_list)) {
+		return;
+	}
+	if (list_kind == LIST_TRENDING || list_kind == LIST_SEARCH) {
+		catalogue_ask(list_kind == LIST_SEARCH ? &found : &trending, true);
+	}
+}
+
+// Starts playing, through the worker.
+static void run_play(const job_t *job) {
+	start_worker();
+	busy_show();
+	submit(job);
 }
 
 // ---------------------------------------------------------------------------
@@ -1640,44 +1305,11 @@ static void play_started_async(void *user) {
 	switch_screen(player_screen);
 }
 
-static void job_done_cb(void *user) {
+static void play_done_cb(void *user) {
 	(void)user;
 	busy_hide();
-
-	if (result_error[0]) {
-		list_nav_drop();
-		gui_notify_popup(result_error);
-		page_loading = false;
-		job_result_taken();
-		refresh_notes();
-		return;
-	}
-
-
-
-	if (job_plays(result_kind)) {
-		job_result_taken();
-		return;
-	}
-
-	fill_list(result_from);
-	// The request came back full to the limit asked for: there is probably more.
-	// Come back short, the list has ended and nothing more is asked for. "My
-	// podcasts" is entirely on the card and never pages.
-	page_loading = false;
-	page_more = result_kind != JOB_FOLLOWED && result_raw >= result_want && result_count < PODCAST_FEEDS_MAX;
-	list_nav_commit();
-
-	// The page only changes if the viewer is still where it expects to be.
-	//
-	// A job can finish after the user has gone elsewhere -- the real case is
-	// opening the magnifier while the list is still loading: the result arrived
-	// and forced the list back up, with the keyboard vanishing under the
-	// fingers. The search screen counts as "inside the section", because the
-	// results are exactly what was asked for from there.
-	lv_obj_t *active = lv_screen_active();
-	if (active == list_screen || active == search_screen) {
-		switch_screen(list_screen);
+	if (play_error[0]) {
+		gui_notify_popup(play_error);
 	}
 	job_result_taken();
 }
@@ -1835,7 +1467,7 @@ static double wait_for_resume_point(const char *path, double resume, double dura
 }
 
 // Downloads queued_episodes[index], queues it and the ones after it, and
-// starts it -- from where it was left, if it was. False, with result_error
+// starts it -- from where it was left, if it was. False, with play_error
 // set, when the download cannot start.
 static bool play_queued_from(int index) {
 	// Drop whatever was coming down: this is the user's order, not a fetch
@@ -1845,7 +1477,7 @@ static bool play_queued_from(int index) {
 
 	char path[512];
 	if (!fetch_episode(&queued_episodes[index], path, sizeof(path))) {
-		snprintf(result_error, sizeof(result_error), "%s", podcastcache_last_error());
+		snprintf(play_error, sizeof(play_error), "%s", podcastcache_last_error());
 		return false;
 	}
 
@@ -1926,70 +1558,19 @@ static void *worker_main(void *arg) {
 			continue;
 		}
 
-		// What is on screen stays there if the job fails: without this snapshot,
-		// an error emptied the list being looked at.
-		int kept_count = result_count;
-		job_kind_t kept_kind = result_kind;
-		char kept_title[160];
-		snprintf(kept_title, sizeof(kept_title), "%s", result_title);
-
-		result_error[0] = '\0';
-
-		// Playback does not clear the list on this page: it stays on screen
-		// with its tappable rows.
-		result_kind = job.kind;
-
-		// How many entries in all. The catalogue does not page with an offset, so
-		// continuing a list is the same request with a higher limit: the arrays
-		// are rewritten whole, and the GUI draws only the new rows (from
-		// result_from on).
-		int want = job.want;
-		if (want <= 0) {
-			want = PODCAST_LIMIT;
-		}
-		int cap = job_plays(job.kind) ? PODCAST_MAX_HELD : PODCAST_FEEDS_MAX;
-		if (want > cap) {
-			want = cap;
-		}
-		bool grow = job.more;
-		int kept = result_count;
-
-		if (!job_plays(job.kind) && !grow) {
-			result_count = 0;
-			snprintf(result_title, sizeof(result_title), "%s", job.text);
-		}
-		if (!job_plays(job.kind)) {
-			result_from = grow ? kept : 0;
-			result_want = want;
-		}
+		play_error[0] = '\0';
 
 		switch (job.kind) {
-		case JOB_SEARCH: {
-			int n = podcast_search(job.text, result_feeds, want);
-			if (n < 0) {
-				snprintf(result_error, sizeof(result_error), "%s", podcast_last_error());
-			} else {
-				result_count = n;
-				result_raw = podcast_last_raw_count();
+		case JOB_SEARCH:
+		case JOB_TRENDING:
+			answer_number = (unsigned)job.index;
+			answer_want = job.want;
+			answer_count = job.kind == JOB_SEARCH ? podcast_search(job.text, answer_feeds, job.want)
+												  : podcast_trending(answer_feeds, job.want);
+			answer_raw = podcast_last_raw_count();
+			if (answer_count < 0) {
+				snprintf(answer_error, sizeof(answer_error), "%s", podcast_last_error());
 			}
-			break;
-		}
-
-		case JOB_TRENDING: {
-			int n = podcast_trending(result_feeds, want);
-			if (n < 0) {
-				snprintf(result_error, sizeof(result_error), "%s", podcast_last_error());
-			} else {
-				result_count = n;
-				result_raw = podcast_last_raw_count();
-			}
-			break;
-		}
-
-		case JOB_FOLLOWED:
-			// No network: the list is on the card, all of it at once.
-			result_count = podcastsubs_list(result_feeds, PODCAST_MAX_HELD);
-			result_raw = result_count;
 			break;
 
 		case JOB_PLAY: {
@@ -1998,7 +1579,7 @@ static void *worker_main(void *arg) {
 			// is still the same list.
 			int index = job.index;
 			if (index < 0 || index >= feed_count || result_episodes[index].id != job.id) {
-				snprintf(result_error, sizeof(result_error), "%s", tr("podcast_that_episode_is_gone"));
+				snprintf(play_error, sizeof(play_error), "%s", tr("podcast_that_episode_is_gone"));
 				break;
 			}
 			memcpy(queued_episodes, result_episodes, sizeof(result_episodes[0]) * (size_t)feed_count);
@@ -2026,7 +1607,7 @@ static void *worker_main(void *arg) {
 			if (index < 0) {
 				podcast_episode_t one;
 				if (!podcast_episode_in_feed(job.feed, job.id, &one)) {
-					snprintf(result_error, sizeof(result_error), "%s", podcast_last_error());
+					snprintf(play_error, sizeof(play_error), "%s", podcast_last_error());
 					break;
 				}
 				queued_episodes[0] = one;
@@ -2043,24 +1624,10 @@ static void *worker_main(void *arg) {
 			break;
 		}
 
-		// The job failed: put back what was there.
-		if (result_error[0]) {
-			result_count = kept_count;
-			result_kind = kept_kind;
-			snprintf(result_title, sizeof(result_title), "%s", kept_title);
-		}
-
-		// Repeating with a higher limit can -- rarely -- bring back FEWER entries
-		// than before (the chart has moved): redraw from where the list really
-		// ends, never past it.
-		if (result_from > result_count) {
-			result_from = result_count;
-		}
-
 		pthread_mutex_lock(&job_lock);
 		result_pending = true;
 		pthread_mutex_unlock(&job_lock);
-		gui_post(job_done_cb, NULL);
+		gui_post(job.kind == JOB_SEARCH || job.kind == JOB_TRENDING ? list_done_cb : play_done_cb, NULL);
 	}
 	return NULL;
 }
@@ -2070,60 +1637,46 @@ static void *worker_main(void *arg) {
 // ---------------------------------------------------------------------------
 
 static void row_clicked_cb(lv_event_t *e) {
-	if (switcher_back_drag_active() || player_sheet_drag_active()) {
+	const row_t *row = lv_event_get_user_data(e);
+	if (metrolist_dragged() || row->index < 0 || row->index >= list_count) {
 		return;
 	}
-	int index = row_index_of(lv_event_get_current_target(e));
-	if (index < 0 || index >= list_count) {
-		return;
+	if (list_kind == LIST_CARD) {
+		podcastcard_open(&card_shows[row->index]);
+	} else if (!online) {
+		gui_notify_popup("enable_wi_fi_first");
+	} else {
+		podcastcard_open_feed(&feeds[row->index]); // its page, with its record as the list has it
 	}
-
-	if (list_kind == JOB_CARD) {
-		podcastcard_open(&card_shows[index]);
-		return;
-	}
-
-	// A podcast: its page, with its record as the list has it.
-	podcastcard_open_feed(&result_feeds[index]);
 }
 
 // ---------------------------------------------------------------------------
 // the three-dot menu: follow, or stop
 // ---------------------------------------------------------------------------
 
-static int menu_row_index;
+static podcast_feed_t menu_feed;
 
 static void follow_cb(void *user) {
 	(void)user;
-	if (menu_row_index < 0 || menu_row_index >= list_count) {
-		return;
-	}
-	podcastsubs_follow(&result_feeds[menu_row_index]);
+	podcastsubs_follow(&menu_feed);
 	gui_notify_popup(tr("podcast_now_following"));
 }
 
 static void unfollow_cb(void *user) {
 	(void)user;
-	if (menu_row_index < 0 || menu_row_index >= list_count) {
-		return;
-	}
-	podcastsubs_unfollow(result_feeds[menu_row_index].id);
+	podcastsubs_unfollow(menu_feed.id);
 	gui_notify_popup(tr("podcast_no_longer_following"));
-
-	// If the followed list itself is on screen, the row has to go at once:
-	// leaving it there would mean a list that is no longer true.
-	if (list_kind == JOB_FOLLOWED) {
-		result_kind = JOB_FOLLOWED;
-		result_count = podcastsubs_list(result_feeds, PODCAST_MAX_HELD);
-		fill_list(0);
+	if (list_kind == LIST_FOLLOWED) {
+		list_show(LIST_FOLLOWED, false);
 	}
 }
 
 static void row_menu_cb(lv_event_t *e) {
-	menu_row_index = menu_index_of(lv_event_get_current_target(e));
-	if (menu_row_index < 0 || menu_row_index >= list_count) {
+	const row_t *row = lv_event_get_user_data(e);
+	if (metrolist_dragged() || row->index < 0 || row->index >= list_count || !feeds) {
 		return;
 	}
+	menu_feed = feeds[row->index];
 
 	// Two one-entry tables instead of one label picked with a ternary: the tool
 	// that collects the strings to translate reads popover_item_t INITIALISERS,
@@ -2131,8 +1684,7 @@ static void row_menu_cb(lv_event_t *e) {
 	static const popover_item_t FOLLOW[] = {{"podcast_follow", follow_cb, NULL}};
 	static const popover_item_t UNFOLLOW[] = {{"podcast_unfollow", unfollow_cb, NULL}};
 
-	bool followed = podcastsubs_is_followed(result_feeds[menu_row_index].id);
-	popover_show(lv_event_get_current_target(e), followed ? UNFOLLOW : FOLLOW, 1);
+	popover_show(lv_event_get_current_target(e), podcastsubs_is_followed(menu_feed.id) ? UNFOLLOW : FOLLOW, 1);
 }
 
 // ---------------------------------------------------------------------------
@@ -2353,14 +1905,11 @@ void podcastpage_feed_play(int index) {
 	if (index < 0 || index >= feed_count) {
 		return;
 	}
-	// No toast: a timed one would leave while the download it is about
-	// carries on. run_ex() puts the veil up instead, with the same words on
-	// it, and takes it down when the episode actually starts.
 	job_t job = {0};
 	job.kind = JOB_PLAY;
 	job.index = index;
 	job.id = result_episodes[index].id;
-	run(&job);
+	run_play(&job);
 }
 
 bool podcastpage_feed_play_next(int index) {
@@ -2389,7 +1938,8 @@ void podcastpage_resume(const podcaststate_t *state) {
 	if (!state || state->episode_id <= 0) {
 		return;
 	}
-	if (offline) {
+	online = network_up(); // a podcast's page is reached without this one
+	if (!online) {
 		toast_error(tr("enable_wi_fi_first"));
 		return;
 	}
@@ -2397,7 +1947,7 @@ void podcastpage_resume(const podcaststate_t *state) {
 	job.kind = JOB_RESUME;
 	job.id = state->episode_id;
 	job.feed = state->feed_id;
-	run(&job);
+	run_play(&job);
 }
 
 void podcastpage_hero_request(const char *url, int size) {
@@ -2414,137 +1964,48 @@ bool podcastpage_hero_take(cover_image_t *out, bool *finished) {
 void podcastpage_hero_release(void) { streamart_release(&podcast_art_owner, HERO_ART_SLOT); }
 
 // ---------------------------------------------------------------------------
-// the page: pills on top, list below
-//
-// ONE screen. The followed podcasts, the ones on the card and the chart are not
-// different places: they are three ways of looking at the same thing, exactly like All / Recent / Finished in
-// the audiobooks. That is what pills are for -- they change what is underneath
-// without navigating away -- so the list sits on the same screen.
-//
-// The pills go away when a search is underneath: there they would no longer
-// describe what is on screen, and a lit pill over a list that is not its own
-// is a lie.
+// the episodes to continue: the one in the player, then the ones left halfway,
+// most recent first
 // ---------------------------------------------------------------------------
 
-static void pill_clicked_cb(lv_event_t *e);
+#define LISTEN_ROWS COVERLOADER_LISTENING_COUNT // as many as anyone goes back to
 
-static void refresh_section_tabs(void) {
-	int active = list_kind == JOB_FOLLOWED ? TAB_FOLLOWED
-				 : list_kind == JOB_CARD   ? TAB_CARD
-				 : list_kind == JOB_TRENDING ? TAB_TRENDING
-											 : -1;
-	tabbar_set_active(&section_tabs, active);
-}
+typedef struct {
+	lv_obj_t *button;
+	lv_obj_t *thumb;
+	lv_obj_t *title;
+	lv_obj_t *detail;
+	lv_obj_t *bar;
+	cover_image_t image;
+	char cover_path[512]; // the file the picture is of; "" for none
+	bool cover_waiting;
+	podcaststate_t state;
+} listen_row_t;
 
-// The corner buttons' visibility has a single owner, because two owners of one
-// flag means whichever runs last wins. Search needs a network and a home view. The gear needs none of that and stays up
-// over the notices too: the podcast settings apply to the episodes on the card
-// as well. From the edge: gear, magnifier.
-static void refresh_corner_buttons(void) {
-	bool home_view = list_kind == JOB_FOLLOWED || list_kind == JOB_TRENDING || list_kind == JOB_CARD ||
-					 list_kind == JOB_NONE;
-	bool online = network_up();
-	bool search = online && home_view;
-	bool local = home_view || !online;
-	if (list_title && g_cfg) {
-		// The heading gets the width the buttons are not using.
-		settingsrow_title_corner_slots(list_title, g_cfg, (search ? 1 : 0) + (local ? 1 : 0));
-	}
-	lv_obj_t *const buttons[] = {search_btn, settings_btn};
-	const bool shown[] = {search, local};
-	for (int i = 0; i < 2; i++) {
-		if (!buttons[i]) {
-			continue;
-		}
-		if (shown[i]) {
-			lv_obj_set_hidden(buttons[i], false);
-		} else {
-			lv_obj_set_hidden(buttons[i], true);
-		}
-	}
-}
+static lv_obj_t *continue_list;
+static lv_obj_t *continue_body;
+static lv_obj_t *continue_message;
+static listen_row_t listen[LISTEN_ROWS];
 
-// The tab colours are set by hand, so a theme change does not touch them on
-// its own: without this repaint the lit tab keeps the previous accent.
-static void refresh_pills(void) {
-	refresh_section_tabs();
-	for (int k = 0; k < LISTEN_ROWS; k++) {
-		if (listen[k].bar) {
-			lv_obj_set_style_bg_color(listen[k].bar, theme()->accent, LV_PART_INDICATOR);
-		}
-	}
-}
-
-// ---------------------------------------------------------------------------
-// the line about the network, "Continue listening", and the empty card
-// ---------------------------------------------------------------------------
-
-static void offline_banner_cb(lv_event_t *e) {
-	(void)e;
-	if (!network_up()) {
-		switch_screen(wifisettings_screen);
-	}
-}
-
-static void build_offline_banner(lv_obj_t *column, gui_config_t *cfg) {
-	offline_banner = lv_btn_create(column);
-	lv_obj_set_width(offline_banner, cfg->screen_width - 2 * cfg->padding);
-	lv_obj_set_height(offline_banner, LV_SIZE_CONTENT);
-	lv_obj_set_style_margin_left(offline_banner, cfg->padding, 0);
-	lv_obj_add_style(offline_banner, &theme_style_card, 0);
-	lv_obj_set_style_radius(offline_banner, 12, 0);
-	lv_obj_set_style_border_width(offline_banner, 0, 0);
-	lv_obj_set_style_shadow_width(offline_banner, 0, 0);
-	lv_obj_set_style_pad_all(offline_banner, 12, 0);
-	lv_obj_set_style_pad_column(offline_banner, 12, 0);
-	lv_obj_set_scrollable(offline_banner, false);
-	lv_obj_set_flex_flow(offline_banner, LV_FLEX_FLOW_ROW);
-	lv_obj_set_flex_align(offline_banner, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-	lv_obj_set_event_bubble(offline_banner, true);
-	lv_obj_add_event_cb(offline_banner, offline_banner_cb, LV_EVENT_CLICKED, NULL);
-
-	lv_obj_t *icon = lv_image_create(offline_banner);
-	lv_image_set_src(icon, &icon_wifi_off);
-	lv_obj_add_style(icon, &theme_style_icon, 0);
-	lv_obj_set_event_bubble(icon, true);
-
-	offline_label = lv_label_create(offline_banner);
-	lv_label_set_long_mode(offline_label, LV_LABEL_LONG_WRAP);
-	lv_obj_set_flex_grow(offline_label, 1);
-	lv_obj_add_style(offline_label, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(offline_label, &font_ui_18, 0);
-	lv_label_set_text(offline_label, "");
-	lv_obj_set_hidden(offline_banner, true);
-}
-
-// ---------------------------------------------------------------------------
-// "Now listening" and "Continue listening"
-// ---------------------------------------------------------------------------
-
-#define LISTEN_ROW_HEIGHT 96
-// Between the block and the rows: wider than the gap between two rows, so the
-// list of podcasts reads as starting there.
-#define TOP_BLOCK_GAP (ROW_GAP + 18)
-
-// The episode the first row shows: "" while it is hidden.
+// The episode in the player, which has the first row: "" for none.
 static char listen_now_path[512];
 
-static bool listen_home(void) {
-	return (list_kind == JOB_FOLLOWED || list_kind == JOB_CARD) && (!note_label || lv_obj_is_hidden(note_label));
+static bool listen_art_pending(void) {
+	for (int i = 0; i < LISTEN_ROWS; i++) {
+		if (listen[i].cover_waiting) {
+			return true;
+		}
+	}
+	return false;
 }
 
 static void listen_thumb(listen_row_t *row, bool pictured) {
 	if (pictured) {
 		lv_obj_remove_style(row->thumb, &theme_style_icon, 0);
 		lv_obj_set_style_image_recolor_opa(row->thumb, LV_OPA_TRANSP, 0);
-		lv_obj_set_style_radius(row->thumb, 6, 0);
-		lv_obj_set_style_clip_corner(row->thumb, true, 0);
 		lv_image_set_src(row->thumb, &row->image.dsc);
 	} else {
-		lv_image_set_src(row->thumb, &icon_podcast_list);
-		lv_obj_add_style(row->thumb, &theme_style_icon, 0);
-		lv_obj_set_style_image_recolor_opa(row->thumb, LV_OPA_COVER, 0);
-		lv_obj_set_style_clip_corner(row->thumb, false, 0);
+		paint_thumb(row->thumb, -1);
 	}
 }
 
@@ -2559,7 +2020,7 @@ static void listen_cover(int k, const char *path) {
 	if (strcmp(want, row->cover_path) == 0) {
 		return;
 	}
-	coverloader_release(PODCASTCARD_SLOT_LISTENING + k);
+	coverloader_release(COVERLOADER_LISTENING_BASE + k);
 	row->cover_waiting = false;
 	listen_thumb(row, false);
 	cover_free(&row->image);
@@ -2573,7 +2034,7 @@ static void listen_cover(int k, const char *path) {
 		listen_thumb(row, true);
 		return;
 	}
-	coverloader_request(PODCASTCARD_SLOT_LISTENING + k, want, ROW_THUMB);
+	coverloader_request(COVERLOADER_LISTENING_BASE + k, want, ROW_THUMB);
 	row->cover_waiting = true;
 	art_wake();
 }
@@ -2586,9 +2047,7 @@ static void listen_art_poll(void) {
 		}
 		cover_image_t image;
 		bool finished = false;
-		if (coverloader_take(PODCASTCARD_SLOT_LISTENING + k, &image, &finished)) {
-			listen_thumb(row, false);
-			cover_free(&row->image);
+		if (coverloader_take(COVERLOADER_LISTENING_BASE + k, &image, &finished)) {
 			row->image = image;
 			listen_thumb(row, true);
 			row->cover_waiting = false;
@@ -2598,9 +2057,9 @@ static void listen_art_poll(void) {
 	}
 }
 
-// The title, the podcast and how much is left, on one row.
-static void listen_fill(listen_row_t *row, const char *title, const char *show, double position, double duration) {
-	lv_label_set_text(row->title, title);
+// The podcast and how much is left, and the bar under them.
+static void listen_progress(listen_row_t *row, double position, double duration) {
+	const char *show = row->state.show;
 	char left[32] = "";
 	if (duration > position) {
 		format_duration((int)(duration - position), left, sizeof(left));
@@ -2613,126 +2072,90 @@ static void listen_fill(listen_row_t *row, const char *title, const char *show, 
 	} else {
 		snprintf(detail, sizeof(detail), "%s", show);
 	}
-	lv_label_set_text(row->detail, detail);
-	int permille = duration > 0 ? (int)(position * 1000.0 / duration) : 0;
-	if (permille > 1000) {
-		permille = 1000;
+	if (strcmp(lv_label_get_text(row->detail), detail) != 0) {
+		lv_label_set_text(row->detail, detail);
 	}
-	lv_bar_set_value(row->bar, permille, LV_ANIM_OFF);
+	metrolist_bar_set(row->bar, position, duration);
 }
 
-// The list's rows start under the block above them, whatever it holds.
-static void place_list_body(void) {
-	if (!top_block || !list_body) {
-		return;
-	}
-	bool any = !lv_obj_is_hidden(now_header) || !lv_obj_is_hidden(continue_header) ||
-			   (card_empty && !lv_obj_is_hidden(card_empty));
-	lv_obj_set_hidden(top_block, !any);
-	int y = 0;
-	if (any) {
-		lv_obj_update_layout(top_block);
-		y = lv_obj_get_height(top_block) + TOP_BLOCK_GAP;
-	}
-	if (lv_obj_get_y(list_body) != y) {
-		lv_obj_set_y(list_body, y);
-		window_update();
-	}
-	// The empty notice sits under whatever is above the list.
-	if (list_empty && list_container) {
-		lv_obj_update_layout(list_container);
-		lv_obj_align_to(list_empty, list_container, LV_ALIGN_TOP_MID, 0, y + 60);
-	}
+static void listen_fill(int k, bool playing, double position, double duration) {
+	listen_row_t *row = &listen[k];
+	lv_obj_set_hidden(row->button, false);
+	metrolist_name(row->title, row->state.title, row_width - ROW_THUMB - METROLIST_GAP, 2);
+	lv_obj_set_style_text_color(row->title, playing ? theme()->accent : theme()->text_primary, 0);
+	listen_progress(row, position, duration);
 }
 
-static void refresh_listening(void) {
-	if (!top_block) {
-		return;
-	}
-	bool home = listen_home();
+// The episode in the player, when it is a podcast's.
+static bool listen_now(device_state_t *now) {
+	device_state_get(now);
+	return !now->live && now->status != AUDIO_STATUS_STOPPED && podcastcache_is_episode(now->current_file);
+}
 
+// Reads them again. Returns how many there are.
+static int refresh_listening(void) {
+	int shown = 0;
 	static device_state_t now;
-	device_state_get(&now);
-	bool playing_one = home && !now.live && now.status != AUDIO_STATUS_STOPPED && podcastcache_is_episode(now.current_file);
+	bool playing_one = listen_now(&now);
 	static char now_id_path[512];
 	static long long now_id;
+	listen_now_path[0] = '\0';
 	if (playing_one) {
 		if (strcmp(now_id_path, now.current_file) != 0) {
 			snprintf(now_id_path, sizeof(now_id_path), "%s", now.current_file);
 			now_id = podcastcache_episode_id(now.current_file);
 		}
-		listen_row_t *row = &listen[0];
+		podcaststate_t *state = &listen[0].state;
 		podcaststate_t known;
 		bool described = podcaststate_get(now.current_file, &known) && known.title[0];
-		memset(&row->state, 0, sizeof(row->state));
-		snprintf(row->state.title, sizeof(row->state.title), "%.*s", (int)sizeof(row->state.title) - 1,
+		memset(state, 0, sizeof(*state));
+		snprintf(state->title, sizeof(state->title), "%.*s", (int)sizeof(state->title) - 1,
 				 described ? known.title : now.metadata.title);
-		snprintf(row->state.show, sizeof(row->state.show), "%.*s", (int)sizeof(row->state.show) - 1,
+		snprintf(state->show, sizeof(state->show), "%.*s", (int)sizeof(state->show) - 1,
 				 described ? known.show : now.metadata.album);
-		listen_fill(row, row->state.title, row->state.show, now.progress_current_secs, now.progress_total_secs);
-		lv_image_set_src(row->action_icon, now.status == AUDIO_STATUS_PLAYING ? &icon_pause_small : &icon_play_small);
-		listen_cover(0, now.current_file);
 		snprintf(listen_now_path, sizeof(listen_now_path), "%s", now.current_file);
-	} else {
-		listen_now_path[0] = '\0';
-		listen_cover(0, NULL);
+		listen_fill(0, true, now.progress_current_secs, now.progress_total_secs);
+		listen_cover(0, now.current_file);
+		shown = 1;
 	}
-	lv_obj_set_hidden(now_header, !playing_one);
-	lv_obj_set_hidden(listen[0].button, !playing_one);
 
-	int shown = 0;
-	if (home) {
-		static podcaststate_t found[LISTEN_ROWS * 2];
-		int n = podcaststate_in_progress(found, LISTEN_ROWS * 2);
-		for (int i = 0; i < n && shown < LISTEN_ROWS - 1; i++) {
-			const podcaststate_t *st = &found[i];
-			// The episode in the player is the row above.
-			if (playing_one && ((st->path[0] && strcmp(st->path, now.current_file) == 0) ||
-								(now_id > 0 && st->episode_id == now_id))) {
-				continue;
-			}
-			bool on_card = st->path[0] && access(st->path, F_OK) == 0 && !growfile_is_growing(st->path);
-			bool reachable = st->episode_id > 0 && !offline;
-			if (!on_card && !reachable) {
-				continue;
-			}
-			listen_row_t *row = &listen[1 + shown];
-			row->state = *st;
-			listen_fill(row, st->title, st->show, st->position, st->duration);
-			listen_cover(1 + shown, on_card ? st->path : NULL);
-			lv_obj_set_hidden(row->button, false);
-			shown++;
+	static podcaststate_t halfway[LISTEN_ROWS * 2];
+	int n = podcaststate_in_progress(halfway, LISTEN_ROWS * 2);
+	for (int i = 0; i < n && shown < LISTEN_ROWS; i++) {
+		const podcaststate_t *st = &halfway[i];
+		if (playing_one &&
+			((st->path[0] && strcmp(st->path, now.current_file) == 0) || (now_id > 0 && st->episode_id == now_id))) {
+			continue; // the row above
 		}
+		bool on_card = st->path[0] && access(st->path, F_OK) == 0 && !growfile_is_growing(st->path);
+		if (!on_card && !(st->episode_id > 0 && online)) {
+			continue; // nowhere to play it from
+		}
+		listen[shown].state = *st;
+		listen_fill(shown, false, st->position, st->duration);
+		listen_cover(shown, on_card ? st->path : NULL);
+		shown++;
 	}
-	for (int k = 1 + shown; k < LISTEN_ROWS; k++) {
+	for (int k = shown; k < LISTEN_ROWS; k++) {
 		lv_obj_set_hidden(listen[k].button, true);
 		listen_cover(k, NULL);
 	}
-	lv_obj_set_hidden(continue_header, shown == 0);
-	place_list_body();
+	lv_label_set_text(continue_message, tr("podcast_continue_empty"));
+	lv_obj_set_hidden(continue_message, shown > 0);
+	metrolist_set_height(continue_list, continue_body, shown * ROW_PITCH);
+	return shown;
 }
 
-// Once a second: how far the episode in the player has got, and whether it is
-// playing. Anything more than that -- another episode, or none -- draws the
-// block again.
+// Once a second: how far the episode in the player has got. Another episode, or
+// none, draws the list again.
 static void listen_tick(void) {
-	if (!top_block) {
-		return;
-	}
 	static device_state_t now;
-	device_state_get(&now);
-	bool playing_one = listen_home() && !now.live && now.status != AUDIO_STATUS_STOPPED &&
-					   podcastcache_is_episode(now.current_file);
+	bool playing_one = listen_now(&now);
 	if (strcmp(playing_one ? now.current_file : "", listen_now_path) != 0) {
 		refresh_listening();
-		return;
+	} else if (playing_one) {
+		listen_progress(&listen[0], now.progress_current_secs, now.progress_total_secs);
 	}
-	if (!playing_one) {
-		return;
-	}
-	listen_row_t *row = &listen[0];
-	listen_fill(row, row->state.title, row->state.show, now.progress_current_secs, now.progress_total_secs);
-	lv_image_set_src(row->action_icon, now.status == AUDIO_STATUS_PLAYING ? &icon_pause_small : &icon_play_small);
 }
 
 static void continue_play(const podcaststate_t *st) {
@@ -2740,7 +2163,7 @@ static void continue_play(const podcaststate_t *st) {
 	// the network allows, so the episodes after it follow it; a file on the
 	// card, or anything without the network, plays from where it is.
 	bool kept = st->path[0] && podcastdl_owns(st->path);
-	if (st->episode_id > 0 && !offline && !kept) {
+	if (st->episode_id > 0 && online && !kept) {
 		browsing_author[0] = '\0';
 		snprintf(browsing_image, sizeof(browsing_image), "%.*s", (int)sizeof(browsing_image) - 1, st->image);
 		podcastpage_resume(st);
@@ -2752,16 +2175,11 @@ static void continue_play(const podcaststate_t *st) {
 }
 
 static void listen_row_cb(lv_event_t *e) {
-	if (switcher_back_drag_active() || player_sheet_drag_active()) {
+	if (metrolist_dragged()) {
 		return;
 	}
-	listen_row_t *row = lv_event_get_user_data(e);
-	// The round button on the row answers for itself.
-	lv_obj_t *target = lv_event_get_target(e);
-	if (target == row->action || target == row->action_icon) {
-		return;
-	}
-	if (row == &listen[0]) {
+	const listen_row_t *row = lv_event_get_user_data(e);
+	if (row == &listen[0] && listen_now_path[0]) {
 		player_refresh_now_playing();
 		switch_screen(player_screen);
 		return;
@@ -2769,331 +2187,25 @@ static void listen_row_cb(lv_event_t *e) {
 	continue_play(&row->state);
 }
 
-static void listen_action_cb(lv_event_t *e) {
-	if (switcher_back_drag_active() || player_sheet_drag_active()) {
-		return;
+static void build_continue(void) {
+	continue_list =
+		metrolist_create(podcast_screen, g_cfg, page_top, turn, NULL, &continue_body, &continue_message);
+	for (int k = 0; k < LISTEN_ROWS; k++) {
+		listen_row_t *row = &listen[k];
+		row->button = metrolist_row(continue_body, ROW_HEIGHT, listen_row_cb, row);
+		lv_obj_set_y(row->button, k * ROW_PITCH);
+		row->thumb = row_thumb(row->button);
+		listen_thumb(row, false);
+		metrolist_row_text(row->button, &row->title, &row->detail);
+		row->bar = metrolist_row_bar(row->detail);
 	}
-	listen_row_t *row = lv_event_get_user_data(e);
-	if (row == &listen[0]) {
-		player_key_play_pause();
-		listen_tick();
-		return;
-	}
-	continue_play(&row->state);
-}
-
-static lv_obj_t *make_header(lv_obj_t *parent, const char *text) {
-	lv_obj_t *label = lv_label_create(parent);
-	lv_label_set_text(label, tr(text));
-	lv_obj_add_style(label, &theme_style_text, 0);
-	lv_obj_set_style_text_font(label, &font_ui_22_bold, 0);
-	lv_obj_set_hidden(label, true);
-	return label;
-}
-
-static void build_listen_row(listen_row_t *row, lv_obj_t *parent) {
-	row->button = lv_btn_create(parent);
-	lv_obj_set_size(row->button, lv_pct(100), LISTEN_ROW_HEIGHT);
-	lv_obj_add_style(row->button, &theme_style_card, 0);
-	lv_obj_add_style(row->button, &theme_style_card_pressed, LV_STATE_PRESSED);
-	lv_obj_set_style_radius(row->button, 12, 0);
-	lv_obj_set_style_border_width(row->button, 0, 0);
-	lv_obj_set_style_shadow_width(row->button, 0, 0);
-	lv_obj_set_style_pad_hor(row->button, 14, 0);
-	lv_obj_set_style_pad_column(row->button, 12, 0);
-	lv_obj_set_scrollable(row->button, false);
-	lv_obj_set_flex_flow(row->button, LV_FLEX_FLOW_ROW);
-	lv_obj_set_flex_align(row->button, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-	lv_obj_set_event_bubble(row->button, true);
-	lv_obj_add_event_cb(row->button, listen_row_cb, LV_EVENT_CLICKED, row);
-
-	row->thumb = lv_image_create(row->button);
-	lv_obj_set_size(row->thumb, ROW_THUMB, ROW_THUMB);
-	lv_image_set_inner_align(row->thumb, LV_IMAGE_ALIGN_CENTER);
-	lv_obj_set_event_bubble(row->thumb, true);
-	listen_thumb(row, false);
-
-	lv_obj_t *texts = lv_obj_create(row->button);
-	lv_obj_remove_style_all(texts);
-	lv_obj_set_flex_grow(texts, 1);
-	lv_obj_set_height(texts, LV_SIZE_CONTENT);
-	lv_obj_set_style_pad_row(texts, 5, 0);
-	lv_obj_set_event_bubble(texts, true);
-	lv_obj_set_flex_flow(texts, LV_FLEX_FLOW_COLUMN);
-
-	row->title = lv_label_create(texts);
-	lv_label_set_long_mode(row->title, LV_LABEL_LONG_DOT);
-	lv_obj_set_width(row->title, lv_pct(100));
-	lv_obj_set_height(row->title, lv_font_get_line_height(&font_ui_20));
-	lv_obj_add_style(row->title, &theme_style_text, 0);
-	lv_obj_set_style_text_font(row->title, &font_ui_20, 0);
-
-	row->detail = lv_label_create(texts);
-	lv_label_set_long_mode(row->detail, LV_LABEL_LONG_DOT);
-	lv_obj_set_width(row->detail, lv_pct(100));
-	lv_obj_set_height(row->detail, lv_font_get_line_height(&font_ui_16));
-	lv_obj_add_style(row->detail, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(row->detail, &font_ui_16, 0);
-
-	row->bar = lv_bar_create(texts);
-	lv_obj_set_size(row->bar, lv_pct(100), 5);
-	lv_bar_set_range(row->bar, 0, 1000);
-	lv_obj_set_style_bg_color(row->bar, theme()->surface_pressed, LV_PART_MAIN);
-	lv_obj_set_style_bg_opa(row->bar, LV_OPA_COVER, LV_PART_MAIN);
-	lv_obj_set_style_bg_color(row->bar, theme()->accent, LV_PART_INDICATOR);
-	lv_obj_set_style_radius(row->bar, LV_RADIUS_CIRCLE, LV_PART_MAIN);
-	lv_obj_set_style_radius(row->bar, LV_RADIUS_CIRCLE, LV_PART_INDICATOR);
-	lv_obj_set_event_bubble(row->bar, true);
-
-	// Bubbling, so a swipe that starts on it still reaches the page.
-	row->action = lv_btn_create(row->button);
-	lv_obj_remove_style_all(row->action);
-	lv_obj_set_size(row->action, 52, 52);
-	lv_obj_set_style_radius(row->action, LV_RADIUS_CIRCLE, 0);
-	lv_obj_add_style(row->action, &theme_style_accent_bg, 0);
-	lv_obj_set_style_bg_opa(row->action, LV_OPA_COVER, 0);
-	lv_obj_set_event_bubble(row->action, true);
-	lv_obj_add_event_cb(row->action, listen_action_cb, LV_EVENT_CLICKED, row);
-	row->action_icon = lv_image_create(row->action);
-	lv_image_set_src(row->action_icon, &icon_play_small);
-	lv_obj_set_style_image_recolor(row->action_icon, lv_color_white(), 0);
-	lv_obj_set_style_image_recolor_opa(row->action_icon, LV_OPA_COVER, 0);
-	lv_obj_center(row->action_icon);
-	lv_obj_set_event_bubble(row->action_icon, true);
-
-	lv_obj_set_hidden(row->button, true);
-}
-
-static void build_top_block(int width) {
-	top_block = lv_obj_create(list_container);
-	lv_obj_remove_style_all(top_block);
-	lv_obj_set_size(top_block, width, LV_SIZE_CONTENT);
-	lv_obj_set_pos(top_block, 0, 0);
-	lv_obj_set_style_pad_row(top_block, 10, 0);
-	lv_obj_set_scrollable(top_block, false);
-	lv_obj_set_event_bubble(top_block, true);
-	lv_obj_set_flex_flow(top_block, LV_FLEX_FLOW_COLUMN);
-
-	now_header = make_header(top_block, "podcast_now_listening");
-	build_listen_row(&listen[0], top_block);
-	continue_header = make_header(top_block, "podcast_continue_listening");
-	for (int k = 1; k < LISTEN_ROWS; k++) {
-		build_listen_row(&listen[k], top_block);
-	}
-	lv_obj_set_hidden(top_block, true);
-}
-
-static void build_card_empty(lv_obj_t *parent) {
-	card_empty = lv_obj_create(parent);
-	lv_obj_remove_style_all(card_empty);
-	lv_obj_set_size(card_empty, lv_pct(100), LV_SIZE_CONTENT);
-	lv_obj_set_style_pad_row(card_empty, 10, 0);
-	lv_obj_set_scrollable(card_empty, false);
-	lv_obj_set_event_bubble(card_empty, true);
-	lv_obj_set_flex_flow(card_empty, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_flex_align(card_empty, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-
-	lv_obj_t *icon = lv_image_create(card_empty);
-	lv_image_set_src(icon, &icon_folder_open);
-	lv_obj_add_style(icon, &theme_style_icon, 0);
-	lv_obj_set_style_image_opa(icon, LV_OPA_60, 0);
-	lv_obj_set_event_bubble(icon, true);
-
-	lv_obj_t *title = lv_label_create(card_empty);
-	lv_label_set_text(title, tr("podcast_card_empty_title"));
-	lv_obj_add_style(title, &theme_style_text, 0);
-	lv_obj_set_style_text_font(title, &font_ui_22, 0);
-
-	lv_obj_t *text = lv_label_create(card_empty);
-	lv_label_set_text(text, tr("podcast_card_empty_text"));
-	lv_label_set_long_mode(text, LV_LABEL_LONG_WRAP);
-	lv_obj_set_width(text, lv_pct(100));
-	lv_obj_set_style_text_align(text, LV_TEXT_ALIGN_CENTER, 0);
-	lv_obj_add_style(text, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(text, &font_ui_18, 0);
-
-	// What a filled folder looks like.
-	lv_obj_t *tree = lv_obj_create(card_empty);
-	lv_obj_set_size(tree, lv_pct(100), LV_SIZE_CONTENT);
-	lv_obj_add_style(tree, &theme_style_card, 0);
-	lv_obj_set_style_radius(tree, 12, 0);
-	lv_obj_set_style_border_width(tree, 0, 0);
-	lv_obj_set_style_shadow_width(tree, 0, 0);
-	lv_obj_set_style_pad_all(tree, 14, 0);
-	lv_obj_set_scrollable(tree, false);
-	lv_obj_set_event_bubble(tree, true);
-	lv_obj_t *tree_text = lv_label_create(tree);
-	lv_label_set_text_fmt(tree_text, "%s/\n    %s/\n        cover.jpg\n        2026-10-05 %s.mp3", PODCASTDL_FOLDER,
-						  tr("podcast_tree_show"), tr("podcast_tree_episode"));
-	lv_obj_add_style(tree_text, &theme_style_text, 0);
-	lv_obj_set_style_text_font(tree_text, &font_ui_18, 0);
-	lv_obj_set_style_text_line_space(tree_text, 4, 0);
-
-	lv_obj_set_hidden(card_empty, true);
-}
-
-// The empty card's explanation, in the list's place, only on that pill and
-// only while the Podcast folder holds nothing.
-static void refresh_card_empty(void) {
-	if (!card_empty) {
-		return;
-	}
-	bool show = list_kind == JOB_CARD && list_count == 0 && (!note_label || lv_obj_is_hidden(note_label));
-	lv_obj_set_hidden(card_empty, !show);
-}
-
-// The line about the network, and which tabs can be used: the two that need
-// the network are greyed without it.
-static void refresh_offline(void) {
-	if (!offline_banner) {
-		return;
-	}
-	if (offline) {
-		lv_label_set_text(offline_label, tr("podcast_offline_no_wifi"));
-		lv_obj_set_hidden(offline_banner, false);
-		tabbar_set_enabled(&section_tabs, TAB_FOLLOWED, false);
-		tabbar_set_enabled(&section_tabs, TAB_TRENDING, false);
-	} else {
-		lv_obj_set_hidden(offline_banner, true);
-		tabbar_set_enabled(&section_tabs, TAB_FOLLOWED, true);
-		tabbar_set_enabled(&section_tabs, TAB_TRENDING, true);
-	}
-	refresh_pills();
-}
-
-static void build_page(gui_config_t *cfg) {
-	g_cfg = cfg;
-	lv_obj_add_event_cb(podcast_screen, list_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
-	lv_obj_add_event_cb(podcast_screen, list_unloaded_cb, LV_EVENT_SCREEN_UNLOADED, NULL);
-	podcast_list_screen = podcast_screen;
-	lv_obj_add_style(podcast_screen, &theme_style_screen, 0);
-
-	// The title follows what is on screen: "Podcasts" on the three home lists, the
-	// query on a search.
-	list_title = settingsrow_title(podcast_screen, cfg, "podcasts");
-	settingsrow_title_corner_slots(list_title, cfg, 2);
-
-	int content_top = settingsrow_content_top(cfg);
-
-	// The column: the pills and the list, one above the other. Not
-	// settingsrow_page(), because that gives a single container and fill_list()
-	// starts it with an lv_obj_clean() -- which would take the pills with it at
-	// every fill.
-	lv_obj_t *column = lv_obj_create(podcast_screen);
-	lv_obj_set_size(column, lv_pct(100), cfg->screen_height - content_top);
-	lv_obj_align(column, LV_ALIGN_TOP_LEFT, 0, content_top);
-	lv_obj_set_style_bg_opa(column, 0, 0);
-	lv_obj_set_style_border_width(column, 0, 0);
-	lv_obj_set_style_radius(column, 0, 0);
-	lv_obj_set_style_pad_all(column, 0, 0);
-	lv_obj_set_style_pad_gap(column, 12, 0);
-	lv_obj_set_scrollable(column, false);
-	lv_obj_set_flex_flow(column, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_flex_align(column, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-
-	pill_row = lv_obj_create(column);
-	lv_obj_set_size(pill_row, lv_pct(100), LV_SIZE_CONTENT);
-	lv_obj_set_style_bg_opa(pill_row, 0, 0);
-	lv_obj_set_style_border_width(pill_row, 0, 0);
-	lv_obj_set_style_pad_ver(pill_row, 0, 0);
-	lv_obj_set_style_pad_hor(pill_row, cfg->padding, 0);
-	lv_obj_set_scrollable(pill_row, false);
-	// Presses that miss a tab belong to the column below, which carries the
-	// swipe-back and the player sheet.
-	lv_obj_set_event_bubble(pill_row, true);
-
-	tabbar_create(&section_tabs, pill_row);
-	tabbar_add(&section_tabs, "podcast_pill_followed", pill_clicked_cb, (void *)(intptr_t)JOB_FOLLOWED);
-	tabbar_add(&section_tabs, "podcast_pill_card", pill_clicked_cb, (void *)(intptr_t)JOB_CARD);
-	tabbar_add(&section_tabs, "podcast_pill_trending", pill_clicked_cb, (void *)(intptr_t)JOB_TRENDING);
-
-	build_offline_banner(column, cfg);
-	refresh_pills();
-	theme_register_refresh(refresh_pills);
-
-	list_container = lv_obj_create(column);
-	lv_obj_set_width(list_container, lv_pct(100));
-	lv_obj_set_flex_grow(list_container, 1);
-	lv_obj_set_style_bg_opa(list_container, 0, 0);
-	lv_obj_set_style_border_width(list_container, 0, 0);
-	lv_obj_set_style_radius(list_container, 0, 0);
-	lv_obj_set_style_pad_hor(list_container, cfg->padding, 0);
-	lv_obj_set_style_pad_ver(list_container, 0, 0);
-	lv_obj_set_scroll_dir(list_container, LV_DIR_VER);
-
-	// The body: no layout, no background, and exactly as tall as the whole list.
-	// It is the only child the container has, and the twelve rows are placed
-	// inside it by hand -- flex and lv_obj_set_y() cannot both decide where a
-	// row goes.
-	int row_width = cfg->screen_width - 2 * cfg->padding;
-	list_body = lv_obj_create(list_container);
-	lv_obj_set_width(list_body, row_width);
-	lv_obj_set_height(list_body, ROW_PITCH);
-	lv_obj_set_pos(list_body, 0, 0);
-	lv_obj_set_style_bg_opa(list_body, 0, 0);
-	lv_obj_set_style_border_width(list_body, 0, 0);
-	lv_obj_set_style_pad_all(list_body, 0, 0);
-	lv_obj_set_scrollable(list_body, false);
-	// Presses go row -> body -> container; without this they stop here and the
-	// swipes never see a gesture that began on a row.
-	lv_obj_set_event_bubble(list_body, true);
-	build_rows(row_width);
-
-	// Above the rows, scrolling with them: the episodes being listened to, and
-	// what to do with an empty Podcast folder.
-	build_top_block(row_width);
-	build_card_empty(top_block);
-
-	// On the screen and not inside the container: it has to sit in the middle of
-	// the page, and inside the body it would have to be positioned against a
-	// height that changes with the length of a list that, in this case, has no
-	// entries at all.
-	list_empty = lv_label_create(podcast_screen);
-	lv_label_set_text(list_empty, tr("nothing_to_show"));
-	lv_label_set_long_mode(list_empty, LV_LABEL_LONG_WRAP);
-	lv_obj_set_width(list_empty, cfg->screen_width - 4 * cfg->padding);
-	lv_obj_set_style_text_align(list_empty, LV_TEXT_ALIGN_CENTER, 0);
-	lv_obj_add_style(list_empty, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(list_empty, &font_ui_24, 0);
-	lv_obj_align(list_empty, LV_ALIGN_TOP_MID, 0, content_top + 140);
-	lv_obj_set_hidden(list_empty, true);
-
-	// The same spot, for when the section cannot work at all.
-	note_label = lv_label_create(podcast_screen);
-	lv_label_set_text(note_label, "");
-	lv_label_set_long_mode(note_label, LV_LABEL_LONG_WRAP);
-	lv_obj_set_width(note_label, cfg->screen_width - 2 * cfg->padding);
-	lv_obj_add_style(note_label, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(note_label, &font_ui_22, 0);
-	lv_obj_set_style_text_align(note_label, LV_TEXT_ALIGN_CENTER, 0);
-	lv_obj_align(note_label, LV_ALIGN_TOP_LEFT, cfg->padding, content_top + 14);
-	lv_obj_set_hidden(note_label, true);
-
-	// The "Wi-Fi settings" row under the network notice, as on the transfer
-	// page. Created hidden; show_note puts it under the notice.
-	note_wifi_row = settingsrow_add(podcast_screen, "wi_fi_settings", NULL, note_wifi_row_cb, NULL);
-	lv_obj_set_width(note_wifi_row, cfg->screen_width - 2 * cfg->padding);
-	lv_obj_set_hidden(note_wifi_row, true);
-
-	lv_obj_add_event_cb(list_container, list_scrolled_cb, LV_EVENT_SCROLL, NULL);
-	switcher_attach_back_gesture(podcast_screen);
-	switcher_attach_back_gesture(list_container);
-	// The column covers the whole page and is clickable, as every LVGL object
-	// is: without its own handlers it swallows both gestures, and with the
-	// notice up -- where the list is hidden and the column is all there is --
-	// the swipe back would do nothing at all.
-	switcher_attach_back_gesture(column);
-	player_sheet_attach_drag(column, true);
-	switcher_set_back_guard(podcast_screen, list_back_guard);
-	switcher_set_back_guard_peek(podcast_screen, list_back_has_step);
-	player_sheet_attach_drag(podcast_screen, true);
-	player_sheet_attach_drag(list_container, true);
 }
 
 // ---------------------------------------------------------------------------
 // the search
 // ---------------------------------------------------------------------------
 
+static lv_obj_t *found_title;
 static lv_obj_t *search_field;
 static lv_obj_t *search_clear_btn;
 static keyboard_t *search_keyboard;
@@ -3130,10 +2242,22 @@ static void search_accept_cb(lv_event_t *e) {
 	if (!text || !text[0]) {
 		return;
 	}
-	job_t job = {0};
-	job.kind = JOB_SEARCH;
-	snprintf(job.text, sizeof(job.text), "%s", text);
-	run(&job);
+	snprintf(found_text, sizeof(found_text), "%s", text);
+	catalogue_forget(&found);
+	lv_label_set_text(found_title, found_text);
+	metrolist_place(podcast_list, g_cfg, found_screen, settingsrow_content_top(g_cfg));
+	lv_obj_set_hidden(podcast_list, false);
+	list_show(LIST_SEARCH, true);
+	catalogue_ask(&found, false);
+	switch_screen(found_screen);
+}
+
+static void search_loaded_cb(lv_event_t *e) {
+	(void)e;
+	// Back from what was found: the page behind this one has its list again.
+	if (lv_obj_get_parent(podcast_list) != podcast_screen) {
+		show_word(lit, false);
+	}
 }
 
 // Search in this player has one shape -- the 62-high field with 12 radius, the x on the right edge, the
@@ -3186,132 +2310,35 @@ static void build_search_page(gui_config_t *cfg) {
 	search_keyboard =
 		keyboard_create(search_screen, cfg->screen_width, 316, search_field, NULL, "ok", search_accept_cb, NULL);
 	switcher_attach_back_gesture(search_screen);
+	lv_obj_add_event_cb(search_screen, search_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
+
+	found_screen = lv_obj_create(NULL);
+	lv_obj_add_style(found_screen, &theme_style_screen, 0);
+	found_title = settingsrow_title(found_screen, cfg, "podcasts");
+	settingsrow_title_corner_slots(found_title, cfg, 0);
+	switcher_attach_back_gesture(found_screen);
+	player_sheet_attach_drag(found_screen, true);
+	lv_obj_add_event_cb(found_screen, list_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
+	lv_obj_add_event_cb(found_screen, list_unloaded_cb, LV_EVENT_SCREEN_UNLOADED, NULL);
 }
 
 // ---------------------------------------------------------------------------
-// the pills, and the page state
+// the page
 // ---------------------------------------------------------------------------
 
-// "My podcasts" does NOT go through the worker.
-//
-// The followed list is in memory (podcastsubs.h reads it from the card once):
-// queueing it on a thread means a veil that flashes, a screen change when the
-// result comes back, and -- since the page refreshes it at every entry -- a loop
-// that bites its own tail: the result changed screen, the screen change started
-// the refresh again. There is nothing to wait for here: fill and be done.
-//
-// Not done while the worker is working: the result arrays are the same ones, and
-// rewriting them under it is the one way to get this wrong.
-static bool show_followed_now(void) {
-	pthread_mutex_lock(&job_lock);
-	bool busy = have_pending || result_pending;
-	pthread_mutex_unlock(&job_lock);
-	if (busy || inflight_valid) {
-		return false;
-	}
+static pivothead_t head;
+static lv_obj_t *search_btn;
+static lv_obj_t *offline_body;	// in place of the chart without a network
+static lv_obj_t *nothing_panel; // in place of everything without a card
+static lv_obj_t *settings_body; // on the page, or on settings_screen
 
-	result_error[0] = '\0';
-	result_kind = JOB_FOLLOWED;
-	result_count = podcastsubs_list(result_feeds, PODCAST_MAX_HELD);
-	snprintf(result_title, sizeof(result_title), "%s", tr("podcast_my_podcasts"));
-	fill_list(0);
-
-	// This is the section's root: the list stack restarts here.
-	job_t root = {0};
-	root.kind = JOB_FOLLOWED;
-	snprintf(root.text, sizeof(root.text), "%s", result_title);
-	current_list_job = root;
-	have_current_list = true;
-	list_history_len = 0;
-	return true;
-}
-
-// The podcasts on the card, the same way: they are read from the card here and
-// now, with nothing to wait for.
-static bool show_card_now(void) {
-	pthread_mutex_lock(&job_lock);
-	bool busy = have_pending || result_pending;
-	pthread_mutex_unlock(&job_lock);
-	if (busy || inflight_valid) {
-		return false;
-	}
-
-	result_error[0] = '\0';
-	result_kind = JOB_CARD;
-	result_count = podcastcard_shows(card_shows, PODCASTCARD_MAX_SHOWS);
-	snprintf(result_title, sizeof(result_title), "%s", tr("podcast_pill_card"));
-	fill_list(0);
-
-	job_t root = {0};
-	root.kind = JOB_CARD;
-	snprintf(root.text, sizeof(root.text), "%s", result_title);
-	current_list_job = root;
-	have_current_list = true;
-	list_history_len = 0;
-	return true;
-}
-
-static void run_home_view(job_kind_t kind) {
-	if (kind == JOB_FOLLOWED && show_followed_now()) {
-		return;
-	}
-	if (kind == JOB_CARD) {
-		show_card_now();
-		return;
-	}
-	job_t job = {0};
-	job.kind = kind;
-	switch (kind) {
-	case JOB_TRENDING:
-		snprintf(job.text, sizeof(job.text), "%s", tr("podcast_trending"));
-		break;
-	case JOB_FOLLOWED:
-		snprintf(job.text, sizeof(job.text), "%s", tr("podcast_my_podcasts"));
-		break;
-	default:
-		return;
-	}
-	run_ex(&job, true); // a pill is the root: it clears the stack
-}
-
-static void pill_clicked_cb(lv_event_t *e) {
-	if (switcher_back_drag_active() || player_sheet_drag_active()) {
-		return;
-	}
-	run_home_view((job_kind_t)(intptr_t)lv_event_get_user_data(e));
-}
-
-static void open_search_cb(lv_event_t *e) {
-	(void)e;
-	switch_screen(search_screen);
-}
-
-static void open_settings_cb(lv_event_t *e) {
-	(void)e;
-	switch_screen(settings_screen);
-}
-
-static lv_obj_t *corner_button(gui_config_t *cfg, int slot, const lv_image_dsc_t *glyph, lv_event_cb_t cb) {
-	lv_obj_t *button = lv_btn_create(podcast_screen);
-	lv_obj_set_size(button, 56, 56);
-	lv_obj_set_style_bg_opa(button, LV_OPA_TRANSP, 0);
-	lv_obj_set_style_border_width(button, 0, 0);
-	lv_obj_set_style_shadow_width(button, 0, 0);
-	lv_obj_set_style_pad_all(button, 0, 0);
-	lv_obj_align(button, LV_ALIGN_TOP_RIGHT, -cfg->padding - slot * (56 + 6), cfg->padding + cfg->top_bar_height);
-
-	lv_obj_t *icon = lv_image_create(button);
-	lv_image_set_src(icon, glyph);
-	lv_obj_add_style(icon, &theme_style_icon, 0);
-	lv_obj_center(icon);
-
-	lv_obj_add_event_cb(button, cb, LV_EVENT_CLICKED, NULL);
-	return button;
-}
+static unsigned states_seen; // podcaststate_revision() when the page was drawn
 
 static bool network_up(void) {
 #ifdef HOST_BUILD
-	return true; // the simulator runs on a machine with a network and no wlan0
+	// The simulator runs on a machine with a network and no wlan0 to ask about.
+	// A file in its folder takes the network away.
+	return access("nowifi", F_OK) != 0;
 #else
 	wifi_status_t status;
 	wifi_get_status(&status);
@@ -3319,186 +2346,194 @@ static bool network_up(void) {
 #endif
 }
 
-// The row under the network notice: it leads to the Wi-Fi settings.
-static void note_wifi_row_cb(lv_event_t *e) {
-	(void)e;
-	switch_screen(wifisettings_screen);
+static list_t word_list(int word) {
+	return word == WORD_FOLLOWED ? LIST_FOLLOWED : word == WORD_CARD ? LIST_CARD : LIST_TRENDING;
 }
 
-// Shows the notice in place of everything else, or takes it away. The keys and
-// the Wi-Fi can change while the user is elsewhere, so this is rechecked at
-// every entry into the page.
-static void show_note(const char *text) {
-	if (!note_label) {
-		return;
-	}
-	if (text) {
-		bool wifi_note = strcmp(text, "enable_wi_fi_first") == 0;
-		lv_label_set_text(note_label, tr(text));
-		// The Wi-Fi notice uses the NORMAL text colour (as on the other pages);
-		// the other notices stay quiet.
-		if (wifi_note) {
-			lv_obj_set_style_text_color(note_label, theme()->text_primary, 0);
-		} else {
-			lv_obj_remove_local_style_prop(note_label, LV_STYLE_TEXT_COLOR, 0);
-		}
-		lv_obj_set_hidden(note_label, false);
-		lv_obj_set_hidden(pill_row, true);
-		lv_obj_set_hidden(list_container, true);
-		lv_obj_set_hidden(list_empty, true);
-		lv_obj_set_hidden(offline_banner, true);
-		lv_obj_set_hidden(card_empty, true);
-		// The NETWORK notice brings the "Wi-Fi settings" row with it, as on the
-		// transfer page: it says what is missing AND where it is fixed. The other
-		// notices (the keys) do not.
-		if (note_wifi_row) {
-			if (wifi_note) {
-				lv_obj_set_hidden(note_wifi_row, false);
-				lv_obj_update_layout(note_label); // the notice's real height
-				lv_obj_align_to(note_wifi_row, note_label, LV_ALIGN_OUT_BOTTOM_MID, 0, 16);
-			} else {
-				lv_obj_set_hidden(note_wifi_row, true);
-			}
-		}
-	} else {
-		lv_obj_set_hidden(note_label, true);
-		if (note_wifi_row) {
-			lv_obj_set_hidden(note_wifi_row, true);
-		}
-		lv_obj_set_hidden(list_container, false);
-	}
+static lv_obj_t *lit_body(void) {
+	return lit == WORD_SETTINGS						? settings_body
+		   : !gui_card_available()					? nothing_panel
+		   : lit == WORD_CONTINUE					? continue_list
+		   : lit == WORD_TRENDING && !online		? offline_body
+													: podcast_list;
 }
 
-// The network state the page is currently drawn for, so the watcher below can
-// tell a change from a poll that found nothing new.
-static bool note_network_up;
+static void card_back(void) { show_word(lit, false); }
 
-// Only the notices and the corner buttons: it starts nothing. It is also called
-// from the return of a failed job, where starting a job would be an endless
-// loop.
-static bool refresh_notes(void) {
-	if (!note_label) {
-		return false;
+static void show_word(int word, bool slide) {
+	bool again = word == lit;
+	lit = word;
+	online = network_up();
+	pivothead_light(&head, WORD_TAGS, word, slide);
+	metrolist_place(podcast_list, g_cfg, podcast_screen, page_top);
+	if (word == WORD_SETTINGS) {
+		metrolist_place(settings_body, g_cfg, podcast_screen, page_top);
 	}
-
-	// Recorded before anything can return: the watcher below compares against
-	// it on every tick.
-	note_network_up = network_up();
-
-	// The card view remains available offline.
-	offline = !note_network_up;
-	refresh_corner_buttons();
 
 	// Without a card there is nothing at all: even an episode streamed from the
 	// catalogue is written to the card first.
-	if (!gui_card_available()) {
-		show_note("sd_card_missing");
-		return false;
+	lv_obj_t *body = lit_body();
+	if (body == nothing_panel) {
+		gridpage_show_no_card(NULL, nothing_panel, card_back);
+	} else {
+		gridpage_show_empty(NULL, nothing_panel, false);
 	}
+	lv_obj_t *const bodies[] = {continue_list, podcast_list, offline_body, settings_body};
+	for (int i = 0; i < 4; i++) {
+		if (lv_obj_get_parent(bodies[i]) == podcast_screen) {
+			lv_obj_set_hidden(bodies[i], bodies[i] != body);
+		}
+	}
+	lv_obj_set_hidden(search_btn, !online || !gui_card_available());
 
-	show_note(NULL);
-	refresh_offline();
-	return true;
+	states_seen = podcaststate_revision();
+	if (body == continue_list) {
+		refresh_listening();
+	} else if (body == podcast_list) {
+		if (word == WORD_TRENDING) {
+			trending.error[0] = '\0'; // opened again, asked for again
+		}
+		list_show(word_list(word), !again || list_kind != word_list(word));
+		if (word == WORD_TRENDING) {
+			catalogue_ask(&trending, false);
+		}
+	}
 }
 
-static void refresh_page_state(void) {
-	if (!refresh_notes()) {
-		return;
+static bool turn(int step, bool now) {
+	int to = lit + step;
+	bool there = lv_screen_active() == podcast_screen && to >= 0 && to < WORDS;
+	if (there && now) {
+		show_word(to, true);
+		pivothead_slide(lit_body(), (step > 0 ? 1 : -1) * lv_obj_get_width(lit_body()) / 3);
 	}
-
-	if (offline) {
-		run_home_view(JOB_CARD);
-		return;
-	}
-	backfill_start();
-
-	if (!have_current_list) {
-		// First entry: start from the followed list, which asks nothing of the
-		// network and is there anyway.
-		run_home_view(JOB_FOLLOWED);
-		return;
-	}
-
-	// Re-entering the section rereads the followed list: a podcast may have been
-	// followed, or unfollowed, from the player's star while the user was
-	// elsewhere.
-	if (current_list_job.kind == JOB_FOLLOWED || current_list_job.kind == JOB_CARD) {
-		run_home_view(current_list_job.kind);
-		return;
-	}
-	// Anything else is a list from the catalogue, still on screen: only what
-	// has been heard meanwhile changes.
-	refresh_listening();
+	return there;
 }
+
+static void word_clicked_cb(lv_event_t *e) {
+	int word = (int)(intptr_t)lv_event_get_user_data(e);
+	if (!metrolist_dragged() && word != lit) {
+		turn(word - lit, true);
+	}
+}
+
+static void refresh_settings_rows(void);
+
+static bool just_opened; // drawn as it was opened: not again once it is there
 
 static void page_loaded_cb(lv_event_t *e) {
-	(void)e;
-	states_seen = podcaststate_revision();
-	refresh_page_state();
+	pivothead_set_heading(&head, "podcasts"); // in the language of now
+	refresh_settings_rows();
+	if (!just_opened) {
+		show_word(lit, false);
+	}
+	just_opened = false;
+	list_loaded_cb(e);
+	backfill_start();
 }
 
-// What has been heard changes under the page while the player sits over it as
-// a sheet, and closing the sheet does not load the page again: the states are
-// followed once a second instead, while the page is in sight.
-
-static void states_follow(void) {
-	if (lv_screen_active() != podcast_screen || player_sheet_is_open()) {
-		return;
-	}
-	unsigned now = podcaststate_revision();
-	if (now == states_seen) {
-		listen_tick();
-		return;
-	}
-	states_seen = now;
-	if (list_kind == JOB_CARD && current_list_job.kind == JOB_CARD) {
-		// The same podcasts with new counts keep their rows, their pictures
-		// and the scroll; anything else is drawn again.
-		static podcastcard_show_t fresh[PODCASTCARD_MAX_SHOWS];
-		int n = podcastcard_shows(fresh, PODCASTCARD_MAX_SHOWS);
-		bool same = n == list_count;
-		for (int i = 0; i < n && same; i++) {
-			same = strcmp(fresh[i].folder, card_shows[i].folder) == 0;
-		}
-		if (same) {
-			memcpy(card_shows, fresh, sizeof(fresh[0]) * (size_t)n);
-			for (int i = 0; i < ROW_POOL; i++) {
-				rows[i].index = -2;
-			}
-			window_update();
-		} else {
-			show_card_now();
-		}
-	}
-	refresh_listening();
+static void page_unloaded_cb(lv_event_t *e) {
+	just_opened = false;
+	pivothead_slide(lit_body(), 0);
+	list_unloaded_cb(e);
 }
 
-// The Wi-Fi can be switched on while this page is already open, so the page
-// follows it once a second, as the radio hub does; otherwise the notice stays
-// up until the section is left and entered again.
-static void wifi_watch_cb(lv_timer_t *timer) {
+// What has been heard, and what is followed, changes under the page while the
+// player sits over it as a sheet, and closing the sheet does not load the page
+// again; the Wi-Fi comes and goes. So the page looks once a second.
+static void watch_cb(lv_timer_t *timer) {
 	(void)timer;
+	if (lv_screen_active() == found_screen) {
+		catalogue_ask(&found, false);
+		return;
+	}
 	if (lv_screen_active() != podcast_screen) {
 		return;
 	}
-	states_follow();
-	bool up = network_up();
-	if (up == note_network_up) {
+	if (network_up() != online) {
+		show_word(lit, false);
+		backfill_start();
 		return;
 	}
+	if (!gui_card_available()) {
+		if (lit != WORD_SETTINGS && lv_obj_is_hidden(nothing_panel)) {
+			show_word(lit, false);
+		}
+		return;
+	}
+	if (player_sheet_is_open()) {
+		return;
+	}
+	bool heard = podcaststate_revision() != states_seen;
+	states_seen = podcaststate_revision();
+	if (lit == WORD_CONTINUE) {
+		if (heard) {
+			refresh_listening();
+		} else {
+			listen_tick();
+		}
+	} else if (lit == WORD_CARD && heard) {
+		list_show(LIST_CARD, false);
+	} else if (lit == WORD_FOLLOWED && podcastsubs_count() != list_count) {
+		list_show(LIST_FOLLOWED, false);
+	} else if (lit == WORD_TRENDING && online) {
+		catalogue_ask(&trending, false);
+	}
+}
 
-	bool was_offline = offline;
-	if (!refresh_notes()) {
-		return;
+static void open_search_cb(lv_event_t *e) {
+	(void)e;
+	if (!metrolist_dragged()) {
+		switch_screen(search_screen);
 	}
-	if (offline && !was_offline) {
-		// The network went: the card is what is left.
-		run_home_view(JOB_CARD);
-	} else if (!offline && was_offline) {
-		// Back: the catalogue's pills work again, and the card stays where it
-		// was until another is picked.
+}
+
+static void wifi_row_cb(lv_event_t *e) {
+	(void)e;
+	if (!metrolist_dragged()) {
+		switch_screen(wifisettings_screen);
+	}
+}
+
+// The name of the episode in the player has its colour by hand.
+static void repaint(void) {
+	if (lit == WORD_CONTINUE && gui_card_available()) {
 		refresh_listening();
 	}
+}
+
+static void build_page(gui_config_t *cfg) {
+	lv_obj_set_scrollable(podcast_screen, false); // or a page swiped right takes its heading along
+	lv_obj_add_style(podcast_screen, &theme_style_screen, 0);
+	pivothead_build(&head, podcast_screen, cfg, "podcasts", cfg->screen_width - cfg->padding - METROLIST_BUTTON);
+	pivothead_set_heading(&head, "podcasts");
+	player_sheet_attach_drag(head.heading, true);
+	for (int i = 0; i < WORDS; i++) {
+		pivothead_add_word(&head, word_clicked_cb, (void *)(intptr_t)i);
+	}
+	search_btn = metrolist_button(podcast_screen, cfg, 0, &icon_search, open_search_cb);
+
+	build_continue();
+	build_list();
+
+	offline_body = settingsrow_body(podcast_screen, cfg, page_top);
+	settingsrow_line(offline_body, tr("enable_wi_fi_first"));
+	settingsrow_add(offline_body, "wi_fi_settings", NULL, wifi_row_cb, NULL);
+	player_sheet_attach_drag(offline_body, true);
+	pivothead_swipe(offline_body, turn);
+
+	nothing_panel = gridpage_empty_panel(podcast_screen, cfg, &icon_podcast_list, "sd_card_missing", NULL);
+	lv_obj_set_y(nothing_panel, page_top);
+	lv_obj_set_height(nothing_panel, cfg->screen_height - page_top);
+	switcher_attach_back_gesture(nothing_panel);
+	player_sheet_attach_drag(nothing_panel, true);
+	pivothead_swipe(nothing_panel, turn);
+
+	switcher_attach_back_gesture(podcast_screen);
+	player_sheet_attach_drag(podcast_screen, true);
+	theme_register_refresh(repaint);
+	lv_obj_add_event_cb(podcast_screen, page_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
+	lv_obj_add_event_cb(podcast_screen, page_unloaded_cb, LV_EVENT_SCREEN_UNLOADED, NULL);
 }
 
 // ---------------------------------------------------------------------------
@@ -3639,6 +2674,13 @@ static void settings_rows_loaded_cb(lv_event_t *e) {
 	refresh_settings_rows();
 }
 
+// Come back to after the page has had them.
+static void settings_screen_loaded_cb(lv_event_t *e) {
+	metrolist_place(settings_body, g_cfg, settings_screen, settingsrow_content_top(g_cfg));
+	lv_obj_set_hidden(settings_body, false);
+	settings_rows_loaded_cb(e);
+}
+
 static void stop_episode_cb(lv_event_t *e) {
 	podcast_set_stop_at_episode_end(lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
 }
@@ -3657,9 +2699,8 @@ static void sleep_wheel_cb(lv_event_t *e) {
 static void build_settings_page(gui_config_t *cfg) {
 	build_controls_page(cfg);
 
-	settings_screen = lv_obj_create(NULL);
-	lv_obj_t *container = settingsrow_page(settings_screen, cfg, "podcast_settings");
-
+	lv_obj_t *container = settings_body = settingsrow_body(podcast_screen, cfg, page_top);
+	pivothead_swipe(container, turn);
 	settingsrow_add(container, "change_controls", NULL, switch_screen_cb, controls_screen);
 	settingsrow_toggle(container, "podcast_stop_at_end_of_episode", &stop_episode_switch, stop_episode_cb);
 	// Its own, and not the music one: a stretch set for falling asleep to a
@@ -3683,8 +2724,13 @@ static void build_settings_page(gui_config_t *cfg) {
 
 	refresh_settings_rows();
 	theme_register_refresh(refresh_settings_rows);
-	lv_obj_add_event_cb(settings_screen, settings_rows_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
-	// And when the control centre switches the timer with the page under it.
+	// When the control centre switches the timer with the page under it.
+	lv_obj_add_event_cb(podcast_screen, settings_rows_loaded_cb, LV_EVENT_REFRESH, NULL);
+
+	settings_screen = lv_obj_create(NULL);
+	lv_obj_add_style(settings_screen, &theme_style_screen, 0);
+	settingsrow_title(settings_screen, cfg, "podcast_settings");
+	lv_obj_add_event_cb(settings_screen, settings_screen_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
 	lv_obj_add_event_cb(settings_screen, settings_rows_loaded_cb, LV_EVENT_REFRESH, NULL);
 	switcher_attach_back_gesture(settings_screen);
 }
@@ -3693,13 +2739,31 @@ static void build_settings_page(gui_config_t *cfg) {
 // from outside
 // ---------------------------------------------------------------------------
 
-lv_obj_t *podcastpage_settings_screen(void) { return settings_screen; }
+// A screen of their own and not the page, which may be what to go back to.
+lv_obj_t *podcastpage_settings_screen(void) {
+	if (lv_screen_active() == podcast_screen && lit == WORD_SETTINGS) {
+		return podcast_screen;
+	}
+	metrolist_place(settings_body, g_cfg, settings_screen, settingsrow_content_top(g_cfg));
+	lv_obj_set_hidden(settings_body, false);
+	return settings_screen;
+}
+
+void podcastpage_open(void) {
+	catalogue_forget(&trending); // the chart of today
+	online = network_up();
+	int word = !gui_card_available() || refresh_listening() ? WORD_CONTINUE : online ? WORD_FOLLOWED : WORD_CARD;
+	lit = -1; // from its top
+	lv_obj_scroll_to_y(continue_list, 0, LV_ANIM_OFF);
+	show_word(word, false);
+	just_opened = true;
+	switch_screen(podcast_screen);
+}
 
 void podcastpage_open_followed(void) {
+	show_word(WORD_FOLLOWED, false);
+	just_opened = true;
 	switch_screen_return_to(podcast_screen);
-	if (!offline) {
-		run_home_view(JOB_FOLLOWED);
-	}
 }
 
 // ---------------------------------------------------------------------------
@@ -3720,38 +2784,12 @@ static void backfill_apply_cb(void *user) {
 }
 
 // The followed list on screen takes the counts and authors in at the end, all
-// at once and in place: the rows keep their covers and the list where it was
-// scrolled.
+// at once.
 static void backfill_finished_cb(void *user) {
 	(void)user;
-	if (list_kind != JOB_FOLLOWED) {
-		return;
+	if (list_kind == LIST_FOLLOWED && lit == WORD_FOLLOWED) {
+		list_show(LIST_FOLLOWED, false);
 	}
-	pthread_mutex_lock(&job_lock);
-	bool busy = have_pending || result_pending;
-	pthread_mutex_unlock(&job_lock);
-	if (busy || inflight_valid) {
-		return;
-	}
-	podcast_feed_t *subs = malloc(sizeof(*subs) * PODCASTSUBS_MAX);
-	if (!subs) {
-		return;
-	}
-	int n = podcastsubs_list(subs, PODCASTSUBS_MAX);
-	for (int i = 0; i < list_count; i++) {
-		for (int k = 0; k < n; k++) {
-			if (subs[k].id == result_feeds[i].id) {
-				result_feeds[i].episode_count = subs[k].episode_count;
-				snprintf(result_feeds[i].author, sizeof(result_feeds[i].author), "%s", subs[k].author);
-				break;
-			}
-		}
-	}
-	free(subs);
-	for (int i = 0; i < ROW_POOL; i++) {
-		rows[i].index = -2;
-	}
-	window_update();
 }
 
 static void *backfill_main(void *arg) {
@@ -3782,7 +2820,7 @@ static void *backfill_main(void *arg) {
 }
 
 static void backfill_start(void) {
-	if (backfill_done || offline) {
+	if (backfill_done || !online) {
 		return;
 	}
 	backfill_done = true;
@@ -3877,17 +2915,14 @@ void podcastpage_init(gui_config_t *cfg) {
 	for (int i = 0; i < ROW_POOL; i++) {
 		card_slot_entry[i] = -1;
 	}
-	for (int i = 0; i < PODCAST_MAX_HELD; i++) {
+	for (int i = 0; i < PODCAST_FEEDS_MAX; i++) {
 		row_image_source[i] = -1;
 	}
 
+	g_cfg = cfg;
+	page_top = settingsrow_content_top(cfg) + PIVOTHEAD_HEIGHT;
+	row_width = cfg->screen_width - 2 * SETTINGSROW_LEFT;
 	build_page(cfg);
-
-	// Slots are counted from the edge leftwards: the gear against it, the
-	// magnifier beside it. The downloaded episodes are the "on the card" pill.
-	settings_btn = corner_button(cfg, 0, &icon_music_settings, open_settings_cb);
-	search_btn = corner_button(cfg, 1, &icon_search, open_search_cb);
-
 	build_search_page(cfg);
 	build_settings_page(cfg);
 	podcastcard_init(cfg);
@@ -3900,7 +2935,7 @@ void podcastpage_init(gui_config_t *cfg) {
 	fetch_start_thread();
 
 	lv_timer_create(queue_watch_cb, 1000, NULL);
-	pagetimer_bind(lv_timer_create(wifi_watch_cb, 1000, NULL), podcast_screen, NULL);
+	pagetimer_bind(lv_timer_create(watch_cb, 1000, NULL), podcast_screen, found_screen);
 	art_drop_timer = lv_timer_create(art_drop_cb, ART_DROP_DELAY_MS, NULL);
 	lv_timer_pause(art_drop_timer);
 	art_timer = lv_timer_create(art_poll_cb, 120, NULL);
@@ -3909,11 +2944,4 @@ void podcastpage_init(gui_config_t *cfg) {
 
 	podcastcache_set_root(storage_sd_root());
 	podcastsubs_set_root(storage_sd_root());
-
-	// Notices only: the first list is asked for by the page when it really
-	// opens, not at player startup -- at startup the card may not have been read
-	// yet and the Wi-Fi may not be up.
-	refresh_notes();
-
-	lv_obj_add_event_cb(podcast_screen, page_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
 }

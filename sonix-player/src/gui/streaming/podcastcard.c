@@ -17,12 +17,13 @@
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/shell/confirm.h"
 #include "src/gui/shell/icons.h"
+#include "src/gui/shell/metrolist.h"
+#include "src/gui/shell/metrotext.h"
 #include "src/gui/shell/pagetimer.h"
 #include "src/gui/shell/popover.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/spinner.h"
 #include "src/gui/shell/switcher.h"
-#include "src/gui/shell/tabbar.h"
 #include "src/gui/shell/theme.h"
 #include "src/gui/shell/toast.h"
 #include "src/gui/streaming/podcastpage.h"
@@ -201,7 +202,9 @@ static int heard_cmp(const void *a, const void *b) { return strcmp(((const heard
 static void heard_read(const char *folder) {
 	heard_free();
 	podcaststate_in_folder(folder, heard_add_cb, NULL);
-	qsort(heard, (size_t)heard_count, sizeof(*heard), heard_cmp);
+	if (heard_count > 0) {
+		qsort(heard, (size_t)heard_count, sizeof(*heard), heard_cmp);
+	}
 }
 
 static const heard_t *heard_find(const char *path) {
@@ -407,7 +410,6 @@ typedef struct {
 	double position;
 	double duration;
 	bool played;
-	bool started;
 	long long touched;
 } episode_t;
 
@@ -415,20 +417,18 @@ typedef enum {
 	FILTER_UNHEARD = 0,
 	FILTER_ALL,
 	FILTER_HEARD,
+	FILTERS,
 } filter_t;
 
-#define EP_ROW_HEIGHT 96
-#define EP_ROW_GAP 10
+#define EP_ROW_HEIGHT 100
+#define EP_ROW_GAP 8
 #define EP_ROW_PITCH (EP_ROW_HEIGHT + EP_ROW_GAP)
 #define EP_ROW_POOL 10
-#define STATUS_BOX 30
 #define SEL_FAB_SIZE 72
+#define WORD_GAP 24
 
 typedef struct {
 	lv_obj_t *button;
-	lv_obj_t *dot;
-	lv_obj_t *arc;
-	lv_obj_t *check;
 	lv_obj_t *title;
 	lv_obj_t *detail;
 	lv_obj_t *bar;
@@ -450,7 +450,7 @@ typedef struct {
 	lv_obj_t *hero_left; // the card's: how many, or how long, still to hear
 	lv_obj_t *resume_btn;
 	lv_obj_t *online_row; // the card's: the same podcast in the catalogue
-	tabbar_t filters;
+	lv_obj_t *words; // to hear, all, heard
 	lv_obj_t *body;
 	lv_obj_t *more_spinner; // the catalogue's: the next step coming
 	lv_obj_t *loader;		// the catalogue's: the first step coming
@@ -562,7 +562,6 @@ static void take_heard(episode_t *e, const heard_t *h) {
 	e->position = h ? h->position : 0;
 	e->duration = h ? h->duration : 0;
 	e->played = h && h->played;
-	e->started = h && (h->position > 0 || h->played);
 	e->touched = h ? h->touched : 0;
 }
 
@@ -667,7 +666,6 @@ static void feed_state_cb(const podcaststate_t *state, void *user) {
 				e->duration = state->duration;
 			}
 			e->played = state->played;
-			e->started = state->played || state->position > 0;
 			e->touched = state->touched;
 			return;
 		}
@@ -683,7 +681,6 @@ static void feed_read_states(void) {
 		e->position = 0;
 		e->duration = item ? item->duration_secs : 0;
 		e->played = false;
-		e->started = false;
 		e->touched = 0;
 	}
 	podcaststate_for_feed(open_feed.id, feed_state_cb, p);
@@ -854,7 +851,12 @@ static void format_date(time_t when, char *out, size_t size) {
 		out[0] = '\0';
 		return;
 	}
-	snprintf(out, size, "%d %s %d", tm_when.tm_mday, tr(MONTHS[tm_when.tm_mon % 12]), tm_when.tm_year + 1900);
+	int n = snprintf(out, size, "%d %s", tm_when.tm_mday, tr(MONTHS[tm_when.tm_mon % 12]));
+	time_t now = time(NULL);
+	struct tm tm_now;
+	if (localtime_r(&now, &tm_now) && tm_now.tm_year != tm_when.tm_year && n > 0 && (size_t)n < size) {
+		snprintf(out + n, size - (size_t)n, " %d", tm_when.tm_year + 1900);
+	}
 }
 
 static void format_minutes(double seconds, char *out, size_t size) {
@@ -910,6 +912,8 @@ static void row_paint_choice(page_t *p, ep_row_t *row) {
 static void selection_toggle(page_t *p, ep_row_t *row);
 static void selection_stop(page_t *p);
 
+static int row_width(void) { return g_cfg->screen_width - 2 * SETTINGSROW_LEFT; }
+
 static void row_bind(page_t *p, ep_row_t *row, int index) {
 	if (row->index == index) {
 		return;
@@ -924,26 +928,14 @@ static void row_bind(page_t *p, ep_row_t *row, int index) {
 	lv_obj_set_y(row->button, index * EP_ROW_PITCH);
 
 	pthread_mutex_lock(&titles_lock);
-	lv_label_set_text(row->title, episode_title(p, e));
+	metrolist_name(row->title, episode_title(p, e), row_width() - METROLIST_GAP - 52, 2);
 	pthread_mutex_unlock(&titles_lock);
 
 	char detail[160];
 	episode_detail(e, detail, sizeof(detail));
 	lv_label_set_text(row->detail, detail);
 
-	bool partial = !e->played && e->position > 0 && e->duration > 0;
-	lv_obj_set_hidden(row->dot, e->started);
-	lv_obj_set_hidden(row->arc, !partial);
-	lv_obj_set_hidden(row->check, !e->played);
-	lv_obj_set_hidden(row->bar, !partial);
-	if (partial) {
-		int permille = (int)(e->position * 1000.0 / e->duration);
-		if (permille > 1000) {
-			permille = 1000;
-		}
-		lv_arc_set_value(row->arc, permille / 10);
-		lv_bar_set_value(row->bar, permille, LV_ANIM_OFF);
-	}
+	metrolist_bar_set(row->bar, e->position, !e->played && e->position > 0 ? e->duration : 0);
 	// A heard episode is quieter than one waiting.
 	lv_obj_set_style_text_opa(row->title, e->played ? LV_OPA_60 : LV_OPA_COVER, 0);
 	row_paint_choice(p, row);
@@ -1008,21 +1000,31 @@ static int count_heard(const page_t *p, bool heard_ones) {
 	return n;
 }
 
-static void paint_pills(page_t *p) {
-	const char *const TAGS[3] = {"podcast_filter_unheard", "podcast_filter_all", "podcast_filter_heard"};
-	const int counts[3] = {count_heard(p, false), p->count, count_heard(p, true)};
-	for (int i = 0; i < p->filters.count; i++) {
-		// The catalogue's list arrives a step at a time: a count would be the
-		// count of what has arrived so far.
-		char text[96];
-		if (p->feed) {
-			snprintf(text, sizeof(text), "%s", tr(TAGS[i]));
-		} else {
-			snprintf(text, sizeof(text), "%s %d", tr(TAGS[i]), counts[i]);
-		}
-		tabbar_set_text(&p->filters, i, text);
+// The words in the largest size that has room for them, the lit one bright.
+static void paint_words(page_t *p) {
+	static const char *const TAGS[FILTERS] = {"podcast_filter_unheard", "podcast_filter_all", "podcast_filter_heard"};
+	const lv_font_t *const fonts[] = {fonts_metro_heading_least(), fonts_metro_row(), fonts_metro_line()};
+	char text[FILTERS][96];
+	for (int i = 0; i < FILTERS; i++) {
+		metro_lower(tr(TAGS[i]), text[i], sizeof(text[i]));
 	}
-	tabbar_set_active(&p->filters, (int)p->filter);
+	int f = -1;
+	int width;
+	do {
+		f++;
+		width = (FILTERS - 1) * WORD_GAP;
+		for (int i = 0; i < FILTERS; i++) {
+			lv_point_t size;
+			lv_text_get_size(&size, text[i], fonts[f], 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+			width += size.x;
+		}
+	} while (width > row_width() && f < 2);
+	for (int i = 0; i < FILTERS; i++) {
+		lv_obj_t *word = lv_obj_get_child(p->words, i);
+		lv_obj_set_style_text_font(word, fonts[f], 0);
+		lv_obj_set_style_text_color(word, i == (int)p->filter ? theme()->text_primary : PIVOTHEAD_QUIET, 0);
+		lv_label_set_text(word, text[i]);
+	}
 }
 
 static void refresh_counts_card(page_t *p) {
@@ -1094,10 +1096,14 @@ static void refresh_corner(page_t *p) {
 
 static void refill(page_t *p, bool keep_scroll) {
 	apply_filter(p);
-	paint_pills(p);
+	paint_words(p);
 	refresh_hero(p);
 	rows_invalidate(p);
-	lv_obj_set_height(p->body, p->shown_count > 0 ? p->shown_count * EP_ROW_PITCH : 1);
+	// As tall as its rows, and never less than the rest of the page, for a swipe
+	// from word to word to have somewhere to start.
+	lv_obj_update_layout(p->page);
+	lv_obj_set_height(p->body, LV_MAX(p->shown_count * EP_ROW_PITCH,
+									  (int)lv_obj_get_height(p->page) - (int)lv_obj_get_y(p->body) - (int)g_cfg->padding));
 
 	const char *empty = NULL;
 	if (p->feed && p->count == 0) {
@@ -1238,7 +1244,7 @@ static int page_row_index(page_t *p, lv_obj_t *button) {
 
 // From the row tapped, on down the list as it is shown.
 static void row_clicked_cb(lv_event_t *e) {
-	if (switcher_back_drag_active() || player_sheet_drag_active()) {
+	if (metrolist_dragged()) {
 		return;
 	}
 	page_t *p = lv_event_get_user_data(e);
@@ -1325,7 +1331,7 @@ bool podcastcard_play(const podcaststate_t *state) {
 // "Resume listening": the episode of this podcast left halfway most recently,
 // from where it was left.
 static void resume_cb(lv_event_t *e) {
-	if (switcher_back_drag_active() || player_sheet_drag_active()) {
+	if (metrolist_dragged()) {
 		return;
 	}
 	page_t *p = lv_event_get_user_data(e);
@@ -1389,7 +1395,6 @@ static void mark_cb(void *user) {
 	if (heard_now) {
 		e->position = 0;
 	}
-	e->started = e->started || heard_now;
 	p->states_seen = podcaststate_revision();
 	if (p->feed) {
 		feed_read_states();
@@ -1520,6 +1525,9 @@ static void open_menu(page_t *p, lv_obj_t *anchor, int index) {
 }
 
 static void row_menu_cb(lv_event_t *e) {
+	if (metrolist_dragged()) {
+		return;
+	}
 	page_t *p = lv_event_get_user_data(e);
 	lv_obj_t *target = lv_event_get_current_target(e);
 	for (int i = 0; i < EP_ROW_POOL; i++) {
@@ -1677,10 +1685,21 @@ static void sel_action_cb(lv_event_t *e) {
 	confirm_show("podcast_delete_episodes_question", message, "delete", delete_many_confirmed, NULL);
 }
 
-static void sel_close_cb(lv_event_t *e) { selection_stop(lv_event_get_user_data(e)); }
+static page_t *page_on_screen(void) {
+	lv_obj_t *active = lv_screen_active();
+	return active == podcastcard_screen ? &card_page : active == podcastcard_feed_screen ? &feed_page : NULL;
+}
+
+static void sel_close_cb(lv_event_t *e) {
+	(void)e;
+	page_t *p = page_on_screen();
+	if (p) {
+		selection_stop(p);
+	}
+}
 
 static void row_long_cb(lv_event_t *e) {
-	if (switcher_back_drag_active() || player_sheet_drag_active()) {
+	if (metrolist_dragged()) {
 		return;
 	}
 	page_t *p = lv_event_get_user_data(e);
@@ -1816,24 +1835,35 @@ void podcastcard_open_feed(const podcast_feed_t *feed) {
 // building
 // ---------------------------------------------------------------------------
 
-static void filter_cb(lv_event_t *e) {
-	if (switcher_back_drag_active()) {
-		return;
+static bool turn(int step, bool now) {
+	page_t *p = page_on_screen();
+	int to = p ? (int)p->filter + step : -1;
+	bool there = to >= 0 && to < FILTERS;
+	if (there && now) {
+		p->filter = (filter_t)to;
+		refill(p, false);
+		if (!p->feed) {
+			titles_start();
+		}
+		pivothead_slide(p->body, (step > 0 ? 1 : -1) * lv_obj_get_width(p->body) / 3);
 	}
-	lv_obj_t *tab = lv_event_get_current_target(e);
-	page_t *p = lv_obj_get_parent(tab) == card_page.filters.bar ? &card_page : &feed_page;
-	p->filter = (filter_t)(intptr_t)lv_event_get_user_data(e);
-	refill(p, false);
-	if (!p->feed) {
-		titles_start();
+	return there;
+}
+
+static void word_clicked_cb(lv_event_t *e) {
+	int word = (int)(intptr_t)lv_event_get_user_data(e);
+	page_t *p = page_on_screen();
+	if (p && !metrolist_dragged() && word != (int)p->filter) {
+		turn(word - (int)p->filter, true);
 	}
 }
 
 static void corner_cb(lv_event_t *e) {
-	if (switcher_back_drag_active()) {
+	(void)e;
+	page_t *p = page_on_screen();
+	if (!p || metrolist_dragged()) {
 		return;
 	}
-	page_t *p = lv_event_get_user_data(e);
 	if (!p->feed) {
 		podcastcard_set_oldest_first(!podcastcard_oldest_first());
 		refill(p, false);
@@ -1854,7 +1884,7 @@ static void corner_cb(lv_event_t *e) {
 
 static void online_cb(lv_event_t *e) {
 	(void)e;
-	if (open_show.feed_id <= 0) {
+	if (open_show.feed_id <= 0 || metrolist_dragged()) {
 		return;
 	}
 	podcast_feed_t feed;
@@ -1864,150 +1894,33 @@ static void online_cb(lv_event_t *e) {
 	podcastcard_open_feed(&feed);
 }
 
-static void build_rows(page_t *p, int width) {
+static void build_rows(page_t *p) {
 	for (int i = 0; i < EP_ROW_POOL; i++) {
 		ep_row_t *row = &p->rows[i];
-		row->button = lv_btn_create(p->body);
-		lv_obj_set_size(row->button, width, EP_ROW_HEIGHT);
-		lv_obj_add_style(row->button, &theme_style_card, 0);
-		lv_obj_add_style(row->button, &theme_style_card_pressed, LV_STATE_PRESSED);
-		lv_obj_set_style_radius(row->button, 12, 0);
-		lv_obj_set_style_border_width(row->button, 0, 0);
-		lv_obj_set_style_shadow_width(row->button, 0, 0);
-		lv_obj_set_style_pad_left(row->button, 12, 0);
-		lv_obj_set_style_pad_right(row->button, 4, 0);
-		lv_obj_set_style_pad_ver(row->button, 0, 0);
-		lv_obj_set_style_pad_column(row->button, 10, 0);
-		lv_obj_set_scrollable(row->button, false);
-		lv_obj_set_hidden(row->button, true);
-		lv_obj_set_flex_flow(row->button, LV_FLEX_FLOW_ROW);
-		lv_obj_set_flex_align(row->button, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-		lv_obj_set_event_bubble(row->button, true);
-		lv_obj_add_event_cb(row->button, row_clicked_cb, LV_EVENT_CLICKED, p);
+		row->button = metrolist_row(p->body, EP_ROW_HEIGHT, row_clicked_cb, p);
 		lv_obj_add_event_cb(row->button, row_long_cb, LV_EVENT_LONG_PRESSED, p);
+		metrolist_row_text(row->button, &row->title, &row->detail);
+		row->bar = metrolist_row_bar(row->detail);
+		row->menu_btn = metrolist_row_menu(row->button, row_menu_cb, p);
 
-		// Where the episode stands: a dot never started, a ring part heard, a
-		// tick heard to the end.
-		lv_obj_t *status = lv_obj_create(row->button);
-		lv_obj_remove_style_all(status);
-		lv_obj_set_size(status, STATUS_BOX, STATUS_BOX);
-		lv_obj_set_scrollable(status, false);
-		lv_obj_set_event_bubble(status, true);
-
-		row->dot = lv_obj_create(status);
-		lv_obj_remove_style_all(row->dot);
-		lv_obj_set_size(row->dot, 12, 12);
-		lv_obj_set_style_radius(row->dot, LV_RADIUS_CIRCLE, 0);
-		lv_obj_set_style_bg_opa(row->dot, LV_OPA_COVER, 0);
-		lv_obj_set_style_bg_color(row->dot, theme()->accent, 0);
-		lv_obj_center(row->dot);
-		lv_obj_set_event_bubble(row->dot, true);
-
-		row->arc = lv_arc_create(status);
-		lv_obj_set_size(row->arc, 24, 24);
-		lv_obj_center(row->arc);
-		lv_arc_set_rotation(row->arc, 270);
-		lv_arc_set_bg_angles(row->arc, 0, 360);
-		lv_arc_set_range(row->arc, 0, 100);
-		lv_obj_remove_style(row->arc, NULL, LV_PART_KNOB);
-		lv_obj_set_style_arc_width(row->arc, 4, LV_PART_MAIN);
-		lv_obj_set_style_arc_width(row->arc, 4, LV_PART_INDICATOR);
-		lv_obj_set_style_arc_color(row->arc, theme()->surface_pressed, LV_PART_MAIN);
-		lv_obj_set_style_arc_color(row->arc, theme()->accent, LV_PART_INDICATOR);
-		lv_obj_set_style_pad_all(row->arc, 0, 0);
-		lv_obj_set_clickable(row->arc, false);
-		lv_obj_set_event_bubble(row->arc, true);
-
-		row->check = lv_image_create(status);
-		lv_image_set_src(row->check, &icon_check_small);
-		lv_obj_set_style_image_recolor(row->check, lv_color_hex(0x57c26a), 0);
-		lv_obj_set_style_image_recolor_opa(row->check, LV_OPA_COVER, 0);
-		lv_obj_center(row->check);
-		lv_obj_set_event_bubble(row->check, true);
-
-		lv_obj_t *texts = lv_obj_create(row->button);
-		lv_obj_remove_style_all(texts);
-		lv_obj_set_flex_grow(texts, 1);
-		lv_obj_set_height(texts, LV_SIZE_CONTENT);
-		lv_obj_set_style_pad_row(texts, 6, 0);
-		lv_obj_set_scrollable(texts, false);
-		lv_obj_set_event_bubble(texts, true);
-		lv_obj_set_flex_flow(texts, LV_FLEX_FLOW_COLUMN);
-
-		row->title = lv_label_create(texts);
-		lv_label_set_long_mode(row->title, LV_LABEL_LONG_DOT);
-		lv_obj_set_width(row->title, lv_pct(100));
-		lv_obj_set_height(row->title, lv_font_get_line_height(&font_ui_22));
-		lv_obj_add_style(row->title, &theme_style_text, 0);
-		lv_obj_set_style_text_font(row->title, &font_ui_22, 0);
-
-		row->detail = lv_label_create(texts);
-		lv_label_set_long_mode(row->detail, LV_LABEL_LONG_DOT);
-		lv_obj_set_width(row->detail, lv_pct(100));
-		lv_obj_set_height(row->detail, lv_font_get_line_height(&font_ui_18));
-		lv_obj_add_style(row->detail, &theme_style_text_dim, 0);
-		lv_obj_set_style_text_font(row->detail, &font_ui_18, 0);
-
-		row->bar = lv_bar_create(texts);
-		lv_obj_set_size(row->bar, lv_pct(100), 5);
-		lv_bar_set_range(row->bar, 0, 1000);
-		lv_obj_set_style_bg_color(row->bar, theme()->surface_pressed, LV_PART_MAIN);
-		lv_obj_set_style_bg_opa(row->bar, LV_OPA_COVER, LV_PART_MAIN);
-		lv_obj_set_style_bg_color(row->bar, theme()->accent, LV_PART_INDICATOR);
-		lv_obj_set_style_radius(row->bar, LV_RADIUS_CIRCLE, LV_PART_MAIN);
-		lv_obj_set_style_radius(row->bar, LV_RADIUS_CIRCLE, LV_PART_INDICATOR);
-		lv_obj_set_event_bubble(row->bar, true);
-
-		row->menu_btn = lv_btn_create(row->button);
-		lv_obj_set_size(row->menu_btn, 44, 44);
-		lv_obj_set_style_bg_opa(row->menu_btn, LV_OPA_TRANSP, 0);
-		lv_obj_set_style_border_width(row->menu_btn, 0, 0);
-		lv_obj_set_style_shadow_width(row->menu_btn, 0, 0);
-		lv_obj_set_style_pad_all(row->menu_btn, 0, 0);
-		lv_obj_add_event_cb(row->menu_btn, row_menu_cb, LV_EVENT_CLICKED, p);
-		lv_obj_t *dots = lv_image_create(row->menu_btn);
-		lv_image_set_src(dots, &icon_ellipsis_vertical);
-		lv_obj_add_style(dots, &theme_style_icon, 0);
-		lv_obj_set_style_image_recolor_opa(dots, LV_OPA_COVER, 0);
-		lv_obj_center(dots);
-
+		// As wide as the dots, whose place it takes.
 		row->mark = lv_image_create(row->button);
 		lv_image_set_src(row->mark, &icon_check);
+		lv_obj_set_width(row->mark, 52);
+		lv_image_set_inner_align(row->mark, LV_IMAGE_ALIGN_CENTER);
 		lv_obj_add_style(row->mark, &theme_style_icon, 0);
-		lv_obj_set_style_image_recolor_opa(row->mark, LV_OPA_COVER, 0);
-		lv_obj_set_style_margin_right(row->mark, 6, 0);
-		lv_obj_set_clickable(row->mark, false);
-		lv_obj_set_event_bubble(row->mark, true);
 		lv_obj_set_hidden(row->mark, true);
-
 
 		row->index = -1;
 	}
 }
 
-// The colours set by hand, again after a theme or accent change.
-static void repaint_page(page_t *p) {
-	for (int i = 0; i < EP_ROW_POOL; i++) {
-		if (!p->rows[i].button) {
-			continue;
-		}
-		lv_obj_set_style_bg_color(p->rows[i].dot, theme()->accent, 0);
-		lv_obj_set_style_arc_color(p->rows[i].arc, theme()->surface_pressed, LV_PART_MAIN);
-		lv_obj_set_style_arc_color(p->rows[i].arc, theme()->accent, LV_PART_INDICATOR);
-		lv_obj_set_style_bg_color(p->rows[i].bar, theme()->surface_pressed, LV_PART_MAIN);
-		lv_obj_set_style_bg_color(p->rows[i].bar, theme()->accent, LV_PART_INDICATOR);
-	}
-	if (p->resume_btn) {
-		lv_obj_set_style_bg_color(p->resume_btn, theme()->accent, 0);
-	}
-	if (p->page) {
-		paint_pills(p);
-	}
-}
-
+// The ticks have the accent by hand.
 static void repaint(void) {
-	repaint_page(&card_page);
-	repaint_page(&feed_page);
+	rows_invalidate(&card_page);
+	rows_invalidate(&feed_page);
+	window_update(&card_page);
+	window_update(&feed_page);
 }
 
 // The states again, after the player has moved one: the list itself, its
@@ -2031,8 +1944,7 @@ static void states_refresh(page_t *p) {
 // and closing the sheet does not load the page again.
 static void states_watch_cb(lv_timer_t *timer) {
 	(void)timer;
-	lv_obj_t *active = lv_screen_active();
-	page_t *p = active == podcastcard_screen ? &card_page : active == podcastcard_feed_screen ? &feed_page : NULL;
+	page_t *p = page_on_screen();
 	if (!p || player_sheet_is_open() || p->count == 0) {
 		return;
 	}
@@ -2060,6 +1972,7 @@ static void card_loaded_cb(lv_event_t *e) {
 static void card_unloaded_cb(lv_event_t *e) {
 	(void)e;
 	selection_stop(&card_page);
+	pivothead_slide(card_page.body, 0);
 	pthread_mutex_lock(&titles_lock);
 	titles_generation++;
 	pthread_mutex_unlock(&titles_lock);
@@ -2068,6 +1981,7 @@ static void card_unloaded_cb(lv_event_t *e) {
 static void feed_unloaded_cb(lv_event_t *e) {
 	(void)e;
 	selection_stop(&feed_page);
+	pivothead_slide(feed_page.body, 0);
 }
 
 static void feed_loaded_cb(lv_event_t *e) {
@@ -2111,39 +2025,15 @@ static void build_page(page_t *p, gui_config_t *cfg) {
 	settingsrow_title_corner_slots(p->page_title, cfg, 1);
 	p->menu_shown = -1;
 
-	// Sort on the card; follow on the catalogue.
-	lv_obj_t *corner = lv_btn_create(p->screen);
-	lv_obj_set_size(corner, 56, 56);
-	lv_obj_set_style_bg_opa(corner, LV_OPA_TRANSP, 0);
-	lv_obj_set_style_border_width(corner, 0, 0);
-	lv_obj_set_style_shadow_width(corner, 0, 0);
-	lv_obj_set_style_pad_all(corner, 0, 0);
-	lv_obj_align(corner, LV_ALIGN_TOP_RIGHT, -cfg->padding, cfg->padding + cfg->top_bar_height);
-	lv_obj_add_event_cb(corner, corner_cb, LV_EVENT_CLICKED, p);
-	p->corner_btn = corner;
-	p->corner_icon = lv_image_create(corner);
-	lv_image_set_src(p->corner_icon, p->feed ? &icon_star : &icon_sort_date_new);
-	lv_obj_add_style(p->corner_icon, &theme_style_icon, 0);
-	lv_obj_center(p->corner_icon);
-
-	// In the same place while choosing: the cross that ends it.
-	p->sel_close_btn = lv_btn_create(p->screen);
-	lv_obj_set_size(p->sel_close_btn, 56, 56);
-	lv_obj_set_style_bg_opa(p->sel_close_btn, LV_OPA_TRANSP, 0);
-	lv_obj_set_style_border_width(p->sel_close_btn, 0, 0);
-	lv_obj_set_style_shadow_width(p->sel_close_btn, 0, 0);
-	lv_obj_set_style_pad_all(p->sel_close_btn, 0, 0);
-	lv_obj_align(p->sel_close_btn, LV_ALIGN_TOP_RIGHT, -cfg->padding, cfg->padding + cfg->top_bar_height);
-	lv_obj_add_event_cb(p->sel_close_btn, sel_close_cb, LV_EVENT_CLICKED, p);
-	lv_obj_t *close_icon = lv_image_create(p->sel_close_btn);
-	lv_image_set_src(close_icon, &icon_close);
-	lv_obj_add_style(close_icon, &theme_style_icon, 0);
-	lv_obj_set_style_image_recolor_opa(close_icon, LV_OPA_COVER, 0);
-	lv_obj_center(close_icon);
+	// Sort on the card; follow on the catalogue. In the same place while
+	// choosing: the cross that ends it.
+	p->corner_btn = metrolist_button(p->screen, cfg, 0, p->feed ? &icon_star : &icon_sort_date_new, corner_cb);
+	p->corner_icon = lv_obj_get_child(p->corner_btn, 0);
+	p->sel_close_btn = metrolist_button(p->screen, cfg, 0, &icon_close, sel_close_cb);
 	lv_obj_set_hidden(p->sel_close_btn, true);
 
 	int top = settingsrow_content_top(cfg);
-	int width = cfg->screen_width - 2 * cfg->padding;
+	int width = row_width();
 
 	p->page = lv_obj_create(p->screen);
 	lv_obj_set_size(p->page, lv_pct(100), cfg->screen_height - top);
@@ -2151,7 +2041,7 @@ static void build_page(page_t *p, gui_config_t *cfg) {
 	lv_obj_set_style_bg_opa(p->page, 0, 0);
 	lv_obj_set_style_border_width(p->page, 0, 0);
 	lv_obj_set_style_radius(p->page, 0, 0);
-	lv_obj_set_style_pad_hor(p->page, cfg->padding, 0);
+	lv_obj_set_style_pad_hor(p->page, SETTINGSROW_LEFT, 0);
 	lv_obj_set_style_pad_top(p->page, 0, 0);
 	lv_obj_set_style_pad_bottom(p->page, cfg->padding, 0);
 	lv_obj_set_style_pad_gap(p->page, 14, 0);
@@ -2172,8 +2062,6 @@ static void build_page(page_t *p, gui_config_t *cfg) {
 	p->hero_cover = lv_image_create(hero);
 	lv_obj_set_size(p->hero_cover, HERO_COVER, HERO_COVER);
 	lv_image_set_inner_align(p->hero_cover, LV_IMAGE_ALIGN_CENTER);
-	lv_obj_set_style_radius(p->hero_cover, 10, 0);
-	lv_obj_set_style_clip_corner(p->hero_cover, true, 0);
 	lv_obj_set_event_bubble(p->hero_cover, true);
 	hero_placeholder(p);
 
@@ -2190,9 +2078,9 @@ static void build_page(page_t *p, gui_config_t *cfg) {
 		p->hero_author = lv_label_create(texts);
 		lv_label_set_long_mode(p->hero_author, LV_LABEL_LONG_DOT);
 		lv_obj_set_width(p->hero_author, lv_pct(100));
-		lv_obj_set_style_max_height(p->hero_author, 2 * lv_font_get_line_height(&font_ui_18), 0);
+		lv_obj_set_style_max_height(p->hero_author, 2 * lv_font_get_line_height(fonts_metro_line()), 0);
 		lv_obj_add_style(p->hero_author, &theme_style_text_dim, 0);
-		lv_obj_set_style_text_font(p->hero_author, &font_ui_18, 0);
+		lv_obj_set_style_text_font(p->hero_author, fonts_metro_line(), 0);
 		lv_label_set_text(p->hero_author, "");
 	}
 
@@ -2200,7 +2088,7 @@ static void build_page(page_t *p, gui_config_t *cfg) {
 	lv_label_set_long_mode(p->hero_counts, LV_LABEL_LONG_WRAP);
 	lv_obj_set_width(p->hero_counts, lv_pct(100));
 	lv_obj_add_style(p->hero_counts, &theme_style_text, 0);
-	lv_obj_set_style_text_font(p->hero_counts, &font_ui_20, 0);
+	lv_obj_set_style_text_font(p->hero_counts, fonts_metro_line(), 0);
 	lv_label_set_text(p->hero_counts, "");
 
 	if (!p->feed) {
@@ -2208,52 +2096,48 @@ static void build_page(page_t *p, gui_config_t *cfg) {
 		lv_label_set_long_mode(p->hero_left, LV_LABEL_LONG_WRAP);
 		lv_obj_set_width(p->hero_left, lv_pct(100));
 		lv_obj_add_style(p->hero_left, &theme_style_text, 0);
-		lv_obj_set_style_text_font(p->hero_left, &font_ui_20, 0);
+		lv_obj_set_style_text_font(p->hero_left, fonts_metro_line(), 0);
 		lv_label_set_text(p->hero_left, "");
 		lv_obj_set_hidden(p->hero_left, true);
 	}
 
-	// The big button: the episode left halfway most recently.
-	p->resume_btn = lv_btn_create(p->page);
-	lv_obj_set_size(p->resume_btn, width, 56);
-	lv_obj_set_style_radius(p->resume_btn, LV_RADIUS_CIRCLE, 0);
-	lv_obj_set_style_shadow_width(p->resume_btn, 0, 0);
-	lv_obj_set_style_border_width(p->resume_btn, 0, 0);
-	lv_obj_set_style_bg_color(p->resume_btn, theme()->accent, 0);
-	lv_obj_set_style_pad_column(p->resume_btn, 8, 0);
-	lv_obj_set_flex_flow(p->resume_btn, LV_FLEX_FLOW_ROW);
-	lv_obj_set_flex_align(p->resume_btn, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-	lv_obj_add_event_cb(p->resume_btn, resume_cb, LV_EVENT_CLICKED, p);
-	lv_obj_t *play_icon = lv_image_create(p->resume_btn);
-	lv_image_set_src(play_icon, &icon_play_small);
-	lv_obj_set_style_image_recolor(play_icon, lv_color_white(), 0);
-	lv_obj_set_style_image_recolor_opa(play_icon, LV_OPA_COVER, 0);
-	lv_obj_t *play_label = lv_label_create(p->resume_btn);
-	lv_label_set_text(play_label, tr("podcast_resume_listening"));
-	lv_obj_set_style_text_font(play_label, &font_ui_22, 0);
-	lv_obj_set_style_text_color(play_label, lv_color_white(), 0);
+	// The episode left halfway most recently.
+	p->resume_btn = settingsrow_action(p->page, "podcast_resume_listening", resume_cb, p);
+	lv_obj_add_style(settingsrow_name_label(p->resume_btn), &theme_style_accent_text, 0);
 	lv_obj_set_hidden(p->resume_btn, true);
 
 	if (!p->feed) {
 		// The same podcast in the catalogue, when its downloads say which it is.
 		p->online_row = settingsrow_add(p->page, "podcast_all_episodes_online", NULL, online_cb, NULL);
-		lv_obj_set_width(p->online_row, width);
 		lv_obj_set_hidden(p->online_row, true);
 	}
 
-	tabbar_create(&p->filters, p->page);
-	lv_obj_set_width(p->filters.bar, width);
-	tabbar_add(&p->filters, "podcast_filter_unheard", filter_cb, (void *)(intptr_t)FILTER_UNHEARD);
-	tabbar_add(&p->filters, "podcast_filter_all", filter_cb, (void *)(intptr_t)FILTER_ALL);
-	tabbar_add(&p->filters, "podcast_filter_heard", filter_cb, (void *)(intptr_t)FILTER_HEARD);
+	p->words = lv_obj_create(p->page);
+	lv_obj_remove_style_all(p->words);
+	lv_obj_set_size(p->words, width, LV_SIZE_CONTENT);
+	lv_obj_set_flex_flow(p->words, LV_FLEX_FLOW_ROW);
+	lv_obj_set_style_pad_column(p->words, WORD_GAP, 0);
+	lv_obj_set_scrollable(p->words, false);
+	lv_obj_set_event_bubble(p->words, true);
+	for (int i = 0; i < FILTERS; i++) {
+		lv_obj_t *word = lv_label_create(p->words);
+		lv_obj_set_clickable(word, true);
+		lv_obj_set_event_bubble(word, true);
+		lv_obj_set_ext_click_area(word, WORD_GAP / 2);
+		lv_obj_add_event_cb(word, word_clicked_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+	}
+	paint_words(p);
 
-	// The rows slide over this, which is exactly as tall as the list.
+	// The rows slide over this. Its presses stop here: a swipe on the episodes
+	// changes the word, one on what is above them does not.
 	p->body = lv_obj_create(p->page);
 	lv_obj_remove_style_all(p->body);
 	lv_obj_set_size(p->body, width, 1);
 	lv_obj_set_scrollable(p->body, false);
-	lv_obj_set_event_bubble(p->body, true);
-	build_rows(p, width);
+	switcher_attach_back_gesture(p->body);
+	player_sheet_attach_drag(p->body, true);
+	pivothead_swipe(p->body, turn);
+	build_rows(p);
 
 	if (p->feed) {
 		// Under the rows, in the middle.
@@ -2271,12 +2155,11 @@ static void build_page(page_t *p, gui_config_t *cfg) {
 		lv_obj_set_hidden(p->loader, true);
 	}
 
-	p->empty_label = lv_label_create(p->page);
+	p->empty_label = lv_label_create(p->body);
 	lv_label_set_long_mode(p->empty_label, LV_LABEL_LONG_WRAP);
 	lv_obj_set_width(p->empty_label, width);
-	lv_obj_set_style_text_align(p->empty_label, LV_TEXT_ALIGN_CENTER, 0);
 	lv_obj_add_style(p->empty_label, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(p->empty_label, &font_ui_22, 0);
+	lv_obj_set_style_text_font(p->empty_label, fonts_metro_line(), 0);
 	lv_obj_set_hidden(p->empty_label, true);
 
 	// What acts on the chosen episodes, a disc in the bottom right corner as on

@@ -131,3 +131,25 @@ on the library, and coming back from a book's page it is as it was left.
 - Without a card, or before the first scan, every word but settings says so. The
   panel for it, shared with Music, got the flat button.
 - The pictures nothing else used are out of the firmware (0.2 MB).
+
+## Radio and podcasts
+
+Two pages with words in place of tabs, tiles and lists on lists; picked with "continue"
+as a word of Podcasts over a block above every list.
+
+- Radio: favourites, recent, my stations, country, language, genre. It opens on the
+  favourites, else on the recent ones, else on country. The last three need the
+  network and say so without it, with a way to the wi-fi settings.
+- Podcasts: continue, followed, on the card, trending, settings. It opens on continue
+  when an episode is begun. The episode in the player has the first row, in the accent
+  colour, and a tap on it opens the player; it has no pause button of its own.
+- What a search finds is on a page of its own, under what was searched for.
+- One podcast's page keeps its cover and counts, with to hear, all and heard as words.
+  Swiping changes them on the episodes only.
+- The badges on the covers (downloaded, or copied in) are gone.
+- The flat rows of Audiobooks, Radio and Podcasts are one piece, `metrolist.c`, with
+  the thin bar for how far an episode has been heard.
+- An answer from the network is only taken by the list that asked last: words change
+  faster than it comes.
+- The page to import podcasts from a file still has its old rows.
+- The pictures nothing else used are out of the firmware.

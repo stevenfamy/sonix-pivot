@@ -229,19 +229,12 @@ ICONS = [
     ("book-headphones.svg", "book_headphones_row", 64), # audiobook rows with no cover
     # Music and Audiobooks with no card in the slot, or the card at a computer.
     ("sd-card.svg", "sd_card", 128),
-    # Podcasts on the card: the badge on a cover (copied in, or downloaded by
-    # Sonix), the line without a network, the empty folder, the OPML files.
-    ("sd-card.svg", "sd_card_badge", 16),
-    ("arrow-down-to-line.svg", "download_badge", 16),
     # Downloading the chosen episodes, on the disc of a podcast's page.
     ("arrow-down-to-line.svg", "download", 34),
-    ("wifi-off.svg", "wifi_off", 30),
-    ("folder-open.svg", "folder_open", 80),
     ("file-down.svg", "file_down", 34),
-    # An episode's state in its row, and the play and pause buttons of the podcast pages.
+    # An episode's state in its row, and the play button of the podcast pages.
     ("check.svg", "check_small", 22),
     ("play.svg", "play_small", 26),
-    ("pause.svg", "pause_small", 26),
     # The same glyph the podcast rows use, at the size the three the player
     # stands in with are drawn: an episode with no artwork gets this one.
     ("podcast-list.svg", "podcast_cover", 128),
@@ -256,12 +249,6 @@ ICONS = [
     # Over the lyrics, beside the star or the ellipsis: look the words up again
     # on LRCLIB, to replace them. The star's size, since the two sit together.
     ("lyrics-search.svg", "lyrics_search", 32),
-    ("radio-recent.svg", "radio_recent", 34), # stations played most recently
-    ("custom-radio.svg", "radio_custom", 34), # the stations written into radio.txt
-    # Under a station's name: the stream's quality, one glyph in four colours
-    # that follow the theme, so white like the rest of this list and tinted by
-    # the page (radiopage.c). The size of the track rows' quality badges.
-    ("radio-quality.svg", "radio_quality", 26),
     ("refresh.svg", "refresh", 34), # the Processes page's refresh
     # Audiobook transport: the four jumps the two buttons can be set to, plus
     # the chapter list. Which pair is on screen follows Settings -> Audiobooks
@@ -418,10 +405,6 @@ COLOR_ICONS = [
     ("podcast-badge.png", "podcast_badge", 52),
 
 
-    ("simpledark-genres.svg", "simpledark_genres", MAIN_MENU_ICON_SIZE),
-    ("simpledark-favourites.svg", "simpledark_favourites", MAIN_MENU_ICON_SIZE),
-    ("radio-card-language.svg", "radio_card_language", SECTION_ICON_SIZE),
-    ("radio-card-country.svg", "radio_card_country", SECTION_ICON_SIZE),
 ]
 
 

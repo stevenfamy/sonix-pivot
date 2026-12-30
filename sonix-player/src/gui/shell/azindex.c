@@ -250,7 +250,7 @@ static void theme_refresh(void) {
 	}
 }
 
-azindex_t *azindex_create(lv_obj_t *screen, gui_config_t *cfg, lv_obj_t *list, int row_pitch,
+azindex_t *azindex_create(lv_obj_t *screen, gui_config_t *cfg, int top, lv_obj_t *list, int row_pitch,
 						  void (*jumped)(void)) {
 	if (strip_count >= MAX_STRIPS) {
 		return NULL;
@@ -263,12 +263,10 @@ azindex_t *azindex_create(lv_obj_t *screen, gui_config_t *cfg, lv_obj_t *list, i
 	ix->row_pitch = row_pitch;
 	ix->jumped = jumped;
 
-	int content_top = settingsrow_content_top(cfg);
-
 	ix->bar = lv_obj_create(screen);
 	lv_obj_remove_style_all(ix->bar);
-	lv_obj_set_size(ix->bar, BAR_WIDTH, cfg->screen_height - content_top - 8);
-	lv_obj_align(ix->bar, LV_ALIGN_TOP_RIGHT, -2, content_top + 4);
+	lv_obj_set_size(ix->bar, BAR_WIDTH, cfg->screen_height - top - 8);
+	lv_obj_align(ix->bar, LV_ALIGN_TOP_RIGHT, -2, top + 4);
 	lv_obj_set_style_bg_color(ix->bar, theme()->surface, 0);
 	lv_obj_set_style_bg_opa(ix->bar, LV_OPA_60, 0);
 	lv_obj_set_style_radius(ix->bar, BAR_WIDTH / 2, 0);

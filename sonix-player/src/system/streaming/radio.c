@@ -362,7 +362,8 @@ static int pending_offset;
 static bool worker_started;
 
 static radio_job_t job_state = RADIO_JOB_IDLE;
-static unsigned job_serial;
+static unsigned pending_number; // of the job queued last
+static unsigned done_number;	// of the one the results are from
 
 static radio_term_t result_terms[RADIO_MAX_TERMS];
 static int result_term_count;
@@ -559,7 +560,7 @@ static void sort_terms(radio_browse_t kind, radio_term_t *terms, int count) {
 	qsort(terms, (size_t)count, sizeof(*terms), term_by_label);
 }
 
-static void run_terms_job(radio_browse_t kind) {
+static void run_terms_job(radio_browse_t kind, unsigned number) {
 	const char *path = NULL;
 	switch (kind) {
 	case RADIO_BROWSE_LANGUAGES:
@@ -582,7 +583,7 @@ static void run_terms_job(radio_browse_t kind) {
 	if (!body) {
 		pthread_mutex_lock(&job_lock);
 		job_state = RADIO_JOB_FAILED;
-		job_serial++;
+		done_number = number;
 		pthread_mutex_unlock(&job_lock);
 		return;
 	}
@@ -601,7 +602,7 @@ static void run_terms_job(radio_browse_t kind) {
 		memcpy(result_terms, terms, sizeof(*terms) * (size_t)count);
 	}
 	job_state = terms ? RADIO_JOB_OK : RADIO_JOB_FAILED;
-	job_serial++;
+	done_number = number;
 	pthread_mutex_unlock(&job_lock);
 
 	free(terms);
@@ -609,7 +610,7 @@ static void run_terms_job(radio_browse_t kind) {
 
 // Hands the parsed result over and wakes the page. Shared by the two jobs
 // that produce stations.
-static void publish_stations(char *body) {
+static void publish_stations(char *body, unsigned number) {
 	radio_station_t *parsed = body ? calloc(RADIO_MAX_STATIONS, sizeof(*parsed)) : NULL;
 	int raw = 0;
 	int count = parsed ? parse_stations(body, parsed, RADIO_MAX_STATIONS, &raw) : 0;
@@ -623,13 +624,13 @@ static void publish_stations(char *body) {
 		memcpy(result_stations, parsed, sizeof(*parsed) * (size_t)count);
 	}
 	job_state = parsed ? RADIO_JOB_OK : RADIO_JOB_FAILED;
-	job_serial++;
+	done_number = number;
 	pthread_mutex_unlock(&job_lock);
 
 	free(parsed);
 }
 
-static void run_search_job(const char *text, int offset) {
+static void run_search_job(const char *text, int offset, unsigned number) {
 	char encoded[512];
 	http_url_encode(text, encoded, sizeof(encoded));
 
@@ -651,10 +652,10 @@ static void run_search_job(const char *text, int offset) {
 				 encoded, RADIO_PAGE_SIZE, offset);
 		body = api_get(path);
 	}
-	publish_stations(body);
+	publish_stations(body, number);
 }
 
-static void run_stations_job(radio_browse_t browse, const char *value, int offset) {
+static void run_stations_job(radio_browse_t browse, const char *value, int offset, unsigned number) {
 	char encoded[512];
 	http_url_encode(value, encoded, sizeof(encoded));
 
@@ -696,7 +697,7 @@ static void run_stations_job(radio_browse_t browse, const char *value, int offse
 		body = api_get(path);
 	}
 
-	publish_stations(body);
+	publish_stations(body, number);
 }
 
 static void *worker_main(void *arg) {
@@ -711,6 +712,7 @@ static void *worker_main(void *arg) {
 		job_kind_t kind = pending_kind;
 		radio_browse_t browse = pending_browse;
 		int offset = pending_offset;
+		unsigned number = pending_number;
 		char value[128];
 		snprintf(value, sizeof(value), "%s", pending_value);
 		pending_kind = JOB_NONE;
@@ -718,35 +720,37 @@ static void *worker_main(void *arg) {
 		pthread_mutex_unlock(&job_lock);
 
 		if (kind == JOB_TERMS) {
-			run_terms_job(browse);
+			run_terms_job(browse, number);
 		} else if (kind == JOB_SEARCH) {
-			run_search_job(value, offset);
+			run_search_job(value, offset, number);
 		} else {
-			run_stations_job(browse, value, offset);
+			run_stations_job(browse, value, offset, number);
 		}
 	}
 	return NULL;
 }
 
-static void queue_job(job_kind_t kind, radio_browse_t browse, const char *value, int offset) {
+static unsigned queue_job(job_kind_t kind, radio_browse_t browse, const char *value, int offset) {
 	pthread_mutex_lock(&job_lock);
 	pending_kind = kind;
 	pending_browse = browse;
 	pending_offset = offset < 0 ? 0 : offset;
 	snprintf(pending_value, sizeof(pending_value), "%s", value ? value : "");
 	job_state = RADIO_JOB_BUSY;
+	unsigned number = ++pending_number;
 	pthread_cond_signal(&job_wake);
 	pthread_mutex_unlock(&job_lock);
+	return number;
 }
 
-void radio_request_terms(radio_browse_t kind) { queue_job(JOB_TERMS, kind, NULL, 0); }
+unsigned radio_request_terms(radio_browse_t kind) { return queue_job(JOB_TERMS, kind, NULL, 0); }
 
-void radio_request_stations(radio_browse_t kind, const char *value, int offset) {
-	queue_job(JOB_STATIONS, kind, value, offset);
+unsigned radio_request_stations(radio_browse_t kind, const char *value, int offset) {
+	return queue_job(JOB_STATIONS, kind, value, offset);
 }
 
-void radio_request_search(const char *text, int offset) {
-	queue_job(JOB_SEARCH, RADIO_BROWSE_LANGUAGES, text, offset);
+unsigned radio_request_search(const char *text, int offset) {
+	return queue_job(JOB_SEARCH, RADIO_BROWSE_LANGUAGES, text, offset);
 }
 
 radio_job_t radio_job_state(void) {
@@ -756,9 +760,9 @@ radio_job_t radio_job_state(void) {
 	return s;
 }
 
-unsigned radio_job_serial(void) {
+unsigned radio_job_done(void) {
 	pthread_mutex_lock(&job_lock);
-	unsigned s = job_serial;
+	unsigned s = done_number;
 	pthread_mutex_unlock(&job_lock);
 	return s;
 }

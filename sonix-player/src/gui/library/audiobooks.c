@@ -15,6 +15,7 @@
 #include "src/gui/shell/confirm.h"
 #include "src/gui/shell/gridpage.h"
 #include "src/gui/shell/icons.h"
+#include "src/gui/shell/metrolist.h"
 #include "src/gui/shell/metrotext.h"
 #include "src/gui/shell/pivothead.h"
 #include "src/gui/shell/popover.h"
@@ -49,10 +50,8 @@ static void start_scan(void *user);
 #define ROW_HEIGHT 100
 #define ROW_GAP 8
 #define ROW_PITCH (ROW_HEIGHT + ROW_GAP)
-#define ROW_PAD 14
 #define THUMB_SIZE 72
 #define ROW_POOL COVERLOADER_AUDIOBOOKS_COUNT
-#define SORT_SIZE 56
 
 // The words of the page, and the one that is lit.
 enum { WORD_CONTINUE, WORD_LIBRARY, WORD_AUTHORS, WORD_SERIES, WORD_FINISHED, WORD_BOOKMARKS, WORD_SETTINGS, WORDS };
@@ -167,131 +166,13 @@ static void show_sort(lv_obj_t *button, list_id_t list) {
 	lv_image_set_src(lv_obj_get_child(button, 0), sort_icon(list_sort(list)));
 }
 
-static lv_obj_t *sort_button(lv_obj_t *screen, lv_event_cb_t cb) {
-	lv_obj_t *button = lv_button_create(screen);
-	lv_obj_remove_style_all(button);
-	lv_obj_set_size(button, SORT_SIZE, SORT_SIZE);
-	lv_obj_align(button, LV_ALIGN_TOP_RIGHT, -page_cfg->padding, page_cfg->padding + page_cfg->top_bar_height);
-	lv_obj_add_event_cb(button, cb, LV_EVENT_CLICKED, NULL);
-
-	lv_obj_t *icon = lv_image_create(button);
-	lv_obj_add_style(icon, &theme_style_icon, 0);
-	lv_obj_center(icon);
-	return button;
-}
-
-// The end of a drag across the page, which is no tap.
-static bool dragged(void) {
-	return pivothead_swiped() || player_sheet_drag_active() || switcher_back_drag_active();
-}
-
 static bool turn(int step, bool now);
 static void show_word(int word, bool slide);
 
-// Puts a body on the page, under the words, or on a screen with a plain
-// heading. The books and the options are each there once, and go where they are
-// wanted.
+// The books and the options are each there once, and go where they are wanted:
+// on the page, under the words, or on a screen with a plain heading.
 static void place(lv_obj_t *body, lv_obj_t *screen) {
-	if (lv_obj_get_parent(body) == screen) {
-		return;
-	}
-	int top = screen == audiobooks_screen ? page_top : settingsrow_content_top(page_cfg);
-	lv_obj_set_parent(body, screen);
-	lv_obj_set_pos(body, 0, top);
-	lv_obj_set_height(body, page_cfg->screen_height - top);
-}
-
-// The two lines of a row, a name and a grey one under it.
-static void row_text(lv_obj_t *button, lv_obj_t **name_out, lv_obj_t **line_out) {
-	lv_obj_t *box = lv_obj_create(button);
-	lv_obj_remove_style_all(box);
-	lv_obj_set_height(box, LV_SIZE_CONTENT);
-	lv_obj_set_flex_grow(box, 1);
-	lv_obj_set_flex_flow(box, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_scrollable(box, false);
-	lv_obj_set_clickable(box, false); // the row's own press
-
-	lv_obj_t *name = lv_label_create(box);
-	lv_label_set_long_mode(name, LV_LABEL_LONG_DOT);
-	lv_obj_set_width(name, lv_pct(100));
-
-	lv_obj_t *line = lv_label_create(box);
-	lv_label_set_long_mode(line, LV_LABEL_LONG_DOT);
-	lv_obj_set_size(line, lv_pct(100), lv_font_get_line_height(fonts_metro(false)));
-	lv_obj_add_style(line, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(line, fonts_metro(false), 0);
-
-	*name_out = name;
-	*line_out = line;
-}
-
-// A name too long for the large type goes smaller, and then has `lines` lines
-// before it ends in dots.
-static void row_name(lv_obj_t *label, const char *text, int width, int lines) {
-	lv_point_t size;
-	lv_text_get_size(&size, text, fonts_metro_row(), 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-	bool fits = size.x <= width;
-	const lv_font_t *font = fits ? fonts_metro_row() : fonts_metro_line();
-	int most = fits ? 1 : lines;
-	lv_obj_set_style_text_font(label, font, 0);
-	// A cap and not a height is what puts the dots at the end of the last line.
-	lv_obj_set_style_max_height(
-		label, most * lv_font_get_line_height(font) + (most - 1) * lv_obj_get_style_text_line_space(label, LV_PART_MAIN), 0);
-	lv_label_set_text(label, text);
-}
-
-static lv_obj_t *row_button(lv_obj_t *body, int height, lv_event_cb_t clicked) {
-	lv_obj_t *button = lv_button_create(body);
-	settingsrow_plain(button);
-	lv_obj_set_height(button, height);
-	lv_obj_set_style_pad_ver(button, 0, 0);
-	lv_obj_set_style_pad_column(button, ROW_PAD, 0);
-	lv_obj_set_flex_flow(button, LV_FLEX_FLOW_ROW);
-	lv_obj_set_flex_align(button, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-	lv_obj_set_hidden(button, true);
-	lv_obj_add_event_cb(button, clicked, LV_EVENT_CLICKED, NULL);
-	return button;
-}
-
-// The viewport of a windowed list: a scrollable page with a fixed-height canvas
-// inside it, so twelve row widgets can stand in for however many entries.
-static lv_obj_t *make_viewport(lv_obj_t **body_out, lv_obj_t **empty_out, lv_event_cb_t scroll_cb) {
-	lv_obj_t *list = lv_obj_create(audiobooks_screen);
-	lv_obj_set_size(list, lv_pct(100), page_cfg->screen_height - page_top);
-	lv_obj_set_pos(list, 0, page_top);
-	lv_obj_set_style_bg_opa(list, 0, 0);
-	lv_obj_set_style_border_width(list, 0, 0);
-	lv_obj_set_style_radius(list, 0, 0);
-	lv_obj_set_style_pad_hor(list, SETTINGSROW_LEFT, 0);
-	lv_obj_set_style_pad_ver(list, 0, 0);
-	lv_obj_set_scroll_dir(list, LV_DIR_VER);
-	lv_obj_set_scrollbar_mode(list, LV_SCROLLBAR_MODE_AUTO);
-	lv_obj_add_event_cb(list, scroll_cb, LV_EVENT_SCROLL, NULL);
-	lv_obj_t *body = lv_obj_create(list);
-	lv_obj_set_width(body, lv_pct(100));
-	lv_obj_set_height(body, 1);
-	lv_obj_set_pos(body, 0, 0);
-	lv_obj_set_style_bg_opa(body, 0, 0);
-	lv_obj_set_style_border_width(body, 0, 0);
-	lv_obj_set_style_pad_all(body, 0, 0);
-	lv_obj_set_scrollable(body, false);
-	lv_obj_set_event_bubble(body, true);
-
-	lv_obj_t *empty = lv_label_create(list);
-	lv_obj_set_width(empty, lv_pct(100));
-	lv_label_set_long_mode(empty, LV_LABEL_LONG_WRAP);
-	lv_obj_add_style(empty, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(empty, fonts_metro_line(), 0);
-	lv_obj_set_y(empty, ROW_PAD);
-	lv_obj_set_hidden(empty, true);
-
-	switcher_attach_back_gesture(list);
-	player_sheet_attach_drag(list, true);
-	pivothead_swipe(list, turn);
-
-	*body_out = body;
-	*empty_out = empty;
-	return list;
+	metrolist_place(body, page_cfg, screen, screen == audiobooks_screen ? page_top : settingsrow_content_top(page_cfg));
 }
 
 // ---------------------------------------------------------------------------
@@ -446,7 +327,7 @@ static void row_bind(row_t *row, int index) {
 
 	lv_obj_set_hidden(row->button, false);
 	lv_obj_set_y(row->button, index * ROW_PITCH);
-	row_name(row->label, book->name, row_width - THUMB_SIZE - ROW_PAD, 2);
+	metrolist_name(row->label, book->name, row_width - THUMB_SIZE - METROLIST_GAP, 2);
 	lv_label_set_text(row->author, book->author);
 	lv_obj_set_hidden(row->author, !book->author[0] || books_list == LIST_AUTHOR_BOOKS);
 	row_show_glyph(row);
@@ -746,7 +627,7 @@ void audiobooks_play_at(const char *book, const char *file, double seconds) {
 }
 
 static void book_clicked_cb(lv_event_t *e) {
-	if (dragged()) {
+	if (metrolist_dragged()) {
 		return; // a swipe across the list, not a tap
 	}
 
@@ -813,17 +694,17 @@ static void books_open(list_id_t list, const char *value, const char *title) {
 static void build_books(void) {
 	lv_obj_add_style(books_screen, &theme_style_screen, 0);
 	books_title = settingsrow_title(books_screen, page_cfg, "audiobooks");
-	books_sort = sort_button(books_screen, books_sort_cb);
+	books_sort = metrolist_button(books_screen, page_cfg, 0, &icon_sort_az, books_sort_cb);
 
-	book_list = make_viewport(&book_body, &empty_label, books_scroll_cb);
+	book_list = metrolist_create(audiobooks_screen, page_cfg, page_top, turn, books_scroll_cb, &book_body, &empty_label);
 
 	for (int i = 0; i < ROW_POOL; i++) {
 		row_t *row = &rows[i];
-		row->button = row_button(book_body, ROW_HEIGHT, book_clicked_cb);
+		row->button = metrolist_row(book_body, ROW_HEIGHT, book_clicked_cb, NULL);
 		row->icon = lv_image_create(row->button);
 		lv_obj_set_size(row->icon, THUMB_SIZE, THUMB_SIZE);
 		lv_image_set_inner_align(row->icon, LV_IMAGE_ALIGN_CENTER);
-		row_text(row->button, &row->label, &row->author);
+		metrolist_row_text(row->button, &row->label, &row->author);
 		row->index = -1;
 	}
 
@@ -908,7 +789,7 @@ static void name_row_bind(name_row_t *row, int index) {
 	}
 	lv_obj_set_hidden(row->button, false);
 	lv_obj_set_y(row->button, index * NAME_ROW_PITCH);
-	row_name(row->label, shown_name(names[index].name), row_width, 1);
+	metrolist_name(row->label, shown_name(names[index].name), row_width, 1);
 	int books = names[index].books;
 	char word[128];
 	metro_lower(tr(books == 1 ? "audiobook_one" : "audiobook_many"), word, sizeof(word));
@@ -959,7 +840,7 @@ static void reload_names(void) {
 }
 
 static void name_clicked_cb(lv_event_t *e) {
-	if (dragged()) {
+	if (metrolist_dragged()) {
 		return;
 	}
 	lv_obj_t *button = lv_event_get_current_target(e);
@@ -979,11 +860,11 @@ static void name_clicked_cb(lv_event_t *e) {
 }
 
 static void build_names(void) {
-	names_list = make_viewport(&names_body, &names_empty, names_scroll_cb);
+	names_list = metrolist_create(audiobooks_screen, page_cfg, page_top, turn, names_scroll_cb, &names_body, &names_empty);
 	for (int i = 0; i < ROW_POOL; i++) {
 		name_row_t *row = &name_rows[i];
-		row->button = row_button(names_body, NAME_ROW_HEIGHT, name_clicked_cb);
-		row_text(row->button, &row->label, &row->count);
+		row->button = metrolist_row(names_body, NAME_ROW_HEIGHT, name_clicked_cb, NULL);
+		metrolist_row_text(row->button, &row->label, &row->count);
 		lv_obj_add_style(row->label, &theme_style_text, 0);
 		row->index = -1;
 	}
@@ -1458,13 +1339,13 @@ static bool turn(int step, bool now) {
 
 static void word_clicked_cb(lv_event_t *e) {
 	int word = (int)(intptr_t)lv_event_get_user_data(e);
-	if (!dragged() && word != lit) {
+	if (!metrolist_dragged() && word != lit) {
 		turn(word - lit, true);
 	}
 }
 
 static void page_sort_cb(lv_event_t *e) {
-	if (dragged()) {
+	if (metrolist_dragged()) {
 		return;
 	}
 	sort_menu_show(lv_event_get_current_target(e), WORD_LISTS[lit], lit_books() ? reload_books : reload_names);
@@ -1472,7 +1353,7 @@ static void page_sort_cb(lv_event_t *e) {
 
 static void section_scan_cb(lv_event_t *e) {
 	(void)e;
-	if (!dragged()) {
+	if (!metrolist_dragged()) {
 		start_scan(NULL);
 	}
 }
@@ -1530,14 +1411,14 @@ static void build_page(void) {
 	lv_obj_set_scrollable(audiobooks_screen, false); // or a page swiped right takes its heading along
 	// Up to the button's glyph, not its edge: the word just fits its second size.
 	pivothead_build(&head, audiobooks_screen, page_cfg, "audiobooks",
-					page_cfg->screen_width - page_cfg->padding - SORT_SIZE + 6);
+					page_cfg->screen_width - page_cfg->padding - METROLIST_BUTTON + 6);
 	pivothead_set_heading(&head, "audiobooks");
 	player_sheet_attach_drag(head.heading, true);
 	for (int i = 0; i < WORDS; i++) {
 		pivothead_add_word(&head, word_clicked_cb, (void *)(intptr_t)i);
 	}
 	pivothead_light(&head, WORD_TAGS, lit, false);
-	page_sort = sort_button(audiobooks_screen, page_sort_cb);
+	page_sort = metrolist_button(audiobooks_screen, page_cfg, 0, &icon_sort_az, page_sort_cb);
 
 	marks_body = audiobookextras_books_body(audiobooks_screen, page_cfg, page_top);
 	pivothead_swipe(marks_body, turn);

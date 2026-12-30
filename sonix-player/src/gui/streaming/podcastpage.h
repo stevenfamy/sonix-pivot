@@ -9,16 +9,13 @@
 
 void podcastpage_init(gui_config_t *cfg);
 
-// The section's screen, for the streaming grid. There is only one: the two
-// entries are pills -- like the audiobooks' all / recent / finished -- and a
-// pill changes what is underneath rather than navigating elsewhere, so the
-// list sits on the same screen.
+// Podcasts on one page with words across the top: the episodes to continue, the
+// followed podcasts, the ones on the card, the chart, and the settings. What a
+// search found is on a screen of its own.
 extern lv_obj_t *podcast_screen;
 
-// Where leaving the player returns to after a podcast was opened from there.
-// The same object as podcast_screen; both names remain because they say
-// different things to the reader.
-extern lv_obj_t *podcast_list_screen;
+// Opens the section on the first word with something under it.
+void podcastpage_open(void);
 
 // Opens a podcast's page. Called by "show podcast" in the track menu, which
 // read the id from the sidecar file of the episode playing. False when it
@@ -29,7 +26,7 @@ bool podcastpage_open_feed(long long feed_id, const char *title);
 // control centre's sleep button for podcasts opens on a long press.
 lv_obj_t *podcastpage_settings_screen(void);
 
-// Back to the section on the followed podcasts: where the OPML import ends.
+// Back to the page on the followed podcasts: where the OPML import ends.
 void podcastpage_open_followed(void);
 
 // ---------------------------------------------------------------------------

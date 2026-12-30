@@ -84,9 +84,10 @@ void radio_init(void);
 // Display the familiar name for a directory country code.
 void radio_country_label(const char *name, const char *code, char *out, size_t size);
 
-// Asks for one of the three "browse by" lists, replacing whatever was in
-// flight: the old answer is no longer wanted.
-void radio_request_terms(radio_browse_t kind);
+// Asks for one of the three "browse by" lists, in place of a request still
+// waiting. One already on its way ends first, so each has a number, returned
+// here, and an answer is only the caller's under its own: see radio_job_done().
+unsigned radio_request_terms(radio_browse_t kind);
 
 // How many stations one request brings back. Lists are paged rather than
 // capped, since a country can hold thousands of stations: the page asks for the
@@ -96,19 +97,19 @@ void radio_request_terms(radio_browse_t kind);
 // Asks for the stations under one term. `kind` says which list `value` came
 // from; `value` is the entry's `name`, matched exactly. `offset` is how many to
 // skip: 0 for the first page, then RADIO_PAGE_SIZE at a time.
-void radio_request_stations(radio_browse_t kind, const char *value, int offset);
+unsigned radio_request_stations(radio_browse_t kind, const char *value, int offset);
 
 // Stations whose name contains `text`. Fills the same result list as
 // radio_request_stations().
-void radio_request_search(const char *text, int offset);
+unsigned radio_request_search(const char *text, int offset);
 
 // Where the current job is. Reading OK or FAILED leaves it there until the
 // next request, so a page that redraws twice sees the same answer twice.
 radio_job_t radio_job_state(void);
 
-// Bumped every time a job finishes, so a page can redraw only when there is
-// something new.
-unsigned radio_job_serial(void);
+// The number of the request that finished last: the results, and the state, are
+// from that one.
+unsigned radio_job_done(void);
 
 // Copies out whatever the last finished job produced. The two are exclusive:
 // a terms job fills the first, a stations job the second.
