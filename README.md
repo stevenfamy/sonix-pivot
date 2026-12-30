@@ -24,7 +24,7 @@ Qobuz, iPod mode, the other themes and all visualisers but one
 > Work in progress and not released. It is tried on one real R1, its maker's.
 > Flash at your own risk: nobody here is responsible if it breaks your device.
 
-<p align="center"><img src="docs/screenshots/metro-home.png" width="200" alt="Metro home screen"> <img src="docs/screenshots/metro-lists.png" width="200" alt="Metro music lists"> <img src="docs/screenshots/metro-stats.png" width="200" alt="Metro stats"> <img src="docs/screenshots/metro-settings.png" width="200" alt="Metro settings"> <img src="docs/screenshots/metro-now-playing.png" width="200" alt="Metro Now Playing"> <img src="docs/screenshots/metro-now-playing-controls.png" width="200" alt="Metro Now Playing controls"> <img src="docs/screenshots/metro-quick-panel.png" width="200" alt="Metro quick panel"> <img src="docs/screenshots/metro-lock-screen.png" width="200" alt="Metro lock screen"></p>
+<p align="center"><img src="docs/screenshots/metro-home.png" width="200" alt="Metro home screen"> <img src="docs/screenshots/metro-lists.png" width="200" alt="Metro music lists"> <img src="docs/screenshots/metro-smart-playlist.png" width="200" alt="A smart playlist, written as a sentence"> <img src="docs/screenshots/metro-downloads.png" width="200" alt="All missing artist photos in one go"> <img src="docs/screenshots/metro-stats.png" width="200" alt="Metro stats"> <img src="docs/screenshots/metro-settings.png" width="200" alt="Metro settings"> <img src="docs/screenshots/metro-now-playing.png" width="200" alt="Metro Now Playing"> <img src="docs/screenshots/metro-now-playing-controls.png" width="200" alt="Metro Now Playing controls"> <img src="docs/screenshots/metro-quick-panel.png" width="200" alt="Metro quick panel"> <img src="docs/screenshots/metro-lock-screen.png" width="200" alt="Metro lock screen"></p>
 
 ## Credits
 
@@ -76,9 +76,10 @@ with Microsoft or HiBy.
   **music** at the top is the way back to Home; swiping right works too.
 - **Letters**: while a long list scrolls, a square shows the letter you are at. Tap
   it for all the letters as tiles, and tap one to go there.
-- **Smart playlists** stand above your own playlists, each with a blue tile. One is
-  a sentence, such as "songs in *jazz* or *soul*, *no favourites*, *least played*
-  first, at most *50*": tap a blue word to change it, and the number under it says
+- **Smart playlists** stand above your own playlists, each with a tile in the
+  accent colour. One is a sentence, such as "songs in *jazz* or *soul*,
+  *no favourites*, *least played* first, at most *50*": tap a coloured word to
+  change it, and the number under it says
   how many songs match. One can also ask for a word in a folder's name, "in folders
   with *chinese*". They are up to date each time you open one. Four are there to
   start with, yours to change or delete.

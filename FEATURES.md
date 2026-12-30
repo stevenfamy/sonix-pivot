@@ -44,7 +44,7 @@ This is everything Sonix Pivot can do today, on the **HiBy R1**.
 - **Selection** - long press a track, album or artist to select more, then add them all to the queue, to the favourites or to a playlist, or remove them from a playlist.
 - **Delete tracks** from the card, after asking (turn it on in the settings first).
 - **Playlists** - one of the words of the Music page, each with the covers of its first four albums. Create, rename, reorder and delete. An empty one says how to fill it. You can back them up to the card as `.m3u` files that other players can read, and import `.m3u` playlists back, even when some files were moved.
-- **Smart playlists** - playlists made of rules instead of songs, above your own. The rules read as a sentence: tap the blue words to choose genres, artists, years, a word in the name of the folder, favourites, sound quality, when a song was last played or added, the order and the most songs, and see how many match. They are up to date every time you open one. Four come with the player: recently added, never played, not played lately and forgotten favourites. Change or delete them as you like. What was played is what this player has counted.
+- **Smart playlists** - playlists made of rules instead of songs, above your own. The rules read as a sentence: tap the coloured words to choose genres, artists, years, a word in the name of the folder, favourites, sound quality, when a song was last played or added, the order and the most songs, and see how many match. They are up to date every time you open one. Four come with the player: recently added, never played, not played lately and forgotten favourites. Change or delete them as you like. What was played is what this player has counted.
 
 ## Playback
 
@@ -54,10 +54,10 @@ This is everything Sonix Pivot can do today, on the **HiBy R1**.
 - **Add to queue** - as the next track or at the end.
 - **Queue** - reorder it, select tracks in it, and see the **history** of what you played today, yesterday and before.
 - **Gapless** - no silence between tracks of the same album, also over Bluetooth.
-- **Fade** - the end of a track fades into the next one, from 1 to 10 seconds.
+- **Fade** - the end of a track fades into the next one, from 1 to 10 seconds. Tracks that follow each other on one album are left alone.
 - **ReplayGain** - off, by track, by album, or by track only when shuffled, read from the tags.
 - **Remember track** - the queue and the position are still there after a restart. You can also open Now Playing straight away at startup.
-- **Sleep timer** - set a time and the playback pauses by itself when it runs out. There is one for music, one for audiobooks and one for podcasts.
+- **Sleep timer** - set a time and the playback pauses by itself when it runs out. Music fades out over the last 20 seconds. There is one for music, one for audiobooks and one for podcasts.
 
 ## Now Playing
 
@@ -73,7 +73,7 @@ This is everything Sonix Pivot can do today, on the **HiBy R1**.
 
 ## Lyrics
 
-- Tap the microphone beside the cover to show the lyrics, or swipe left next to the cover. The ring in the corner goes back to the cover. Synced lyrics follow the song line by line, tapping a line plays from there, and the screen stays on while you read them.
+- Tap the microphone beside the cover to show the lyrics, or swipe left next to the cover. The ring in the corner goes back to the cover. Synced lyrics follow the song line by line, and a line and its translation light up together; tapping a line plays from there, and the screen stays on while you read them.
 - Lyrics are read from a `.lrc` or `.txt` file with the same name as the track, or from the tags of the file.
 - **Download from LRCLIB** - when a track has no lyrics, the player can look for them online: those with the song's length come first, and you can read one before applying it (synced or text only). If Wi-Fi is off, it asks to turn it on and starts the search by itself.
 - **All at once** - More > Downloads looks for the lyrics of every song that has none, and saves them beside the songs.
