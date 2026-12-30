@@ -187,6 +187,8 @@ static void unpin(void *user) {
 	library_pin_remove(held.kind, held.value);
 }
 
+static void put_away_under_player(void);
+
 static const char *pin_name(const library_pin_t *pin) {
 	return pin->name[0] == LIBRARY_SMART_GIVEN ? tr(pin->name + 1) : pin->name;
 }
@@ -196,6 +198,7 @@ static void tile_held_cb(lv_event_t *e) {
 	if (swiped() || !shown || i >= shown->pins) {
 		return;
 	}
+		put_away_under_player();
 	lv_indev_wait_release(lv_indev_active()); // which the drag does not hear of
 	drag_tracking = false;
 	held = shown->items[i];
@@ -517,6 +520,7 @@ static bool back_closes(void) {
 	go(false);
 	return true;
 }
+		put_away_under_player();
 
 static void clicks_on(void *unused) {
 	(void)unused;
@@ -543,6 +547,15 @@ static void drag_cb(lv_event_t *e) {
 	if (code != LV_EVENT_PRESSING && drag_clicks_off) {
 		lv_async_call(clicks_on, NULL); // after the click this ends with
 	}
+// The way back from the player is to Home and not to the panel. Out of sight:
+// the turn to the player begins with what is still on the glass.
+static void put_away_under_player(void) {
+	if (is_open && player_sheet_is_open()) {
+		is_open = false;
+		slide_done();
+	}
+}
+
 	if (!drag_tracking) {
 		return;
 	}
