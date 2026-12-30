@@ -1,9 +1,10 @@
 #!/bin/bash
 # Rebuilds a Sonix .upt that is known to work on the player, swapping in only
-# this tree's sonix_player, sonix_launch and usr/resource/sonix, and leaving
-# out the stock files nothing uses (STOCK_UNUSED in sonix_firmware_packer.sh).
-# The kernel, the start scripts and everything else of the stock base stay byte
-# for byte as they were, so a flash that fails can only be down to those.
+# this tree's sonix_player, sonix_launch, usr/resource/sonix and the boot logo
+# (its pictures and the start script that shows one), and leaving out the stock
+# files nothing uses (STOCK_UNUSED in sonix_firmware_packer.sh). The kernel, the
+# other start scripts and everything else of the stock base stay byte for byte as
+# they were, so a flash that fails can only be down to those.
 #
 #   ./sonix_repack.sh visualiser_r1.upt R1 r1.upt
 #
@@ -40,7 +41,7 @@ unsquashfs -q -d "$W/root" "$W/old.squashfs" > /dev/null
 [ -f "$W/root/module_driver/x1600_hiby_r1_sound_card.sh" ] || { echo "$SRC is not for a HiBy R1: refusing" >&2; exit 1; }
 # Everything below writes or deletes through these paths: a symlink in an image would
 # send it outside the work folder.
-for p in etc usr usr/bin usr/lib usr/share usr/resource usr/resource/sonix usr/bin/sonix_player usr/bin/sonix_launch; do
+for p in etc etc/init.d etc/init.d/S11jpeg_display_shell etc/boot-logo usr usr/bin usr/lib usr/share usr/resource usr/resource/sonix usr/bin/sonix_player usr/bin/sonix_launch; do
 	[ ! -L "$W/root/$p" ] || { echo "$SRC has a symlink at $p: refusing" >&2; exit 1; }
 done
 
@@ -48,7 +49,10 @@ install -m 777 sonix_player "$W/root/usr/bin/sonix_player"
 install -m 755 sonix_launch "$W/root/usr/bin/sonix_launch"
 rm -rf "$W/root/usr/resource/sonix"
 cp -r "assets/$MODEL/usr/resource/sonix" "$W/root/usr/resource/sonix"
-chmod -R a+rX "$W/root/usr/resource/sonix"
+rm -rf "$W/root/etc/boot-logo"
+cp -r "assets/$MODEL/etc/boot-logo" "$W/root/etc/boot-logo"
+chmod -R a+rX "$W/root/usr/resource/sonix" "$W/root/etc/boot-logo"
+install -m 755 "assets/$MODEL/etc/init.d/S11jpeg_display_shell" "$W/root/etc/init.d/S11jpeg_display_shell"
 
 # The packer's own list, read from it so that there is one. A path the assets
 # bring is ours, not the stock player's, and stays.

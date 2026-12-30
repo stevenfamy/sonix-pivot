@@ -751,10 +751,10 @@ check its `STOCK_UNUSED` list against `src/` the same way.
 
 **Repacking a known-good image.** `sonix_repack.sh` rebuilds a Sonix `.upt`
 that already works on the player (for example the Sonix Visualiser release),
-swapping in only `sonix_player`, `sonix_launch` and `usr/resource/sonix` from
-this tree, and leaving out the stock files in the packer's `STOCK_UNUSED` list;
-the kernel, the start scripts and the rest of the stock base stay byte for
-byte. It refuses an image built on v2.0 stock. This is how to test a change
+swapping in only `sonix_player`, `sonix_launch`, `usr/resource/sonix` and the
+boot logo (its pictures and start script) from this tree, and leaving out the stock files in the packer's `STOCK_UNUSED` list;
+the kernel, the other start scripts and the rest of the stock base stay byte
+for byte. It refuses an image built on v2.0 stock. This is how to test a change
 on the device without changing the base under it:
 
 ```bash
