@@ -75,7 +75,7 @@ with Microsoft or HiBy.
   Importing an OPML file sorts its podcasts under **followed**, **found** and
   **not found** while they are looked up.
 - **books** has two: **library**, covers three across with the last-read book
-  first, and **bookmarks**, every mark grouped by book.
+  first and the others by title, and **bookmarks**, every mark grouped by book.
 - **files** shows the way to a folder as words: tap one to go back up to it. Moving
   and copying pick their folder the same way, and never write over a file.
 - **Lyrics search** lists the lyrics with the song's length first, then the others;
@@ -98,6 +98,11 @@ with Microsoft or HiBy.
 - **Pop-ups** are blocks: menus are separate flat squares with the chosen one in
   the accent colour, and questions and notices are a band across the screen with
   square buttons.
+- **The card is safe when a computer is connected.** Files still coming in over
+  the Wi-Fi transfer, podcast and firmware downloads and copies in **files** are
+  saved first, with a notice, and only then does the computer get the card. The
+  Wi-Fi transfer is stopped before that and comes back afterwards. It used to
+  keep the card in use beside the computer, which could damage the files on it.
 - **Page motion**, after funeOS: pages and Now Playing turn on their
   left edge, "music", "audiobooks", "stats", "wireless", "more" and "settings" grow
   from their place on Home into the heading of their page and shrink back, and any other Home
