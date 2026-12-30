@@ -1,5 +1,6 @@
 #include "bootlogo.h"
 
+#include "src/gui/shell/theme.h"
 #include "src/system/core/utils.h"
 #include "src/system/image/art_shrink.h"
 #include "src/system/image/jpeg_planes.h"
@@ -18,7 +19,6 @@
 #define MTD_DEVICE "/dev/mtd5"
 #define MARKER_OFFSET "0x20000"
 #define MARKER_LENGTH 13 // "theme:T,aA,cC"
-#define ACCENT_COUNT 6
 
 #define MARKER_READ_FILE "/tmp/.bootlogo_marker"
 #define MARKER_WRITE_FILE "/tmp/.bootlogo_marker_new"
@@ -112,7 +112,7 @@ static void *worker_main(void *arg) {
 		pthread_mutex_unlock(&lock);
 
 		char wanted[MARKER_LENGTH + 1];
-		snprintf(wanted, sizeof(wanted), "theme:2,a%d,c%d", accent, bootlogo_has_custom() ? 1 : 0);
+		snprintf(wanted, sizeof(wanted), "theme:2,a%x,c%d", (unsigned)accent, bootlogo_has_custom() ? 1 : 0);
 
 		char current[MARKER_LENGTH + 1];
 		if (!read_marker(current) || strcmp(current, wanted) != 0) {
@@ -161,7 +161,7 @@ static void kick(void) {
 }
 
 void bootlogo_follow(int accent) {
-	if (accent < 0 || accent >= ACCENT_COUNT) {
+	if (accent < 0 || accent >= THEME_ACCENT_COUNT) {
 		accent = 0;
 	}
 	pthread_mutex_lock(&lock);
@@ -172,7 +172,10 @@ void bootlogo_follow(int accent) {
 }
 
 // The colour names in the logos' file names, in ACCENT_COLORS' order.
-static const char *const ACCENT_NAMES[ACCENT_COUNT] = {"blue", "orange", "yellow", "green", "purple", "pink"};
+static const char *const ACCENT_NAMES[THEME_ACCENT_COUNT] = {
+	"blue",	   "orange", "yellow", "green",	 "purple", "pink", "red",  "crimson", //
+	"magenta", "violet", "indigo", "cobalt", "cyan",   "teal", "lime", "brown",
+};
 
 static bool show_file(const char *path) {
 	if (access(path, R_OK) != 0) {
@@ -184,7 +187,7 @@ static bool show_file(const char *path) {
 }
 
 bool bootlogo_show_now(int accent) {
-	if (accent < 0 || accent >= ACCENT_COUNT) {
+	if (accent < 0 || accent >= THEME_ACCENT_COUNT) {
 		accent = 0;
 	}
 	if (bootlogo_has_custom() && show_file(BOOTLOGO_CUSTOM_FILE)) {

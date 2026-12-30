@@ -33,8 +33,9 @@ static theme_palette_t palette = {
 	.accent = LV_COLOR_MAKE(53, 132, 228),
 };
 
-// The accent presets, Adwaita's named accents, ordered as requested: blue
-// (the default), then warm to cool -- orange, yellow, green, purple, pink.
+// The accent presets: Adwaita's named accents, then ten in the spirit of
+// Windows Phone's. The index is what the config and the boot logo's marker hold,
+// so new ones go at the end; appearance.c has the order they are shown in.
 static const lv_color_t ACCENT_COLORS[THEME_ACCENT_COUNT] = {
 	LV_COLOR_MAKE(53, 132, 228), // blue (#3584e4, the default)
 	LV_COLOR_MAKE(255, 120, 0),  // orange (#ff7800)
@@ -42,6 +43,16 @@ static const lv_color_t ACCENT_COLORS[THEME_ACCENT_COUNT] = {
 	LV_COLOR_MAKE(46, 194, 126), // green (#2ec27e)
 	LV_COLOR_MAKE(145, 65, 172), // purple (#9141ac)
 	LV_COLOR_MAKE(213, 97, 153), // pink (#d56199)
+	LV_COLOR_MAKE(229, 20, 0),   // red (#e51400)
+	LV_COLOR_MAKE(192, 26, 68),  // crimson (#c01a44)
+	LV_COLOR_MAKE(204, 16, 128), // magenta (#cc1080)
+	LV_COLOR_MAKE(214, 74, 245), // violet (#d64af5)
+	LV_COLOR_MAKE(130, 80, 255), // indigo (#8250ff)
+	LV_COLOR_MAKE(15, 76, 240),  // cobalt (#0f4cf0)
+	LV_COLOR_MAKE(16, 160, 204), // cyan (#10a0cc)
+	LV_COLOR_MAKE(0, 148, 140),  // teal (#00948c)
+	LV_COLOR_MAKE(122, 154, 0),  // lime (#7a9a00)
+	LV_COLOR_MAKE(154, 92, 42),  // brown (#9a5c2a)
 };
 static int accent_index;
 

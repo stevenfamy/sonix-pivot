@@ -7,9 +7,10 @@
 #
 #     theme:T,aA,cC
 #
-# T is the stock firmware's theme and is ignored, A the accent colour (0-5, in
-# the order of ACCENT_COLORS in theme.c) and C is 1 when the user has chosen a
-# picture of their own. Anything unreadable shows the blue accent.
+# T is the stock firmware's theme and is ignored, A the accent colour (one hex
+# digit, 0-9 then a-f, in the order of ACCENT_COLORS in theme.c) and C is 1 when
+# the user has chosen a picture of their own. Anything unreadable shows the blue
+# accent.
 #
 # The user's own picture is on userdata, which S21mount_ubifs mounts after the
 # kernel modules. With C set, the mount starts here instead, in the background
@@ -39,13 +40,23 @@ read_marker()
 
 	marker=$(nanddump -q -s 0x20000 -l 13 $MARKER_DEV -a 2>/dev/null)
 	case "$marker" in
-	theme:[12],a[0-5],c[01])
+	theme:[12],a[0-9a-f],c[01])
 		case "${marker:9:1}" in
 		1) accent=orange ;;
 		2) accent=yellow ;;
 		3) accent=green ;;
 		4) accent=purple ;;
 		5) accent=pink ;;
+		6) accent=red ;;
+		7) accent=crimson ;;
+		8) accent=magenta ;;
+		9) accent=violet ;;
+		a) accent=indigo ;;
+		b) accent=cobalt ;;
+		c) accent=cyan ;;
+		d) accent=teal ;;
+		e) accent=lime ;;
+		f) accent=brown ;;
 		esac
 		custom=${marker:12:1}
 		;;

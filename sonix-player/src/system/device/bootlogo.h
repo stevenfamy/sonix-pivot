@@ -13,7 +13,8 @@
 //     theme:T,aA,cC
 //
 //   T  always 2; the stock firmware writes 1 for its light theme
-//   A  the accent, 0-5, the index into theme.c's ACCENT_COLORS
+//   A  the accent, one hex digit (0-9, a-f), the index into theme.c's
+//      ACCENT_COLORS
 //   C  1 when BOOTLOGO_CUSTOM_FILE is the logo to show
 //
 // The first seven bytes are the stock firmware's own marker, which its script

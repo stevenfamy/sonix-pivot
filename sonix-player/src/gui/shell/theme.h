@@ -67,9 +67,9 @@ void theme_notify_screen_shown(lv_obj_t *screen);
 const theme_palette_t *theme(void);
 
 // The accent colour, chosen from a fixed set of presets (Appearance > Accent
-// colour): 0 blue (default), 1 orange, 2 yellow, 3 green, 4 purple, 5 pink.
-// Persists in the config.
-#define THEME_ACCENT_COUNT 6
+// colour), 0 being blue, the default: see ACCENT_COLORS. Persists in the config.
+// No more than 16, which is what the boot logo's marker has room for.
+#define THEME_ACCENT_COUNT 16
 #define THEME_ACCENT_YELLOW 2
 lv_color_t theme_accent_preset(int index);
 int theme_get_accent(void);

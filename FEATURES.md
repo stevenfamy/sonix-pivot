@@ -195,7 +195,7 @@ This is everything Sonix Pivot can do today, on the **HiBy R1**.
 - **Brightness** down to 1%, **screen-off time**, and **rotate the screen** by 180°.
 - **Screensaver** - the lock screen: a large clock, what is playing and the line being sung, over a photo of the artist, the cover, or pictures from the `Screensaver` folder. Swipe up to unlock.
   > Pictures must be JPEG (not progressive), portrait, and no larger than 480x800.
-- **Boot logo** - the default one follows your accent colour, or pick your own picture.
+- **Boot logo** - a turning square and the name, in your accent colour, or your own picture.
   > Put JPEG or PNG pictures in the `Bootlogo` folder. They are cropped to fill the screen.
 
 ## Power and battery

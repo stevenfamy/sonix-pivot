@@ -15,7 +15,14 @@
 
 lv_obj_t *appearance_screen;
 
-static lv_obj_t *btn_accent[THEME_ACCENT_COUNT]; // the coloured circles
+static lv_obj_t *btn_accent[THEME_ACCENT_COUNT]; // the coloured squares
+// The accents in the order of their hue, a row of eight each: crimson, red,
+// brown, orange, yellow, lime, green, teal; cyan, blue, cobalt, indigo, purple,
+// violet, magenta, pink.
+static const uint8_t ACCENT_ORDER[THEME_ACCENT_COUNT] = {
+	7, 6, 15, 1, 2, 14, 3, 13, //
+	12, 0, 11, 10, 4, 9, 8, 5,
+};
 static lv_obj_t *rounded_corners_toggle;
 static lv_obj_t *text_size_pill[2]; // normal / large
 
@@ -45,7 +52,7 @@ static void text_size_cb(lv_event_t *e) {
 	refresh_text_size_pills();
 }
 
-// The active circle wears a ring in the text colour; the rest sit flat.
+// The active square wears a frame in the text colour; the rest sit flat.
 static void refresh_accent_buttons(void) {
 	int active_accent = theme_get_accent();
 	for (int i = 0; i < THEME_ACCENT_COUNT; i++) {
@@ -86,8 +93,11 @@ void appearance_init(gui_config_t *cfg) {
 	lv_obj_t *accent_row;
 	settingsrow_pills(container, "appearance_accent_colour", &accent_row);
 	lv_obj_set_style_margin_top(accent_row, 10, 0);
+	// Eight squares of 48 to a line: the R1's row is 422 wide.
+	lv_obj_set_style_pad_gap(accent_row, 5, 0);
 	for (int i = 0; i < THEME_ACCENT_COUNT; i++) {
-		btn_accent[i] = make_accent_square(accent_row, i);
+		int accent = ACCENT_ORDER[i];
+		btn_accent[accent] = make_accent_square(accent_row, accent);
 	}
 
 	// The picture shown while the player boots, which follows the accent
