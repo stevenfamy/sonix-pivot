@@ -16,7 +16,7 @@ static void closed(void) {
 // `sets` are given with '|' between the names.
 static library_smart_t made(const char *genres, const char *artists, const char *decades) {
 	library_smart_t s = {0};
-	const char *from[] = {genres, artists, decades};
+	const char *from[LIBRARY_SMART_SETS] = {genres, artists, decades};
 	for (int i = 0; i < LIBRARY_SMART_SETS; i++) {
 		snprintf(s.sets[i], sizeof(s.sets[i]), "%s", from[i] ? from[i] : "");
 		for (char *c = s.sets[i]; *c; c++) {
@@ -142,6 +142,31 @@ static void check_rules(void) {
 	IS(picked(LIBRARY_SMART_QUALITY, -1), "ABCDE");
 }
 
+static library_smart_t in_folder(const char *word) {
+	library_smart_t s = made(NULL, NULL, NULL);
+	snprintf(s.sets[LIBRARY_SMART_FOLDER], sizeof(s.sets[0]), "%s", word);
+	return s;
+}
+
+static void check_folders(void) {
+	assert(exec("DELETE FROM MEDIA_TABLE"));
+	assert(exec("INSERT INTO MEDIA_TABLE(id,cue_id,path,name) VALUES"
+				"(1,0,'/mnt/sd_0/Chinese/Teresa/a.flac','A'),(2,0,'/mnt/sd_0/Pop/old CHINESE songs/b.flac','B'),"
+				"(3,0,'/mnt/sd_0/Pop/chinese.flac','C'),(4,0,'/mnt/sd_0/d.flac','D'),"
+				"(5,0,'/mnt/sd_0/100% Björk''s/中文 歌/mnt/e.flac','E')"));
+	library_set_card_root("/mnt/sd_0"); // the library itself may be in /tmp
+	IS(in_folder(""), "ABCDE");
+	IS(in_folder("chinese"), "AB"); // in any case, at any depth, and not in the file's own name
+	IS(in_folder("pop"), "BC");
+	IS(in_folder("bjork's"), "E");
+	IS(in_folder("中文"), "E");
+	IS(in_folder("%"), "E"); // not LIKE's
+	IS(in_folder("_"), "");
+	IS(in_folder("mnt"), "E"); // where the card is, is not a folder on it
+	IS(in_folder("teresa/a"), "");
+	IS(in_folder("sd_0"), "");
+}
+
 static void check_limit(void) {
 	assert(exec("DELETE FROM MEDIA_TABLE") && exec("DELETE FROM PLAY_COUNTS"));
 	assert(exec("WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<60)"
@@ -181,6 +206,7 @@ static void check_storage(void) {
 	library_smart_t mine = made("Jazz|Soul", "O'Jays", "1990");
 	mine.picks[LIBRARY_SMART_PLAYED] = 4;
 	mine.picks[LIBRARY_SMART_LIMIT] = 3;
+	snprintf(mine.sets[LIBRARY_SMART_FOLDER], sizeof(mine.sets[0]), "it's 中文");
 	snprintf(mine.name, sizeof(mine.name), "It's \"late\" 東京");
 	assert(library_smart_save(&mine));
 	assert(library_smart_revision() == before + 2);
@@ -228,10 +254,26 @@ static void check_storage(void) {
 	assert(library_smart_ids(ids, LIBRARY_SMART_MAX) == 4);
 	// And one whose lists were all deleted has none after it either.
 	assert(sqlite3_open(damaged, &old) == SQLITE_OK);
-	assert(sqlite3_exec(old, SMART_TABLE, NULL, NULL, NULL) == SQLITE_OK);
+	assert(sqlite3_exec(old, SMART_TABLE, NULL, NULL, NULL) == SQLITE_OK); // from before the folder rule
 	sqlite3_close(old);
 	rescue_user_tables(damaged);
 	assert(library_smart_ids(ids, LIBRARY_SMART_MAX) == 0);
+	assert(sqlite3_open(damaged, &old) == SQLITE_OK);
+	assert(sqlite3_exec(old,
+						"DROP TABLE SMART_LISTS;" SMART_TABLE ";INSERT INTO SMART_LISTS(name,genres,max) VALUES('Old','Jazz',3)",
+						NULL, NULL, NULL) == SQLITE_OK);
+	sqlite3_close(old);
+	rescue_user_tables(damaged);
+	assert(library_smart_ids(ids, LIBRARY_SMART_MAX) == 1 && library_smart_get(ids[0], &s));
+	assert(!strcmp(s.name, "Old") && !strcmp(s.sets[LIBRARY_SMART_GENRE], "Jazz") && !s.sets[LIBRARY_SMART_FOLDER][0]);
+	assert(library_smart_delete(ids[0]));
+	// The same table in a sound file: the lists of the version before stay.
+	closed();
+	remove(file);
+	assert(rename(damaged, file) == 0);
+	opened();
+	assert(library_smart_ids(ids, LIBRARY_SMART_MAX) == 1 && library_smart_get(ids[0], &s) && !strcmp(s.name, "Old"));
+	assert(library_smart_save(&s) && library_smart_delete(s.id));
 	remove(damaged);
 
 	// Read from one card, saved with another in: not over the list that has its
@@ -251,6 +293,7 @@ int main(int argc, char **argv) {
 	opened();
 	check_storage();
 	check_rules();
+	check_folders();
 	check_limit();
 	closed();
 	puts("PASS: smart playlists: rules, order, limit, split tags, storage, starters once, rescue");

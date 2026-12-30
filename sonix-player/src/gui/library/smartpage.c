@@ -9,6 +9,7 @@
 #include "src/gui/shell/azindex.h"
 #include "src/gui/shell/dialog.h"
 #include "src/gui/shell/icons.h"
+#include "src/gui/shell/keyboard.h"
 #include "src/gui/shell/metrolist.h"
 #include "src/gui/shell/popover.h"
 #include "src/gui/shell/settingsrow.h"
@@ -26,9 +27,10 @@ lv_obj_t *smartpick_screen;
 
 // One line of the sentence each. The part between the asterisks is the one that
 // changes, in the accent colour; the names go where its %s is.
-static const char *const SET_TAGS[LIBRARY_SMART_SETS] = {"smart_in", "smart_by", "smart_from"};
-static const char *const ANY_TAGS[LIBRARY_SMART_SETS] = {"smart_in_any", "smart_by_any", "smart_from_any"};
-static const char *const TITLE_TAGS[LIBRARY_SMART_SETS] = {"music_genres", "artists", "music_year"};
+static const char *const SET_TAGS[LIBRARY_SMART_SETS] = {"smart_in", "smart_by", "smart_from", "smart_folder"};
+static const char *const ANY_TAGS[LIBRARY_SMART_SETS] = {"smart_in_any", "smart_by_any", "smart_from_any",
+															"smart_folder_any"};
+static const char *const TITLE_TAGS[] = {"music_genres", "artists", "music_year"};
 static const char *const PICK_TAGS[LIBRARY_SMART_PICKS][OPTIONS_MAX + 1] = {
 	[LIBRARY_SMART_FAVOURITE] = {"smart_fav_any", "smart_fav_only", "smart_fav_not"},
 	[LIBRARY_SMART_QUALITY] = {"smart_quality_any", "smart_quality_hires", "smart_quality_lossless",
@@ -204,11 +206,52 @@ static void option_chosen(void *user) {
 
 static void pick_open(int set);
 
+// Over the page, for the one rule that is typed.
+static lv_obj_t *type_layer, *type_field;
+static keyboard_t *type_keyboard;
+
+static void type_show(bool shown) {
+	lv_obj_set_hidden(type_layer, !shown);
+	back_btn_hide_on_screen(smartpage_screen, shown); // it has a close button
+}
+
+static void type_open(void) {
+	lv_textarea_set_text(type_field, rules.sets[LIBRARY_SMART_FOLDER]);
+	keyboard_reset(type_keyboard);
+	// Nothing taps the field, and the caret only blinks in one with the focus.
+	lv_obj_add_state(type_field, LV_STATE_FOCUSED);
+	lv_obj_send_event(type_field, LV_EVENT_FOCUSED, NULL);
+	type_show(true);
+}
+
+static void type_cancel_cb(lv_event_t *e) {
+	(void)e;
+	type_show(false);
+}
+
+// Nothing typed is any folder.
+static void type_accept_cb(lv_event_t *e) {
+	(void)e;
+	char *word = rules.sets[LIBRARY_SMART_FOLDER];
+	const char *typed = lv_textarea_get_text(type_field);
+	snprintf(word, sizeof(rules.sets[0]), "%s", typed + strspn(typed, " "));
+	for (size_t length = strlen(word); length && word[length - 1] == ' ';) {
+		word[--length] = '\0';
+	}
+	type_show(false);
+	paint_line(LIBRARY_SMART_FOLDER);
+	paint_count();
+}
+
 static void line_clicked_cb(lv_event_t *e) {
 	if (metrolist_dragged()) {
 		return;
 	}
 	int line = (int)(intptr_t)lv_event_get_user_data(e);
+	if (line == LIBRARY_SMART_FOLDER) {
+		type_open();
+		return;
+	}
 	if (line < LIBRARY_SMART_SETS) {
 		pick_open(line);
 		return;
@@ -249,6 +292,7 @@ void smartpage_open(const library_smart_t *list) {
 		paint_line(i);
 	}
 	paint_count();
+	type_show(false);
 	settingsrow_set_name(title, smartpage_name(&rules));
 	lv_obj_scroll_to_y(body, 0, LV_ANIM_OFF);
 	switch_screen(smartpage_screen);
@@ -432,6 +476,33 @@ static void pick_init(gui_config_t *cfg) {
 	lv_obj_add_event_cb(smartpick_screen, pick_unloaded_cb, LV_EVENT_SCREEN_UNLOADED, NULL);
 }
 
+static void type_init(gui_config_t *cfg) {
+	type_layer = lv_obj_create(smartpage_screen);
+	lv_obj_remove_style_all(type_layer);
+	lv_obj_set_size(type_layer, cfg->screen_width, cfg->screen_height);
+	lv_obj_add_style(type_layer, &theme_style_screen, 0);
+	lv_obj_set_style_bg_opa(type_layer, LV_OPA_COVER, 0);
+	lv_obj_set_clickable(type_layer, true); // the page under it is not to be touched
+	lv_obj_set_scrollable(type_layer, false);
+	lv_obj_set_x(settingsrow_title(type_layer, cfg, "smart_folder_title"), SETTINGSROW_LEFT);
+	metrolist_button(type_layer, cfg, 0, &icon_close, type_cancel_cb);
+
+	type_field = lv_textarea_create(type_layer);
+	lv_textarea_set_one_line(type_field, true);
+	lv_textarea_set_max_length(type_field, 60);
+	lv_textarea_set_placeholder_text(type_field, tr("smart_folder_hint"));
+	lv_obj_set_size(type_field, cfg->screen_width - 2 * cfg->padding, 62);
+	lv_obj_set_scrollbar_mode(type_field, LV_SCROLLBAR_MODE_OFF);
+	lv_obj_align(type_field, LV_ALIGN_TOP_LEFT, cfg->padding, cfg->padding + cfg->top_bar_height + 60);
+	lv_obj_add_style(type_field, &theme_style_card, 0);
+	lv_obj_set_style_radius(type_field, 0, 0);
+	lv_obj_set_style_shadow_width(type_field, 0, 0);
+	lv_obj_set_style_pad_all(type_field, 14, 0);
+	lv_obj_set_style_text_font(type_field, &font_ui_24, 0);
+	keyboard_style_caret(type_field);
+	type_keyboard = keyboard_create(type_layer, cfg->screen_width, 316, type_field, NULL, "ok", type_accept_cb, NULL);
+}
+
 void smartpage_init(gui_config_t *cfg) {
 	config = cfg;
 	int top = settingsrow_content_top(cfg);
@@ -471,7 +542,7 @@ void smartpage_init(gui_config_t *cfg) {
 	for (int i = 0; i < LINES; i++) {
 		lv_obj_t *row = lv_button_create(body);
 		settingsrow_plain(row);
-		lv_obj_set_style_pad_ver(row, 5, 0);
+		lv_obj_set_style_pad_ver(row, 3, 0); // all of it on the page, in most languages
 		lv_obj_add_event_cb(row, line_clicked_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
 		lv_obj_t *text = lines[i].text = lv_spangroup_create(row);
 		lv_obj_set_clickable(text, false);
@@ -481,5 +552,6 @@ void smartpage_init(gui_config_t *cfg) {
 			lines[i].parts[part] = lv_spangroup_add_span(text);
 		}
 	}
+	type_init(cfg);
 	pick_init(cfg);
 }

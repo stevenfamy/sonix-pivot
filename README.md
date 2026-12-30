@@ -74,8 +74,9 @@ with Microsoft or HiBy.
 - **Smart playlists** stand above your own playlists, each with a blue tile. One is
   a sentence, such as "songs in *jazz* or *soul*, *no favourites*, *least played*
   first, at most *50*": tap a blue word to change it, and the number under it says
-  how many songs match. They are up to date each time you open one. Four are there
-  to start with, yours to change or delete.
+  how many songs match. One can also ask for a word in a folder's name, "in folders
+  with *chinese*". They are up to date each time you open one. Four are there to
+  start with, yours to change or delete.
 - **search** has its results under three words, **tracks**, **albums** and
   **artists**, each with its count. Every text field looks the same, a white box, over
   a flat keyboard whose keys leave no gaps between them.

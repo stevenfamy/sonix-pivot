@@ -2235,6 +2235,7 @@ int main(int argc, char **argv) {
 
 		// Before the index opens, because the collation it registers reads it.
 		library_set_skip_articles(config_get_int("player", "skip_articles", 1) != 0);
+		library_set_card_root(gui_cfg.sd_root_path);
 
 		char db_path[600];
 		snprintf(db_path, sizeof(db_path), "%s/.local/library.db", db_root);

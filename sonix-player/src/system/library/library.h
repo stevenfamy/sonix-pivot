@@ -617,6 +617,7 @@ typedef enum {
 	LIBRARY_SMART_GENRE,
 	LIBRARY_SMART_ARTIST,
 	LIBRARY_SMART_DECADE,
+	LIBRARY_SMART_FOLDER, // not names: a part of the name of a folder the track is in
 	LIBRARY_SMART_SETS,
 } library_smart_set_t;
 
@@ -667,6 +668,8 @@ bool library_smart_delete(int id);
 unsigned library_smart_revision(void); // bumped by both
 // How many tracks these rules let through now.
 int library_smart_count(const library_smart_t *list);
+// Where the card is mounted, which the folder rule leaves out. Before any list is opened.
+void library_set_card_root(const char *root);
 
 // The decades the library has tracks of, latest first.
 int library_decades(int *out, int max);

@@ -215,6 +215,7 @@ static const char *const SCHEMA_COLUMNS[] = {
 	"ALTER TABLE PLAYLIST_COUNTS ADD COLUMN mount INT",
 	"ALTER TABLE PLAYBACK_QUEUE ADD COLUMN slot INT",
 	"ALTER TABLE CUE_STATE ADD COLUMN version INT",
+	"ALTER TABLE SMART_LISTS ADD COLUMN folder TEXT",
 };
 
 // After the columns exist, never before: an index on a column the table does
@@ -1777,6 +1778,10 @@ static const char *const KEPT_TABLES[] = {
 // Copies one table from the attached damaged file. A table the damage reaches
 // fails on its own and is left behind; the transaction keeps a half-copied one
 // out. With db_lock held.
+#define SMART_OLD_COLUMNS "id,name,genres,artists,decades,favourite,quality,played,added,ord,max"
+#define SMART_RESCUE_OLD                                                                                       \
+	"INSERT INTO main.SMART_LISTS(" SMART_OLD_COLUMNS ") SELECT " SMART_OLD_COLUMNS " FROM damaged.SMART_LISTS"
+
 static void rescue_table(const char *quoted, const char *create) {
 	if (create && !exec(create)) {
 		return;
@@ -1786,8 +1791,15 @@ static void rescue_table(const char *quoted, const char *create) {
 	if (!exec("SAVEPOINT rescue")) {
 		return;
 	}
-	// The smart playlists a new file comes with make way for the user's.
-	if ((!strcmp(quoted, "SMART_LISTS") && !exec("DELETE FROM main.SMART_LISTS")) || !exec(sql)) {
+	bool copied;
+	if (!strcmp(quoted, "SMART_LISTS")) {
+		// The ones a new file comes with make way for the user's. Those may be
+		// from before the folder rule, a column short.
+		copied = exec("DELETE FROM main.SMART_LISTS") && (exec_quiet(sql) || exec(SMART_RESCUE_OLD));
+	} else {
+		copied = exec(sql);
+	}
+	if (!copied) {
 		exec("ROLLBACK TO rescue");
 	}
 	exec("RELEASE rescue");
@@ -3202,7 +3214,7 @@ static const char *name_column(library_list_t kind) {
 
 const int library_smart_limits[LIBRARY_SMART_LIMITS] = {0, 25, 50, 100, 200, 500};
 
-static const char *const SMART_SET_COLUMNS[LIBRARY_SMART_SETS] = {"genres", "artists", "decades"};
+static const char *const SMART_SET_COLUMNS[LIBRARY_SMART_SETS] = {"genres", "artists", "decades", "folder"};
 static const char *const SMART_PICK_COLUMNS[LIBRARY_SMART_PICKS] = {"favourite", "quality", "played",
 																	"added",	 "ord",		"max"};
 
@@ -3235,6 +3247,10 @@ static void smart_names(sqlite3_str *sql, const char *set) {
 	sqlite3_str_appendall(sql, ")");
 }
 
+static char card_root[512];
+
+void library_set_card_root(const char *root) { snprintf(card_root, sizeof(card_root), "%s", root ? root : ""); }
+
 // The query behind one, for sqlite3_free(). NULL when out of memory.
 static char *smart_sql(const library_smart_t *s, const char *select) {
 	sqlite3_str *sql = sqlite3_str_new(NULL);
@@ -3260,6 +3276,12 @@ static char *smart_sql(const library_smart_t *s, const char *select) {
 	if (s->sets[LIBRARY_SMART_DECADE][0]) {
 		sqlite3_str_appendall(sql, " AND CAST(year / 10 * 10 AS TEXT) IN ");
 		smart_names(sql, s->sets[LIBRARY_SMART_DECADE]);
+	}
+	char folder[2 * 256 + 3];
+	if (search_pattern(s->sets[LIBRARY_SMART_FOLDER], folder, sizeof(folder))) {
+		// With a slash somewhere after it, so it is not in the file's own name.
+		sqlite3_str_appendf(sql, " AND foldcase(substr(MEDIA_TABLE.path, length(%Q) + 1)) LIKE '%q/%%' ESCAPE '\\'",
+							card_root, folder);
 	}
 	for (int i = 0; i < LIBRARY_SMART_ORDER; i++) {
 		int option = s->picks[i];
@@ -3373,8 +3395,8 @@ bool library_smart_save(library_smart_t *list) {
 	sqlite3_stmt *stmt = NULL;
 	if (db && (!list->id || list->session == stats_session) &&
 		sqlite3_prepare_v2(db,
-								 "INSERT OR REPLACE INTO SMART_LISTS(id,name,genres,artists,decades,favourite,quality,"
-								 "played,added,ord,max) VALUES(NULLIF(?,0),?,?,?,?,?,?,?,?,?,?)",
+								 "INSERT OR REPLACE INTO SMART_LISTS(id,name,genres,artists,decades,folder,favourite,quality,"
+								 "played,added,ord,max) VALUES(NULLIF(?,0),?,?,?,?,?,?,?,?,?,?,?)",
 								 -1, &stmt, NULL) == SQLITE_OK) {
 		int at = 1;
 		sqlite3_bind_int(stmt, at++, list->id);
