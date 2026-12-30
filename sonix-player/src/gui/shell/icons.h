@@ -41,7 +41,6 @@ extern const lv_image_dsc_t icon_volume_mute;
 extern const lv_image_dsc_t icon_volume_low;
 extern const lv_image_dsc_t icon_volume_high;
 extern const lv_image_dsc_t icon_power_off;
-extern const lv_image_dsc_t icon_reboot;
 extern const lv_image_dsc_t icon_battery_warning;
 extern const lv_image_dsc_t icon_music2;
 extern const lv_image_dsc_t icon_artist;

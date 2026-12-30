@@ -84,7 +84,7 @@
  * every lv_label_set_text(), Arabic or not. */
 #define LV_USE_ARABIC_PERSIAN_CHARS 1
 
-/* The power menu photographs the screen behind it for its blurred backdrop. */
+/* The page flip photographs the pages it turns (src/gui/shell/pageflip.c). */
 #define LV_USE_SNAPSHOT 1
 
 /* The search field. The keyboard under it is this player's own, built out of

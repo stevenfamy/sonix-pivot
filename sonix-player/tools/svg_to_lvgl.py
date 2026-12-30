@@ -91,9 +91,8 @@ ICONS = [
     ("volume.svg", "volume_mute", 30),
     ("volume-1.svg", "volume_low", 30),
     ("volume-2.svg", "volume_high", 30),
-    # Power menu.
+    # The DAC page's ring, which draws it at half this size.
     ("power-off.svg", "power_off", 56),
-    ("reboot.svg", "reboot", 56),
     # The low battery warning and the countdown to the shutdown at 1 %.
     ("battery-warning.svg", "battery_warning", 56),
     # Library pages. One glyph per index, and the stand-in for artwork that is

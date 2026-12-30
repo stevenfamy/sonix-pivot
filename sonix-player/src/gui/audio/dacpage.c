@@ -270,7 +270,7 @@ void dacpage_init(gui_config_t *cfg) {
 	lit_unit = add_label(fonts_metro_row(), &theme_style_accent_text);
 
 	power_btn = add_ring(false, &icon_power_off, power_cb, &power_word);
-	lv_image_set_scale(lv_obj_get_child(power_btn, 0), LV_SCALE_NONE / 2); // it is drawn for the power menu
+	lv_image_set_scale(lv_obj_get_child(power_btn, 0), LV_SCALE_NONE / 2); // it is drawn at twice this size
 	charge_btn = add_ring(true, &icon_zap, charge_cb, &charge_word);
 	lv_label_set_long_mode(charge_word, LV_LABEL_LONG_WRAP);
 	lv_obj_set_width(charge_word, CHARGE_WORD_WIDTH);

@@ -205,7 +205,7 @@ This is everything Sonix Pivot can do today, on the **HiBy R1**.
 - **Charge limit** - stop charging at about 80% to make the battery last longer. You can also limit the charging current to 500 mA.
 - **Low battery** - a warning at 5%, and at 1% the player turns itself off with a 10 second countdown, also in standby.
 - **LED** - on or off, and off in standby.
-- **Power menu** - slide to power off or restart.
+- **Power menu** - one tap to power off or restart. It closes by itself after 10 seconds.
 
 ## System
 
