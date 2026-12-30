@@ -45,7 +45,7 @@ static const tile_choice_t tiles[] = {
 	{"books", {"books", NULL, NULL, ebookpage_open}},
 	{"audiobooks", {"audiobooks", NULL, NULL, audiobooks_open}},
 #if GB_CORE
-	{"gearboy", {"gearboy", NULL, &gearboypage_screen, NULL}},
+	{"gearboy", {"gearboy", NULL, NULL, gearboypage_open}},
 #endif
 	{"files", {"file_explorer", NULL, NULL, filespage_open}},
 	{"flappybird", {"flappy_bird", NULL, NULL, flappybird_open}},

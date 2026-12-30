@@ -183,16 +183,6 @@ static lv_font_t *open_face(const char *path, int size) {
 								   LV_FREETYPE_FONT_STYLE_NORMAL);
 }
 
-const lv_font_t *fonts_stopwatch_readout(void) {
-	static const char *const files[] = FACE_FILES("stopwatch-mplus-u");
-	static lv_font_t *face;
-	if (!face) {
-		const char *file = first_present(files);
-		if (file) face = open_face(file, 70);
-	}
-	return face ? face : &font_ui_64_bold;
-}
-
 const lv_font_t *fonts_cassette_label(bool title) {
 	static lv_font_t *title_face, *artist_face;
 	static bool tried;

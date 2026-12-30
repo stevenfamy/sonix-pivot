@@ -4,300 +4,373 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "lvgl/lvgl.h"
 
-#include "src/gui/fonts/fonts.h"
 #include "src/gui/gearboy/gearboyplay.h"
 #include "src/gui/gearboy/gearboysettings.h"
-#include "src/gui/shell/icons.h"
 #include "src/gui/nowplaying/player.h"
+#include "src/gui/shell/gridpage.h"
+#include "src/gui/shell/icons.h"
+#include "src/gui/shell/metrolist.h"
+#include "src/gui/shell/pivothead.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/switcher.h"
 #include "src/gui/shell/theme.h"
-#include "src/system/gearboy/gbdb.h"
+#include "src/system/core/config.h"
 #include "src/system/core/lang.h"
+#include "src/system/gearboy/gbdb.h"
 
 lv_obj_t *gearboypage_screen;
 
-static lv_obj_t *list_box;
-static lv_obj_t *status_label;
-static lv_obj_t *btn_gb;
-static lv_obj_t *btn_gbc;
+// Room for a name on two lines and the grey line under it. A small set of rows
+// rides the scroll position, however many games there are.
+#define ROW_HEIGHT 88
+#define ROW_PITCH (ROW_HEIGHT + 8)
+#define ROW_POOL 10
 
-// Which of the two pills is selected. ROMs live in two folders (Games/GB and
-// Games/GBC) for two different machines, so they are shown as two lists rather
-// than one list needing a subtitle on every entry.
-static bool show_color;
+// ROMs live in two folders for two different machines, so they are two lists
+// rather than one needing a subtitle on every entry.
+enum { WORD_GB, WORD_GBC, WORD_SETTINGS, WORDS };
+static const char *const WORD_TAGS[WORDS] = {"gearboy_gb", "gearboy_gbc", "settings"};
+static int lit = WORD_GB;
+static int games_word = WORD_GB; // the list that was open last
+static bool word_chosen;		 // by hand, and then it stays
 
-// The list the rows are showing. Rows carry the index, not the pointer, so the
-// array can be freed and rebuilt without a surviving row dangling.
-static gbrom_t *roms;
-static int rom_count;
+static gui_config_t *g_cfg;
+static int page_top;
 
-// Bumped on every scan. The thread carries the generation it started with and
-// compares it on return: if the page was closed and reopened meanwhile, its
-// result is stale and gets dropped instead of overwriting the newer one.
-static uint32_t scan_generation;
-static bool scanning;
+static pivothead_t head;
+static lv_obj_t *list, *list_body, *list_message;
+static lv_obj_t *no_card_panel;
 
 typedef struct {
-	uint32_t generation;
-	gbrom_t *list;
-	int count;
-} scan_result_t;
+	lv_obj_t *button, *name, *line;
+	int index; // the place in the list, -1 for none
+} row_t;
+static row_t rows[ROW_POOL];
 
-static void open_rom_cb(lv_event_t *e) {
-	// The release of a back swipe lands on whichever row is under the finger:
-	// without this, swiping back from here would launch a game.
-	if (switcher_back_drag_active() || player_sheet_drag_active()) {
-		return;
-	}
+static gbrom_t *roms; // of both machines
+static int rom_count;
+static int *shown; // which of them the list has, in its order
+static int shown_count;
+static bool last_on_top; // the first of them is the one played last
 
-	int index = (int)(intptr_t)lv_event_get_user_data(e);
-	if (index < 0 || index >= rom_count || !roms) {
-		return;
+static bool turn(int step, bool now);
+static void show_word(int word, bool slide);
+
+// ---------------------------------------------------------------------------
+// the list
+// ---------------------------------------------------------------------------
+
+static int games_of(int word) {
+	int count = 0;
+	for (int i = 0; i < rom_count; i++) {
+		count += roms[i].color == (word == WORD_GBC);
 	}
-	gearboyplay_open(roms[index].path, roms[index].name);
+	return count;
 }
 
-// settingsrow_action() is the canonical row of this interface: same height,
-// radius, font and pressed state, and no chevron, because tapping it starts a
-// game rather than opening a page.
-//
-// The name is not a UI label, it comes from the cartridge database. tr() passes
-// it through unchanged, since a missing key returns the string it was given.
-static void add_row(int index) {
-	settingsrow_action(list_box, roms[index].name, open_rom_cb, (void *)(intptr_t)index);
+// The one played last, known by its contents: a file that was moved or renamed
+// is still that game.
+static bool played_last(const gbrom_t *rom) {
+	char crc[16];
+	snprintf(crc, sizeof(crc), "%08X", (unsigned)rom->crc);
+	return rom->crc && strcmp(crc, config_get("gearboy", "last", "")) == 0;
 }
 
-static void refresh_view_buttons(void) {
-	lv_obj_t *const buttons[] = {btn_gb, btn_gbc};
-	const bool colour[] = {false, true};
-
-	for (size_t i = 0; i < sizeof(buttons) / sizeof(buttons[0]); i++) {
-		if (!buttons[i]) {
+// It stands in front of the others, which stay in order.
+static void pick_shown(void) {
+	shown_count = 0;
+	last_on_top = false;
+	for (int i = 0; i < rom_count; i++) {
+		if (roms[i].color != (games_word == WORD_GBC)) {
 			continue;
 		}
-		bool on = colour[i] == show_color;
-		lv_obj_set_style_bg_color(buttons[i], on ? theme()->accent : theme()->surface_pressed, 0);
-		lv_obj_set_style_text_color(lv_obj_get_child(buttons[i], 0), on ? lv_color_white() : theme()->text_primary, 0);
-	}
-}
-
-static void rebuild_rows(void) {
-	lv_obj_clean(list_box);
-
-	int shown = 0;
-	for (int i = 0; i < rom_count; i++) {
-		if (roms[i].color == show_color) {
-			add_row(i);
-			shown++;
+		if (!last_on_top && played_last(&roms[i])) {
+			memmove(shown + 1, shown, (size_t)shown_count * sizeof(*shown));
+			shown[0] = i;
+			last_on_top = true;
+		} else {
+			shown[shown_count] = i;
 		}
+		shown_count++;
 	}
-
-	if (shown > 0) {
-		lv_obj_set_hidden(status_label, true);
-		return;
-	}
-
-	lv_label_set_text(status_label, show_color ? tr("gearboy_empty_note")
-											   : tr("gearboy_empty_gb_note"));
-	lv_obj_set_hidden(status_label, false);
 }
 
-static void pick_view_cb(lv_event_t *e) {
-	if (switcher_back_drag_active() || player_sheet_drag_active()) {
+static void row_bind(row_t *row, int index) {
+	if (row->index == index) {
 		return;
 	}
-	show_color = (bool)(uintptr_t)lv_event_get_user_data(e);
-	refresh_view_buttons();
-	rebuild_rows();
-	lv_obj_scroll_to_y(list_box, 0, LV_ANIM_OFF);
+	row->index = index;
+	lv_obj_set_hidden(row->button, index < 0);
+	if (index < 0) {
+		return;
+	}
+	const gbrom_t *rom = &roms[shown[index]];
+	char title[GBROM_NAME_MAX], region[GBROM_NAME_MAX];
+	gbdb_split_name(rom, title, region);
+	lv_obj_set_y(row->button, index * ROW_PITCH);
+	metrolist_name(row->name, title, g_cfg->screen_width - 2 * SETTINGSROW_LEFT, 2);
+	lv_label_set_text(row->line, region);
+	lv_obj_remove_style(row->name, &theme_style_accent_text, 0);
+	if (index == 0 && last_on_top) {
+		lv_obj_add_style(row->name, &theme_style_accent_text, 0);
+	}
 }
 
-static lv_obj_t *make_view_choice(lv_obj_t *parent, const char *text, bool color) {
-	lv_obj_t *btn = lv_btn_create(parent);
-	lv_obj_set_size(btn, LV_SIZE_CONTENT, 56);
-	lv_obj_set_style_pad_hor(btn, 26, 0);
-	lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0); // Adwaita pill button
-	lv_obj_set_style_shadow_width(btn, 0, 0);
-	lv_obj_set_style_border_width(btn, 0, 0);
-	lv_obj_add_event_cb(btn, pick_view_cb, LV_EVENT_CLICKED, (void *)(uintptr_t)color);
+static void rows_window(void) {
+	int first = lv_obj_get_scroll_y(list) / ROW_PITCH - 1; // one above what is in view
+	first = LV_MAX(LV_MIN(first, shown_count - ROW_POOL), 0);
+	for (int i = first; i < first + ROW_POOL; i++) {
+		row_bind(&rows[i % ROW_POOL], i < shown_count ? i : -1);
+	}
+}
 
-	// "GB" and "GBC" arrive as tags ("gearboy_gb"/"gearboy_gbc") and go through
-	// tr(): each language maps them to the right capitalization, so the pills
-	// never show up lowercase.
-	lv_obj_t *label = lv_label_create(btn);
-	lv_label_set_text(label, tr(text));
-	lv_obj_set_style_text_font(label, &font_ui_24, 0);
-	lv_obj_center(label);
+static void scrolled_cb(lv_event_t *e) {
+	(void)e;
+	rows_window();
+}
 
-	return btn;
+static void row_clicked_cb(lv_event_t *e) {
+	const row_t *row = lv_event_get_user_data(e);
+	if (metrolist_dragged() || row->index < 0 || row->index >= shown_count) {
+		return;
+	}
+	const gbrom_t *rom = &roms[shown[row->index]];
+	if (rom->crc && !played_last(rom)) {
+		char crc[16];
+		snprintf(crc, sizeof(crc), "%08X", (unsigned)rom->crc);
+		config_set("gearboy", "last", crc);
+		config_save();
+	}
+	char title[GBROM_NAME_MAX], region[GBROM_NAME_MAX];
+	gbdb_split_name(rom, title, region);
+	gearboyplay_open(rom->path, title);
+}
+
+// What the list says without a game in it. The other machine's games are
+// counted there, so that one empty folder does not read as two.
+static void say_empty(const char *tag) {
+	int other = games_word == WORD_GB ? WORD_GBC : WORD_GB;
+	int count = games_of(other);
+	if (count) {
+		lv_label_set_text_fmt(list_message, "%s\n\n%s: %d", tr(tag), tr(WORD_TAGS[other]), count);
+	} else {
+		lv_label_set_text(list_message, tr(tag));
+	}
+}
+
+static void list_draw(void) {
+	pick_shown();
+	for (int i = 0; i < ROW_POOL; i++) {
+		rows[i].index = -2;
+	}
+	metrolist_set_height(list, list_body, shown_count * ROW_PITCH);
+	rows_window();
+	lv_obj_set_hidden(list_message, shown_count > 0);
 }
 
 // ---------------------------------------------------------------------------
 // the scan
-// ---------------------------------------------------------------------------
 //
 // On its own thread because the first pass reads every ROM end to end to
 // compute its CRC32: eight megabytes of cartridge takes well over a second on
 // this card, and doing it on the UI thread freezes the page. Later passes are
 // answered from the cache and read nothing, but they take the same path.
+// ---------------------------------------------------------------------------
 
-static void scan_done_cb(void *user) {
-	scan_result_t *res = user;
+static enum { SCAN_IDLE, SCAN_RUNNING, SCAN_AGAIN } scan; // again: asked for while one was running
+static bool scan_failed;
+static bool card_away; // seen gone since the last scan: what is on it is not known
+static gbrom_t *found; // the thread's, until scan_done_cb() has it
+static int found_count;
 
-	if (res->generation != scan_generation) {
-		// Stale: the page was closed and reopened while the thread worked.
-		free(res->list);
-		free(res);
+static void start_scan(void);
+
+static void scan_done_cb(void *unused) {
+	(void)unused;
+	bool again = scan == SCAN_AGAIN;
+	scan = SCAN_IDLE;
+	found_count = LV_MAX(found_count, 0);
+	int *places = again ? NULL : malloc((size_t)LV_MAX(found_count, 1) * sizeof(*places));
+	if (!places) {
+		free(found);
+		if (again) {
+			start_scan(); // the card may have been another one by then
+		}
 		return;
 	}
-
 	free(roms);
-	roms = res->list;
-	rom_count = res->count;
-	scanning = false;
+	free(shown);
+	roms = found;
+	rom_count = found_count;
+	shown = places;
 
-	rebuild_rows();
-	free(res);
+	// Opened on the machine that was played last, or on the one with games.
+	if (!word_chosen) {
+		int word = games_of(WORD_GB) || !games_of(WORD_GBC) ? WORD_GB : WORD_GBC;
+		for (int i = 0; i < rom_count; i++) {
+			if (played_last(&roms[i])) {
+				word = roms[i].color ? WORD_GBC : WORD_GB;
+			}
+		}
+		games_word = word;
+	}
+	// At once and wherever the page is, for what the rows and `shown` point at is gone.
+	list_draw();
+	// Off the screen it waits for loaded_cb(): the settings may be the game's now.
+	if (lv_screen_active() == gearboypage_screen) {
+		show_word(lit == WORD_SETTINGS ? lit : games_word, false);
+	}
 }
 
-static void *scan_thread(void *arg) {
-	uint32_t generation = (uint32_t)(uintptr_t)arg;
-
-	gbrom_t *list = NULL;
-	int count = gbdb_scan(&list, NULL, NULL);
-	if (count < 0) {
-		count = 0;
+static void *scan_thread(void *unused) {
+	(void)unused;
+	found = NULL;
+	found_count = gbdb_scan(&found, NULL, NULL); // -1 without a card
+	while (!gui_post(scan_done_cb, NULL)) {
+		usleep(50 * 1000); // the queue is full; without an answer there is no other scan
 	}
-
-	scan_result_t *res = malloc(sizeof(*res));
-	if (!res) {
-		free(list);
-		return NULL;
-	}
-	res->generation = generation;
-	res->list = list;
-	res->count = count;
-
-	gui_post(scan_done_cb, res);
 	return NULL;
 }
 
 static void start_scan(void) {
-	if (scanning) {
+	card_away = false;
+	if (scan != SCAN_IDLE) {
+		scan = SCAN_AGAIN;
 		return;
 	}
-	scanning = true;
-	scan_generation++;
-
-	lv_label_set_text(status_label, tr("gearboy_looking_for_games"));
-	lv_obj_set_hidden(status_label, false);
-
-	pthread_t t;
-	if (pthread_create(&t, NULL, scan_thread, (void *)(uintptr_t)scan_generation) != 0) {
-		scanning = false;
-		lv_label_set_text(status_label, tr("gearboy_search_failed"));
-		return;
+	pthread_t thread;
+	scan_failed = pthread_create(&thread, NULL, scan_thread, NULL) != 0;
+	if (!scan_failed) {
+		pthread_detach(thread);
+		scan = SCAN_RUNNING;
 	}
-	pthread_detach(t);
 }
 
-static void screen_loaded_cb(lv_event_t *e) {
-	(void)e;
-	refresh_view_buttons();
-	lv_obj_scroll_to_y(list_box, 0, LV_ANIM_OFF);
-	// Rescan on every entry: the card may have been removed, reinserted or
-	// filled elsewhere. With a warm cache it costs one directory read.
+// ---------------------------------------------------------------------------
+// the page
+// ---------------------------------------------------------------------------
+
+static lv_obj_t *lit_body(void) {
+	return lit == WORD_SETTINGS ? gearboysettings_body : gui_card_available() ? list : no_card_panel;
+}
+
+static void card_back(void) {
 	start_scan();
+	show_word(lit, false);
 }
 
-// The top-right gear, like the one on the Music page: opens Gearboy settings.
-static void open_settings_cb(lv_event_t *e) {
+static void show_word(int word, bool slide) {
+	lit = word;
+	pivothead_light(&head, WORD_TAGS, word, slide);
+
+	lv_obj_t *body = lit_body();
+	if (!gui_card_available()) {
+		card_away = true;
+	} else if (body == list && card_away) {
+		start_scan(); // it came back while the settings were up
+	}
+	if (body == no_card_panel) {
+		gridpage_show_no_card(NULL, no_card_panel, card_back);
+	} else {
+		gridpage_show_empty(NULL, no_card_panel, false);
+	}
+	lv_obj_set_hidden(list, body != list);
+	if (word == WORD_SETTINGS) {
+		metrolist_place(gearboysettings_body, g_cfg, gearboypage_screen, page_top);
+	}
+	if (lv_obj_get_parent(gearboysettings_body) == gearboypage_screen) {
+		lv_obj_set_hidden(gearboysettings_body, word != WORD_SETTINGS);
+	}
+	if (word == WORD_SETTINGS) {
+		return;
+	}
+
+	if (word != games_word) {
+		lv_obj_scroll_to_y(list, 0, LV_ANIM_OFF);
+	}
+	games_word = word;
+	say_empty(scan != SCAN_IDLE		? "gearboy_looking_for_games"
+			  : scan_failed			? "gearboy_search_failed"
+			  : word == WORD_GBC	? "gearboy_empty_note"
+									: "gearboy_empty_gb_note");
+	list_draw();
+}
+
+static bool turn(int step, bool now) {
+	int to = lit + step;
+	bool there = lv_screen_active() == gearboypage_screen && to >= 0 && to < WORDS;
+	if (there && now) {
+		word_chosen = true;
+		show_word(to, true);
+		pivothead_slide(lit_body(), (step > 0 ? 1 : -1) * lv_obj_get_width(lit_body()) / 3);
+	}
+	return there;
+}
+
+static void word_clicked_cb(lv_event_t *e) {
+	int word = (int)(intptr_t)lv_event_get_user_data(e);
+	if (!metrolist_dragged() && word != lit) {
+		turn(word - lit, true);
+	}
+}
+
+void gearboypage_open(void) {
+	lv_obj_scroll_to_y(gearboysettings_body, 0, LV_ANIM_OFF);
+	show_word(games_word, false);
+	switch_screen(gearboypage_screen);
+}
+
+// On every arrival: the card may have been removed, reinserted or filled
+// elsewhere. With a warm cache it costs one directory read. Back from a game,
+// that game is now the first.
+static void loaded_cb(lv_event_t *e) {
 	(void)e;
-	switch_screen(gearboysettings_screen);
+	pivothead_set_heading(&head, "gearboy"); // in the language of now
+	lv_obj_scroll_to_y(list, 0, LV_ANIM_OFF);
+	start_scan();
+	show_word(lit, false);
+}
+
+static void unloaded_cb(lv_event_t *e) {
+	(void)e;
+	pivothead_slide(lit_body(), 0);
 }
 
 void gearboypage_init(gui_config_t *cfg) {
+	g_cfg = cfg;
+	page_top = settingsrow_content_top(cfg) + PIVOTHEAD_HEIGHT;
+
 	lv_obj_add_style(gearboypage_screen, &theme_style_screen, 0);
-	lv_obj_t *page_title = settingsrow_title(gearboypage_screen, cfg, "gearboy");
-	settingsrow_title_corner_slots(page_title, cfg, 1);
-
-	{
-		lv_obj_t *button = lv_btn_create(gearboypage_screen);
-		lv_obj_set_size(button, 56, 56);
-		lv_obj_set_style_bg_opa(button, LV_OPA_TRANSP, 0);
-		lv_obj_set_style_border_width(button, 0, 0);
-		lv_obj_set_style_shadow_width(button, 0, 0);
-		lv_obj_set_style_pad_all(button, 0, 0);
-		lv_obj_align(button, LV_ALIGN_TOP_RIGHT, -cfg->padding, cfg->padding + cfg->top_bar_height);
-		lv_obj_add_event_cb(button, open_settings_cb, LV_EVENT_CLICKED, NULL);
-
-		lv_obj_t *icon = lv_image_create(button);
-		lv_image_set_src(icon, &icon_music_settings);
-		lv_obj_add_style(icon, &theme_style_icon, 0);
-		lv_obj_center(icon);
+	lv_obj_set_scrollable(gearboypage_screen, false); // or a page swiped right takes its heading along
+	// Up to the edge of the glass: the name just fits in the largest type.
+	pivothead_build(&head, gearboypage_screen, cfg, "gearboy", cfg->screen_width);
+	pivothead_set_heading(&head, "gearboy");
+	player_sheet_attach_drag(head.heading, true);
+	for (int i = 0; i < WORDS; i++) {
+		pivothead_add_word(&head, word_clicked_cb, (void *)(intptr_t)i);
 	}
+	pivothead_light(&head, WORD_TAGS, lit, false);
 
-	int content_top = settingsrow_content_top(cfg);
+	list = metrolist_create(gearboypage_screen, cfg, page_top, turn, scrolled_cb, &list_body, &list_message);
+	for (int i = 0; i < ROW_POOL; i++) {
+		row_t *row = &rows[i];
+		row->button = metrolist_row(list_body, ROW_HEIGHT, row_clicked_cb, row);
+		metrolist_row_text(row->button, &row->name, &row->line);
+		row->index = -1;
+	}
+	pivothead_swipe(gearboysettings_body, turn);
 
-	// The pills stay put while only the list below them scrolls. Same
-	// construction as the Audiobooks page: a fixed column holding the chooser
-	// row and, under it, the list.
-	lv_obj_t *container = lv_obj_create(gearboypage_screen);
-	lv_obj_set_size(container, lv_pct(100), cfg->screen_height - content_top);
-	lv_obj_align(container, LV_ALIGN_TOP_LEFT, 0, content_top);
-	lv_obj_set_style_bg_opa(container, 0, 0);
-	lv_obj_set_style_border_width(container, 0, 0);
-	lv_obj_set_style_radius(container, 0, 0);
-	lv_obj_set_style_pad_hor(container, cfg->padding, 0);
-	lv_obj_set_style_pad_ver(container, 0, 0);
-	lv_obj_set_style_pad_gap(container, 12, 0);
-	lv_obj_set_scrollable(container, false);
-	lv_obj_set_flex_flow(container, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_flex_align(container, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-	switcher_attach_back_gesture(container);
+	no_card_panel = gridpage_empty_panel(gearboypage_screen, cfg, &icon_sd_card, "sd_card_missing", NULL);
+	lv_obj_set_y(no_card_panel, page_top);
+	lv_obj_set_height(no_card_panel, cfg->screen_height - page_top);
+	switcher_attach_back_gesture(no_card_panel);
+	player_sheet_attach_drag(no_card_panel, true);
+	pivothead_swipe(no_card_panel, turn);
 
-	lv_obj_t *chooser = lv_obj_create(container);
-	lv_obj_set_size(chooser, lv_pct(100), LV_SIZE_CONTENT);
-	lv_obj_set_style_bg_opa(chooser, 0, 0);
-	lv_obj_set_style_border_width(chooser, 0, 0);
-	lv_obj_set_style_pad_all(chooser, 0, 0);
-	lv_obj_set_style_pad_gap(chooser, 10, 0);
-	lv_obj_set_scrollable(chooser, false);
-	lv_obj_set_flex_flow(chooser, LV_FLEX_FLOW_ROW);
-
-	btn_gb = make_view_choice(chooser, "gearboy_gb", false);
-	btn_gbc = make_view_choice(chooser, "gearboy_gbc", true);
-
-	list_box = lv_obj_create(container);
-	lv_obj_set_width(list_box, lv_pct(100));
-	lv_obj_set_flex_grow(list_box, 1);
-	lv_obj_set_style_bg_opa(list_box, 0, 0);
-	lv_obj_set_style_border_width(list_box, 0, 0);
-	lv_obj_set_style_radius(list_box, 0, 0);
-	lv_obj_set_style_pad_all(list_box, 0, 0);
-	lv_obj_set_style_pad_bottom(list_box, cfg->padding, 0);
-	lv_obj_set_style_pad_gap(list_box, 10, 0);
-	lv_obj_set_flex_flow(list_box, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_flex_align(list_box, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-	lv_obj_set_scroll_dir(list_box, LV_DIR_VER);
-	switcher_attach_back_gesture(list_box);
-
-	status_label = lv_label_create(gearboypage_screen);
-	lv_label_set_text(status_label, "");
-	lv_label_set_long_mode(status_label, LV_LABEL_LONG_WRAP);
-	lv_obj_set_width(status_label, lv_pct(80));
-	lv_obj_set_style_text_align(status_label, LV_TEXT_ALIGN_CENTER, 0);
-	lv_obj_set_style_text_font(status_label, &font_ui_20, 0);
-	lv_obj_add_style(status_label, &theme_style_text_dim, 0);
-	lv_obj_center(status_label);
-
-	refresh_view_buttons();
-	theme_register_refresh(refresh_view_buttons);
-
-	lv_obj_add_event_cb(gearboypage_screen, screen_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
-	switcher_attach_back_gesture(gearboypage_screen);
+	lv_obj_add_event_cb(gearboypage_screen, loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
+	lv_obj_add_event_cb(gearboypage_screen, unloaded_cb, LV_EVENT_SCREEN_UNLOADED, NULL);
 }

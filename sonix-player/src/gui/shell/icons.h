@@ -195,7 +195,6 @@ extern const lv_image_dsc_t icon_quality_lossy;
 extern const lv_image_dsc_t icon_quality_cd;
 extern const lv_image_dsc_t icon_quality_hifi;
 extern const lv_image_dsc_t icon_quality_dsd;
-extern const lv_image_dsc_t icon_dac_page;
 extern const lv_image_dsc_t icon_bluetooth_receiver_page;
 extern const lv_image_dsc_t icon_menu_all;
 extern const lv_image_dsc_t icon_menu_album;
@@ -210,5 +209,8 @@ extern const lv_image_dsc_t icon_menu_playlist;
 extern const lv_image_dsc_t icon_podcast_badge;
 
 extern const lv_image_dsc_t icon_menu_coverflow;
+extern const lv_image_dsc_t icon_stopwatch_lap;
+extern const lv_image_dsc_t icon_stopwatch_play;
+extern const lv_image_dsc_t icon_stopwatch_pause;
 
 #endif // ICONS_H

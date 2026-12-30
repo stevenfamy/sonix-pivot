@@ -3,6 +3,7 @@
 #include "lvgl/lvgl.h"
 
 #include "src/gui/fonts/fonts.h"
+#include "src/gui/shell/metrolist.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/switcher.h"
 #include "src/gui/shell/theme.h"
@@ -12,11 +13,12 @@
 
 #include <stdint.h>
 
-lv_obj_t *gearboysettings_screen;
+lv_obj_t *gearboysettings_body;
 
-// The two pill rows: 5 palettes and 4 shaders. Same shape as the MSEB radius
-// and keyboard-type pills, but wrapped over several lines: five names do not
-// fit across 480 pixels.
+static lv_obj_t *settings_screen;
+static gui_config_t *g_cfg;
+
+// The two choices: 5 palettes and 4 shaders.
 static lv_obj_t *palette_pills[5];
 static lv_obj_t *shader_pills[4];
 static lv_obj_t *correction_switch;
@@ -29,7 +31,7 @@ static const char *const SHADER_NAMES[4] = {
 	"Pixel perfect", "GBC", "GBC Dot matrix", "GB Dot matrix",
 };
 
-// Repaints the pills: accent on the selected one, quiet on the rest.
+// Lights the chosen words.
 static void refresh_pills(void) {
 	int pal = (int)config_get_int("gearboy", "palette", 0);
 	int sh = (int)config_get_int("gearboy", "shader", 0);
@@ -48,6 +50,9 @@ static void refresh_pills(void) {
 }
 
 static void palette_pick_cb(lv_event_t *e) {
+	if (metrolist_dragged()) {
+		return;
+	}
 	config_set_int("gearboy", "palette", (int)(intptr_t)lv_event_get_user_data(e));
 	config_save();
 	gearboy_refresh_video_settings();
@@ -55,6 +60,9 @@ static void palette_pick_cb(lv_event_t *e) {
 }
 
 static void shader_pick_cb(lv_event_t *e) {
+	if (metrolist_dragged()) {
+		return;
+	}
 	config_set_int("gearboy", "shader", (int)(intptr_t)lv_event_get_user_data(e));
 	config_save();
 	gearboy_refresh_video_settings();
@@ -81,21 +89,42 @@ static lv_obj_t *make_choices(lv_obj_t *parent, const char *title) {
 	return choices;
 }
 
+// Takes the rows back from the Gearboy page.
+static void take_body(void) {
+	metrolist_place(gearboysettings_body, g_cfg, settings_screen, settingsrow_content_top(g_cfg));
+	lv_obj_set_hidden(gearboysettings_body, false);
+}
+
+// Come back to after the page has had them.
+static void loaded_cb(lv_event_t *e) {
+	(void)e;
+	take_body();
+}
+
+void gearboysettings_open(void) {
+	take_body();
+	switch_screen(settings_screen);
+}
+
 void gearboysettings_init(gui_config_t *cfg) {
-	gearboysettings_screen = lv_obj_create(NULL);
-	lv_obj_t *container = settingsrow_page(gearboysettings_screen, cfg, "gearboy_settings");
+	g_cfg = cfg;
+	settings_screen = lv_obj_create(NULL);
+	lv_obj_t *container = settingsrow_page(settings_screen, cfg, "gearboy_settings");
+	gearboysettings_body = container;
 
 	// Palette: applies to original Game Boy games only, since GBC titles carry
 	// their own colours.
 	lv_obj_t *pal_pills = make_choices(container, "gearboy_palette");
 	for (int i = 0; i < 5; i++) {
 		palette_pills[i] = settingsrow_pill(pal_pills, PALETTE_NAMES[i], i, palette_pick_cb);
+		lv_obj_set_event_bubble(palette_pills[i], true); // a swipe may start on it
 	}
 
 	// Shaders: the real panels' grid, drawn inside the 3x upscale.
 	lv_obj_t *sh_pills = make_choices(container, "gearboy_shaders");
 	for (int i = 0; i < 4; i++) {
 		shader_pills[i] = settingsrow_pill(sh_pills, SHADER_NAMES[i], i, shader_pick_cb);
+		lv_obj_set_event_bubble(shader_pills[i], true);
 	}
 
 	settingsrow_toggle(container, "gearboy_gbc_color_correction", &correction_switch, correction_toggle_cb);
@@ -119,5 +148,6 @@ void gearboysettings_init(gui_config_t *cfg) {
 
 	refresh_pills();
 	theme_register_refresh(refresh_pills);
-	switcher_attach_back_gesture(gearboysettings_screen);
+	lv_obj_add_event_cb(settings_screen, loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
+	switcher_attach_back_gesture(settings_screen);
 }

@@ -436,6 +436,29 @@ static void name_from_file(const char *file, char *out, size_t out_size) {
 	}
 }
 
+void gbdb_split_name(const gbrom_t *rom, char *title, char *line) {
+	const char *bracket = rom->from_db ? strstr(rom->name, " (") : NULL;
+	if (!bracket) {
+		snprintf(title, GBROM_NAME_MAX, "%s", rom->name);
+		snprintf(line, GBROM_NAME_MAX, "%s", rom->file);
+		return;
+	}
+	snprintf(title, GBROM_NAME_MAX, "%.*s", (int)(bracket - rom->name), rom->name);
+
+	// ") (" becomes ", ", which is no longer than it was.
+	size_t used = 0;
+	for (const char *p = bracket + 2; *p; p++) {
+		if (strncmp(p, ") (", 3) == 0) {
+			line[used++] = ',';
+			line[used++] = ' ';
+			p += 2;
+		} else if (*p != '(' && *p != ')') {
+			line[used++] = *p;
+		}
+	}
+	line[used] = '\0';
+}
+
 // ---------------------------------------------------------------------------
 // The scan
 // ---------------------------------------------------------------------------

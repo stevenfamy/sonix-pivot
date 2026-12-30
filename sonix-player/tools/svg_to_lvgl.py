@@ -343,6 +343,10 @@ ICONS = [
     ("skip-double-forward.svg", "ring_next", 84),
     ("plus-thick.svg", "ring_plus", 64),
     ("minus-thick.svg", "ring_minus", 64),
+    # The stopwatch's three rings, with "reset" as the third.
+    ("lap-flag.svg", "stopwatch_lap", 36),
+    ("play.svg", "stopwatch_play", 36),
+    ("pause.svg", "stopwatch_pause", 36),
 ]
 
 # Main menu and section tiles, which keep their own colours and are therefore
@@ -362,7 +366,6 @@ COLOR_ICONS = [
     ("dsd-quality.svg", "quality_dsd", 26),
 
     # The three pages where the player stops being a player.
-    ("dac-icon-page.png", "dac_page", 200),
     ("sonixlink-icon-page.png", "sonixlink_page", 200),
     ("bluetooth-receiver-icon-page.png", "bluetooth_receiver_page", 200),
 

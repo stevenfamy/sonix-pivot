@@ -29,11 +29,16 @@
 typedef struct {
 	char path[GBROM_PATH_MAX]; // absolute path of the ROM
 	char name[GBROM_NAME_MAX]; // from the database, or the cleaned-up filename
-	char file[GBROM_NAME_MAX]; // the filename, for the second line
+	char file[GBROM_NAME_MAX]; // the filename
 	uint32_t crc;
 	bool from_db; // true when the name came from the database
 	bool color;   // true when it sits in Games/GBC or ends in .gbc
 } gbrom_t;
+
+// The two lines a game is shown in, each GBROM_NAME_MAX long: a name from the
+// database without what is in brackets after it, and that by itself, "USA,
+// Europe, Rev 1". For any other ROM, its name and the file it is.
+void gbdb_split_name(const gbrom_t *rom, char *title, char *line);
 
 // The card root, under which Games/GB, Games/GBC and the cache live. Like
 // everything else that writes to the card it comes from outside: the simulator

@@ -5,15 +5,15 @@
 
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/shell/icons.h"
+#include "src/gui/shell/metrolist.h"
+#include "src/gui/shell/pivothead.h"
 #include "src/gui/shell/popover.h"
 #include "src/gui/shell/settingsrow.h"
-#include "src/gui/shell/switcher.h"
 #include "src/gui/shell/theme.h"
 #include "src/system/audio/audio.h"
 #include "src/system/audio/metronome.h"
 #include "src/system/bluetooth/btreceiver.h"
 #include "src/system/core/config.h"
-#include "src/system/core/lang.h"
 #include "src/system/device/power.h"
 #include "src/system/remote/airplay.h"
 #include "src/system/streaming/radio.h"
@@ -34,27 +34,44 @@ lv_obj_t *metronomepage_screen;
 #define TAP_RESET_MS 2000
 #define TAP_KEEP 5
 
-#define ROUND_BTN 64
-#define PLAY_BTN 88
-#define PILL_H 56
-#define DOT 16
-#define DOT_FIRST 20
+// The pendulum, and the bar of beats it stands on.
+#define SWING_TOP 174
+#define SWING_REACH 262 // from the pivot to the scale
+#define ARM_LENGTH 240
+#define ARM_WIDTH 4
+#define WEIGHT 44
+#define BEAT_HEIGHT 10
+#define BEAT_GAP 8
 
-static lv_obj_t *drawing;
-static lv_obj_t *dots[METRONOME_BEATS_MAX];
+// The tempo: its number and name stand on one line, the steps beside them.
+#define TEMPO_BASELINE 552
+#define STEP_TOP 482
+#define STEP_LEFT 331
+#define STEP_BTN 56
+
+// The dial: a mark every beat a minute, which pass under a needle that stands.
+#define DIAL_TOP 574
+#define DIAL_HEIGHT 68
+#define DIAL_TOUCH 24 // more to take hold of, over and under it
+#define DIAL_STEP 7
+#define DIAL_NEEDLE 42
+
+#define FOOT_TOP 674
+#define PLAY_BTN 104
+
+static pivothead_t head;
+static lv_obj_t *swing;
 static lv_obj_t *bpm_label;
 static lv_obj_t *tempo_label;
-static lv_obj_t *slider;
-static lv_obj_t *round_btns[2];
-static lv_obj_t *round_glyphs[2];
-static lv_obj_t *pill_btns[2];
-static lv_obj_t *pill_labels[2];
-static lv_obj_t *play_btn;
+static lv_obj_t *dial;
+static lv_obj_t *tap_label;
+static lv_obj_t *beats_label;
 static lv_obj_t *play_glyph;
 static lv_timer_t *frame_timer;
 
-static float angle;	   // of the arm as drawn, in degrees; positive leans right
-static int lit_beat = -1; // the dot shown as the beat being heard, -1 for none
+static float angle;		  // of the arm as drawn, in degrees; positive leans right
+static lv_area_t arm_box; // what the arm covers, from the corner of `swing`
+static int lit_beat = -1; // the beat shown as being heard, -1 for none
 static bool shown_running;
 static bool config_dirty;
 
@@ -72,8 +89,8 @@ static const struct {
 	int from;
 	const char *name;
 } TEMPOS[] = {
-	{0, "Grave"},		{40, "Largo"},	   {60, "Larghetto"}, {66, "Adagio"}, {76, "Andante"},
-	{108, "Moderato"},	{120, "Allegro"},  {156, "Vivace"},	  {176, "Presto"}, {200, "Prestissimo"},
+	{0, "grave"},		{40, "largo"},	   {60, "larghetto"}, {66, "adagio"}, {76, "andante"},
+	{108, "moderato"},	{120, "allegro"},  {156, "vivace"},	  {176, "presto"}, {200, "prestissimo"},
 };
 
 static const char *tempo_name(int bpm) {
@@ -88,160 +105,149 @@ static const char *tempo_name(int bpm) {
 
 // ---------------------------------------------------------------------------
 // the drawing
-//
-// A metronome as GNOME draws its icons: flat shapes, round corners, the theme's
-// own colours. A body narrowing to the top, a darker slot in it with a scale,
-// and the arm with its weight. The weight sits higher the slower the tempo, as
-// on a real one.
 // ---------------------------------------------------------------------------
 
-static lv_point_precise_t pt(float x, float y) {
-	lv_point_precise_t p = {(lv_value_precise_t)lroundf(x), (lv_value_precise_t)lroundf(y)};
-	return p;
-}
-
-static void line(lv_layer_t *layer, float x1, float y1, float x2, float y2, float width, lv_color_t color,
-				 lv_opa_t opa) {
+static void line(lv_layer_t *layer, float x1, float y1, float x2, float y2, int width, lv_color_t color) {
 	lv_draw_line_dsc_t dsc;
 	lv_draw_line_dsc_init(&dsc);
-	dsc.p1 = pt(x1, y1);
-	dsc.p2 = pt(x2, y2);
-	dsc.width = (int32_t)lroundf(width);
+	dsc.p1 = (lv_point_precise_t){(lv_value_precise_t)lroundf(x1), (lv_value_precise_t)lroundf(y1)};
+	dsc.p2 = (lv_point_precise_t){(lv_value_precise_t)lroundf(x2), (lv_value_precise_t)lroundf(y2)};
+	dsc.width = width;
 	dsc.color = color;
-	dsc.opa = opa;
-	dsc.round_start = 1;
-	dsc.round_end = 1;
 	lv_draw_line(layer, &dsc);
 }
 
-static void triangle(lv_layer_t *layer, lv_point_precise_t a, lv_point_precise_t b, lv_point_precise_t c,
-					 lv_color_t color) {
-	lv_draw_triangle_dsc_t dsc;
-	lv_draw_triangle_dsc_init(&dsc);
-	dsc.p[0] = a;
-	dsc.p[1] = b;
-	dsc.p[2] = c;
-	dsc.color = color;
-	dsc.opa = LV_OPA_COVER;
-	lv_draw_triangle(layer, &dsc);
-}
-
-static void circle(lv_layer_t *layer, float x, float y, float r, lv_color_t color) {
+static void block(lv_layer_t *layer, int x, int y, int w, int h, lv_color_t color, lv_opa_t opa) {
 	lv_draw_rect_dsc_t dsc;
 	lv_draw_rect_dsc_init(&dsc);
 	dsc.bg_color = color;
-	dsc.radius = LV_RADIUS_CIRCLE;
-	lv_area_t a = {(int32_t)lroundf(x - r), (int32_t)lroundf(y - r), (int32_t)lroundf(x + r), (int32_t)lroundf(y + r)};
-	lv_draw_rect(layer, &dsc, &a);
+	dsc.bg_opa = opa;
+	lv_area_t area = {x, y, x + w - 1, y + h - 1};
+	lv_draw_rect(layer, &dsc, &area);
 }
 
-// A trapezoid with rounded corners, symmetric about `cx`: filled inside its
-// corners' centres, and its edges stroked round with the corners' diameter.
-static void trapezoid(lv_layer_t *layer, float cx, float top, float bottom, float top_half, float bottom_half,
-					  float radius, lv_color_t color) {
-	// Moved in along the slanted sides by a little more than the radius, so
-	// the round stroke lands on the outline.
-	float slant = (bottom_half - top_half) / (bottom - top);
-	float inset = radius * sqrtf(1.0f + slant * slant);
-	float t = top + radius, b = bottom - radius;
-	float th = top_half + slant * radius - inset;
-	float bh = bottom_half - slant * radius - inset;
-	// A rectangle down the middle and a triangle either side of it: the joins
-	// run straight down on whole pixels, where a diagonal one would show as a
-	// faint seam.
-	int32_t il = (int32_t)lroundf(cx - th), ir = (int32_t)lroundf(cx + th);
-	lv_draw_rect_dsc_t rect;
-	lv_draw_rect_dsc_init(&rect);
-	rect.bg_color = color;
-	lv_area_t middle = {il, (int32_t)lroundf(t), ir, (int32_t)lroundf(b)};
-	lv_draw_rect(layer, &rect, &middle);
-	lv_point_precise_t tl = {il, (lv_value_precise_t)lroundf(t)}, tr = {ir, (lv_value_precise_t)lroundf(t)};
-	lv_point_precise_t ml = {il, (lv_value_precise_t)lroundf(b)}, mr = {ir, (lv_value_precise_t)lroundf(b)};
-	triangle(layer, tl, ml, pt(cx - bh, b), color);
-	triangle(layer, tr, mr, pt(cx + bh, b), color);
-	float w = radius * 2.0f;
-	line(layer, cx - th, t, cx + th, t, w, color, LV_OPA_COVER);
-	line(layer, cx + th, t, cx + bh, b, w, color, LV_OPA_COVER);
-	line(layer, cx + bh, b, cx - bh, b, w, color, LV_OPA_COVER);
-	line(layer, cx - bh, b, cx - th, t, w, color, LV_OPA_COVER);
+// How far up the arm the weight sits: higher the slower the tempo, as on a real
+// metronome.
+static float weight_at(void) {
+	float slow = (float)(METRONOME_BPM_MAX - metronome_bpm()) / (float)(METRONOME_BPM_MAX - METRONOME_BPM_MIN);
+	return SWING_REACH * (0.40f + 0.42f * slow);
 }
 
-static void draw_cb(lv_event_t *e) {
-	lv_obj_t *obj = lv_event_get_current_target(e);
+static void swing_draw_cb(lv_event_t *e) {
 	lv_layer_t *layer = lv_event_get_layer(e);
-	if (!layer) {
-		return;
-	}
-	lv_area_t area;
-	lv_obj_get_coords(obj, &area);
-	float w = (float)lv_area_get_width(&area);
-	float h = (float)lv_area_get_height(&area);
-
-	// The whole figure fits the box: as tall as it can be at its proportions.
-	float H = h < w * 1.25f ? h : w * 1.25f;
-	float W = H * 0.80f;
-	float cx = (float)area.x1 + w / 2.0f;
-	float top = (float)area.y1 + (h - H) / 2.0f;
-
+	lv_area_t at;
+	lv_obj_get_coords(lv_event_get_current_target(e), &at);
 	const theme_palette_t *t = theme();
-	lv_color_t body = lv_color_mix(t->accent, t->surface, 96);
-	lv_color_t face = t->screen_bg;
-	lv_color_t arm = t->text_primary;
+	int width = lv_area_get_width(&at);
+	float px = (float)at.x1 + (float)width / 2.0f, py = (float)(at.y1 + SWING_REACH);
 
-	float body_bottom = top + H;
-	trapezoid(layer, cx, top, body_bottom, W * 0.17f, W * 0.42f, H * 0.045f, body);
-
-	// The slot the arm swings in front of, with its scale.
-	float face_top = top + H * 0.11f;
-	float face_bottom = body_bottom - H * 0.10f;
-	trapezoid(layer, cx, face_top, face_bottom, W * 0.065f, W * 0.20f, H * 0.02f, face);
-	for (int i = 1; i <= 6; i++) {
-		float y = face_top + (face_bottom - face_top) * (float)i / 8.0f;
-		float half = (W * 0.065f + (W * 0.20f - W * 0.065f) * (y - face_top) / (face_bottom - face_top)) * 0.45f;
-		line(layer, cx - half, y, cx + half, y, H * 0.008f > 2.0f ? H * 0.008f : 2.0f, t->text_secondary, LV_OPA_40);
+	// Where it turns round, upright, and between.
+	for (int i = -4; i <= 4; i++) {
+		float rad = (float)i / 4.0f * SWING_DEG * (float)M_PI / 180.0f;
+		float in = SWING_REACH - (i % 4 ? 7 : 14);
+		line(layer, px + sinf(rad) * SWING_REACH, py - cosf(rad) * SWING_REACH, px + sinf(rad) * in, py - cosf(rad) * in,
+			 2, PIVOTHEAD_QUIET);
 	}
 
-	// The arm, from its pivot near the bottom of the slot.
-	float px = cx, py = face_bottom - H * 0.045f;
-	float length = py - (top + H * 0.02f);
 	float rad = angle * (float)M_PI / 180.0f;
 	float dx = sinf(rad), dy = -cosf(rad);
-	float arm_w = H * 0.028f > 4.0f ? H * 0.028f : 4.0f;
-	line(layer, px, py, px + dx * length, py + dy * length, arm_w, arm, LV_OPA_COVER);
+	line(layer, px, py, px + dx * ARM_LENGTH, py + dy * ARM_LENGTH, ARM_WIDTH, t->text_primary);
+	float low = weight_at() - WEIGHT / 2.0f, high = low + WEIGHT;
+	line(layer, px + dx * low, py + dy * low, px + dx * high, py + dy * high, WEIGHT, t->accent);
 
-	// The weight: higher on the arm the slower the tempo.
-	float slow = 1.0f - (float)(metronome_bpm() - METRONOME_BPM_MIN) / (float)(METRONOME_BPM_MAX - METRONOME_BPM_MIN);
-	float at = length * (0.40f + 0.46f * slow);
-	float half = H * 0.035f;
-	float wx = px + dx * at, wy = py + dy * at;
-	line(layer, wx - dx * half, wy - dy * half, wx + dx * half, wy + dy * half, H * 0.085f, t->accent, LV_OPA_COVER);
+	// The bar, a part for each beat. The first is the accented one, if any is.
+	int beats = metronome_beats();
+	for (int i = 0; i < beats; i++) {
+		int x = (width + BEAT_GAP) * i / beats;
+		int w = (width + BEAT_GAP) * (i + 1) / beats - BEAT_GAP - x;
+		bool lit = i == lit_beat;
+		lv_color_t color = !lit ? t->text_secondary : i == 0 && beats > 1 ? t->accent : t->text_primary;
+		block(layer, at.x1 + x, at.y1 + SWING_REACH, w, BEAT_HEIGHT, color, lit ? LV_OPA_COVER : LV_OPA_40);
+	}
+}
 
-	circle(layer, px, py, H * 0.032f, arm);
-	circle(layer, px, py, H * 0.012f, face);
+static void invalidate_arm(void) {
+	lv_area_t at, box = arm_box;
+	lv_obj_get_coords(swing, &at);
+	lv_area_move(&box, at.x1, at.y1);
+	lv_obj_invalidate_area(swing, &box);
+}
+
+// Draws the arm at `to`, or the weight where the tempo has put it: only what it
+// covered and what it covers now, the slow core having to do it at every frame.
+static void move_arm(float to) {
+	invalidate_arm();
+	angle = to;
+	float rad = angle * (float)M_PI / 180.0f;
+	float dx = sinf(rad), dy = -cosf(rad);
+	float px = (float)lv_obj_get_width(swing) / 2.0f;
+	float half = WEIGHT / 2.0f * (fabsf(dx) - dy) + 2.0f; // of the leaning weight, across and up
+	float wx = dx * weight_at(), wy = dy * weight_at();
+	float tx = dx * ARM_LENGTH, ty = dy * ARM_LENGTH;
+	arm_box.x1 = (int32_t)floorf(px + LV_MIN3(-(float)ARM_WIDTH, tx - ARM_WIDTH, wx - half));
+	arm_box.x2 = (int32_t)ceilf(px + LV_MAX3((float)ARM_WIDTH, tx + ARM_WIDTH, wx + half));
+	arm_box.y1 = (int32_t)floorf(SWING_REACH + LV_MIN(ty - ARM_WIDTH, wy - half));
+	arm_box.y2 = SWING_REACH + ARM_WIDTH;
+	invalidate_arm();
+}
+
+static void light_beat(int beat) {
+	lit_beat = beat;
+	lv_area_t at;
+	lv_obj_get_coords(swing, &at);
+	at.y1 += SWING_REACH;
+	lv_obj_invalidate_area(swing, &at);
+}
+
+static void dial_draw_cb(lv_event_t *e) {
+	lv_layer_t *layer = lv_event_get_layer(e);
+	lv_area_t at;
+	lv_obj_get_coords(lv_event_get_current_target(e), &at);
+	const theme_palette_t *t = theme();
+	int middle = lv_area_get_width(&at) / 2;
+	int bpm = metronome_bpm();
+	int reach = middle / DIAL_STEP + 3; // and the numbers that are half off the screen
+	int top = at.y1 + 10;
+
+	lv_draw_label_dsc_t text;
+	lv_draw_label_dsc_init(&text);
+	text.color = t->text_secondary;
+	text.font = fonts_metro(false);
+	text.align = LV_TEXT_ALIGN_CENTER;
+	text.text_local = true;
+	for (int i = LV_MAX(bpm - reach, METRONOME_BPM_MIN); i <= LV_MIN(bpm + reach, METRONOME_BPM_MAX); i++) {
+		int x = at.x1 + middle + (i - bpm) * DIAL_STEP;
+		bool ten = i % 10 == 0;
+		block(layer, x - 1, top, 2, ten ? 28 : i % 5 == 0 ? 18 : 12, ten ? t->text_primary : PIVOTHEAD_QUIET, LV_OPA_COVER);
+		if (ten) {
+			char number[12];
+			snprintf(number, sizeof(number), "%d", i);
+			text.text = number;
+			lv_area_t area = {x - 30, top + 34, x + 29, at.y2};
+			lv_draw_label(layer, &text, &area);
+		}
+	}
+	block(layer, at.x1 + middle - 2, at.y1, 4, DIAL_NEEDLE, t->accent, LV_OPA_COVER);
 }
 
 // ---------------------------------------------------------------------------
 // the controls
 // ---------------------------------------------------------------------------
 
-static void paint_dots(void) {
-	int beats = metronome_beats();
-	for (int i = 0; i < METRONOME_BEATS_MAX; i++) {
-		lv_obj_set_hidden(dots[i], i >= beats);
-		bool lit = i == lit_beat;
-		lv_obj_set_style_bg_color(dots[i], lit ? theme()->accent : theme()->text_secondary, 0);
-		lv_obj_set_style_bg_opa(dots[i], lit ? LV_OPA_COVER : LV_OPA_40, 0);
-	}
+static void stand_on_line(lv_obj_t *label, int x) {
+	const lv_font_t *font = lv_obj_get_style_text_font(label, 0);
+	lv_obj_set_pos(label, x, TEMPO_BASELINE - (lv_font_get_line_height(font) - font->base_line));
 }
 
 static void show_tempo(void) {
 	int bpm = metronome_bpm();
 	lv_label_set_text_fmt(bpm_label, "%d", bpm);
-	lv_label_set_text_fmt(tempo_label, "BPM \xC2\xB7 %s", tempo_name(bpm)); // U+00B7
-	if (lv_slider_get_value(slider) != bpm) {
-		lv_slider_set_value(slider, bpm, LV_ANIM_OFF);
-	}
-	lv_obj_invalidate(drawing);
+	lv_obj_update_layout(bpm_label);
+	int x = lv_obj_get_x(bpm_label) + lv_obj_get_width(bpm_label) + 8;
+	metrolist_name(tempo_label, tempo_name(bpm), STEP_LEFT - 8 - x, 1);
+	stand_on_line(tempo_label, x);
+	lv_obj_invalidate(dial);
+	move_arm(angle);
 }
 
 static void show_running(bool running) {
@@ -252,6 +258,7 @@ static void show_running(bool running) {
 }
 
 static void set_bpm(int bpm) {
+	bpm = LV_CLAMP(METRONOME_BPM_MIN, bpm, METRONOME_BPM_MAX);
 	if (bpm == metronome_bpm()) {
 		return;
 	}
@@ -262,8 +269,7 @@ static void set_bpm(int bpm) {
 
 static void stop(void) {
 	metronome_stop();
-	lit_beat = -1;
-	paint_dots();
+	light_beat(-1);
 	show_running(false);
 }
 
@@ -301,9 +307,23 @@ static void step_cb(lv_event_t *e) {
 	set_bpm(metronome_bpm() + (int)(intptr_t)lv_event_get_user_data(e));
 }
 
-static void slider_cb(lv_event_t *e) {
-	(void)e;
-	set_bpm((int)lv_slider_get_value(slider));
+// The scale goes with the finger, a mark at a time. A tap moves nothing.
+static void dial_cb(lv_event_t *e) {
+	static int from_x, from_bpm;
+	lv_point_t at;
+	lv_indev_get_point(lv_indev_active(), &at);
+	if (lv_event_get_code(e) == LV_EVENT_PRESSED) {
+		from_x = at.x;
+		from_bpm = metronome_bpm();
+		return;
+	}
+	int bpm = from_bpm + (from_x - at.x) / DIAL_STEP;
+	set_bpm(bpm);
+	if (bpm != metronome_bpm()) {
+		// Past an end: a finger that turns round moves it from there at once.
+		from_x = at.x;
+		from_bpm = metronome_bpm();
+	}
 }
 
 static void tap_cb(lv_event_t *e) {
@@ -333,9 +353,8 @@ static void beats_chosen(void *user) {
 		metronome_set_beats(beats);
 		config_dirty = true;
 	}
-	lv_label_set_text(pill_labels[1], BEAT_NAMES[metronome_beats()]);
-	lit_beat = -1;
-	paint_dots();
+	lv_label_set_text(beats_label, BEAT_NAMES[metronome_beats()]);
+	light_beat(-1);
 }
 
 static void beats_cb(lv_event_t *e) {
@@ -346,7 +365,7 @@ static void beats_cb(lv_event_t *e) {
 	popover_show(lv_event_get_current_target(e), items, METRONOME_BEATS_MAX);
 }
 
-// Moves the arm and the lit dot to where the sound is. Stopped, the arm
+// Moves the arm and the lit beat to where the sound is. Stopped, the arm
 // settles back to upright instead of stopping where it was.
 static void frame_cb(lv_timer_t *timer) {
 	(void)timer;
@@ -377,78 +396,79 @@ static void frame_cb(lv_timer_t *timer) {
 		target = fabsf(angle) < 0.3f ? 0.0f : angle * 0.7f;
 	}
 	if (target != angle) {
-		angle = target;
-		lv_obj_invalidate(drawing);
+		move_arm(target);
 	}
-	if (beat != lit_beat && (running || lit_beat >= 0)) {
-		lit_beat = beat;
-		paint_dots();
+	if (metronome_beats() == 1 && phase >= 0.5f) {
+		beat = -1; // the only one there is has to go out to be seen again
+	}
+	if (beat != lit_beat) {
+		light_beat(beat);
 	}
 }
 
-static lv_obj_t *plain_row(lv_obj_t *parent) {
-	lv_obj_t *row = lv_obj_create(parent);
-	lv_obj_set_size(row, lv_pct(100), LV_SIZE_CONTENT);
-	lv_obj_set_style_bg_opa(row, 0, 0);
-	lv_obj_set_style_border_width(row, 0, 0);
-	lv_obj_set_style_pad_all(row, 0, 0);
-	lv_obj_set_scrollable(row, false);
-	lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
-	lv_obj_set_flex_align(row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-	return row;
-}
-
-static lv_obj_t *round_button(lv_obj_t *parent, int size, const lv_image_dsc_t *glyph, lv_obj_t **glyph_out) {
-	lv_obj_t *btn = lv_btn_create(parent);
+// A ring with a picture in it, white on the black page.
+static lv_obj_t *ring(int x, int y, int size, int width, const lv_image_dsc_t *glyph, lv_obj_t **glyph_out) {
+	lv_obj_t *btn = lv_btn_create(metronomepage_screen);
+	lv_obj_remove_style_all(btn);
+	lv_obj_set_pos(btn, x, y);
 	lv_obj_set_size(btn, size, size);
 	lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0);
-	lv_obj_set_style_shadow_width(btn, 0, 0);
-	lv_obj_set_style_border_width(btn, 0, 0);
-	lv_obj_set_style_pad_all(btn, 0, 0);
+	lv_obj_set_style_border_width(btn, width, 0);
+	lv_obj_set_style_border_color(btn, lv_color_white(), 0);
 	lv_obj_t *icon = lv_image_create(btn);
 	lv_image_set_src(icon, glyph);
+	lv_obj_add_style(icon, &theme_style_icon, 0);
 	lv_obj_center(icon);
-	*glyph_out = icon;
+	if (glyph_out) {
+		*glyph_out = icon;
+	}
 	return btn;
 }
 
-static lv_obj_t *pill_button(lv_obj_t *parent, const char *text, lv_obj_t **label_out) {
-	lv_obj_t *btn = lv_btn_create(parent);
-	lv_obj_set_size(btn, LV_SIZE_CONTENT, PILL_H);
-	lv_obj_set_style_min_width(btn, 104, 0);
-	lv_obj_set_style_pad_hor(btn, 24, 0);
-	lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0); // Adwaita pill button
-	lv_obj_set_style_shadow_width(btn, 0, 0);
-	lv_obj_set_style_border_width(btn, 0, 0);
+// A word either side of the play button, in the accent while a finger is on it:
+// the whole corner is the button.
+static lv_obj_t *corner_word(gui_config_t *cfg, bool right, lv_obj_t **label_out) {
+	int width = ((int)cfg->screen_width - PLAY_BTN) / 2 - 12;
+	lv_obj_t *btn = lv_btn_create(metronomepage_screen);
+	lv_obj_remove_style_all(btn);
+	lv_obj_set_pos(btn, right ? (int)cfg->screen_width - width : 0, FOOT_TOP);
+	lv_obj_set_size(btn, width, (int)cfg->screen_height - FOOT_TOP);
+	lv_obj_add_style(btn, &theme_style_text, 0);
+	lv_obj_add_style(btn, &theme_style_accent_text, LV_STATE_PRESSED);
 	lv_obj_t *label = lv_label_create(btn);
-	lv_label_set_text(label, text);
-	lv_obj_set_style_text_font(label, &font_ui_22, 0);
-	lv_obj_center(label);
+	lv_obj_align(label, right ? LV_ALIGN_TOP_RIGHT : LV_ALIGN_TOP_LEFT, right ? -SETTINGSROW_LEFT : SETTINGSROW_LEFT, 0);
 	*label_out = label;
 	return btn;
 }
 
-// The colours set by hand, again after a theme or accent change.
-static void refresh_theme(void) {
-	const theme_palette_t *t = theme();
-	for (int i = 0; i < 2; i++) {
-		lv_obj_set_style_bg_color(round_btns[i], t->surface_pressed, 0);
-		lv_obj_set_style_image_recolor(round_glyphs[i], t->text_primary, 0);
-		lv_obj_set_style_bg_color(pill_btns[i], t->surface_pressed, 0);
-		lv_obj_set_style_text_color(pill_labels[i], t->text_primary, 0);
+// Level with the play button, in the largest size that leaves it alone.
+static void fit_corner_word(lv_obj_t *label) {
+	const lv_font_t *const sizes[] = {fonts_metro_name(false), fonts_metro_row(), fonts_metro_line()};
+	lv_obj_update_layout(label);
+	int room = lv_obj_get_width(lv_obj_get_parent(label)) - SETTINGSROW_LEFT;
+	const lv_font_t *font = NULL;
+	for (int i = 0; i < 3; i++) {
+		lv_point_t size;
+		font = sizes[i];
+		lv_text_get_size(&size, lv_label_get_text(label), font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+		if (size.x <= room) {
+			break;
+		}
 	}
-	lv_obj_set_style_bg_color(play_btn, t->accent, 0);
-	paint_dots();
-	lv_obj_invalidate(drawing);
+	lv_obj_set_style_text_font(label, font, 0);
+	lv_obj_set_y(label, (PLAY_BTN - lv_font_get_line_height(font)) / 2);
 }
 
 static void loaded_cb(lv_event_t *e) {
 	(void)e;
-	lit_beat = -1;
-	angle = 0.0f;
+	pivothead_set_heading(&head, "metronome"); // in the language of now
+	settingsrow_set_name(tap_label, "metronome_tap");
+	fit_corner_word(tap_label);
+	lv_label_set_text(beats_label, BEAT_NAMES[metronome_beats()]);
+	fit_corner_word(beats_label);
 	tap_count = 0;
-	lv_label_set_text(pill_labels[1], BEAT_NAMES[metronome_beats()]);
-	paint_dots();
+	angle = 0.0f;
+	light_beat(-1);
 	show_tempo();
 	show_running(metronome_running());
 	lv_timer_resume(frame_timer);
@@ -483,90 +503,48 @@ void metronomepage_init(gui_config_t *cfg) {
 
 	lv_obj_add_style(metronomepage_screen, &theme_style_screen, 0);
 	lv_obj_set_scrollable(metronomepage_screen, false);
-	settingsrow_title(metronomepage_screen, cfg, "metronome");
+	pivothead_build(&head, metronomepage_screen, cfg, "metronome", cfg->screen_width - cfg->padding);
+	pivothead_set_heading(&head, "metronome");
+	lv_obj_set_clickable(head.strip, false); // no words on it: a swipe back may start there
 
-	int top = settingsrow_content_top(cfg);
-	lv_obj_t *page = lv_obj_create(metronomepage_screen);
-	lv_obj_set_pos(page, cfg->padding, top);
-	lv_obj_set_size(page, (int32_t)cfg->screen_width - 2 * cfg->padding, (int32_t)cfg->screen_height - top - cfg->padding);
-	lv_obj_set_style_bg_opa(page, 0, 0);
-	lv_obj_set_style_border_width(page, 0, 0);
-	lv_obj_set_style_pad_all(page, 0, 0);
-	lv_obj_set_style_pad_row(page, 0, 0);
-	lv_obj_set_scrollable(page, false);
-	lv_obj_set_flex_flow(page, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_flex_align(page, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-	switcher_attach_back_gesture(page);
+	swing = lv_obj_create(metronomepage_screen);
+	lv_obj_remove_style_all(swing);
+	lv_obj_set_pos(swing, SETTINGSROW_LEFT, SWING_TOP);
+	lv_obj_set_size(swing, (int32_t)cfg->screen_width - 2 * SETTINGSROW_LEFT, SWING_REACH + BEAT_HEIGHT);
+	lv_obj_set_clickable(swing, false);
+	lv_obj_add_event_cb(swing, swing_draw_cb, LV_EVENT_DRAW_MAIN, NULL);
 
-	// The drawing takes what the controls leave.
-	drawing = lv_obj_create(page);
-	lv_obj_remove_style_all(drawing);
-	lv_obj_set_width(drawing, lv_pct(100));
-	lv_obj_set_flex_grow(drawing, 1);
-	lv_obj_set_clickable(drawing, false);
-	lv_obj_add_event_cb(drawing, draw_cb, LV_EVENT_DRAW_MAIN, NULL);
-
-	// A dot for each beat of the bar, the first one larger.
-	lv_obj_t *dot_row = plain_row(page);
-	lv_obj_set_style_pad_column(dot_row, 14, 0);
-	lv_obj_set_style_margin_top(dot_row, 14, 0);
-	lv_obj_set_height(dot_row, DOT_FIRST);
-	for (int i = 0; i < METRONOME_BEATS_MAX; i++) {
-		dots[i] = lv_obj_create(dot_row);
-		lv_obj_remove_style_all(dots[i]);
-		int size = i == 0 ? DOT_FIRST : DOT;
-		lv_obj_set_size(dots[i], size, size);
-		lv_obj_set_style_radius(dots[i], LV_RADIUS_CIRCLE, 0);
-		lv_obj_set_style_bg_opa(dots[i], LV_OPA_40, 0);
-	}
-
-	// The tempo, with a step either side of it.
-	lv_obj_t *tempo_row = plain_row(page);
-	lv_obj_set_style_pad_column(tempo_row, 18, 0);
-	lv_obj_set_style_margin_top(tempo_row, 10, 0);
-	round_btns[0] = round_button(tempo_row, ROUND_BTN, &icon_minus, &round_glyphs[0]);
-	bpm_label = lv_label_create(tempo_row);
-	lv_obj_set_width(bpm_label, 170);
+	bpm_label = lv_label_create(metronomepage_screen);
 	lv_obj_add_style(bpm_label, &theme_style_text, 0);
-	lv_obj_set_style_text_font(bpm_label, &font_ui_64_bold, 0);
-	lv_obj_set_style_text_align(bpm_label, LV_TEXT_ALIGN_CENTER, 0);
-	round_btns[1] = round_button(tempo_row, ROUND_BTN, &icon_plus, &round_glyphs[1]);
+	lv_obj_set_style_text_font(bpm_label, fonts_metro_clock(), 0);
+	stand_on_line(bpm_label, 22);
+	tempo_label = lv_label_create(metronomepage_screen);
+	lv_obj_add_style(tempo_label, &theme_style_text, 0);
+
 	for (int i = 0; i < 2; i++) {
-		void *step = (void *)(intptr_t)(i == 0 ? -1 : 1);
-		lv_obj_add_event_cb(round_btns[i], step_cb, LV_EVENT_SHORT_CLICKED, step);
-		lv_obj_add_event_cb(round_btns[i], step_cb, LV_EVENT_LONG_PRESSED, step);
-		lv_obj_add_event_cb(round_btns[i], step_cb, LV_EVENT_LONG_PRESSED_REPEAT, step);
+		lv_obj_t *btn = ring(STEP_LEFT + i * (STEP_BTN + 8), STEP_TOP, STEP_BTN, 4, i ? &icon_plus : &icon_minus, NULL);
+		void *step = (void *)(intptr_t)(i ? 1 : -1);
+		lv_obj_add_event_cb(btn, step_cb, LV_EVENT_SHORT_CLICKED, step);
+		lv_obj_add_event_cb(btn, step_cb, LV_EVENT_LONG_PRESSED, step);
+		lv_obj_add_event_cb(btn, step_cb, LV_EVENT_LONG_PRESSED_REPEAT, step);
 	}
 
-	tempo_label = lv_label_create(page);
-	lv_obj_add_style(tempo_label, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(tempo_label, &font_ui_22, 0);
+	// It keeps its presses to itself: a drag on it is no swipe back.
+	dial = lv_obj_create(metronomepage_screen);
+	lv_obj_remove_style_all(dial);
+	lv_obj_set_pos(dial, 0, DIAL_TOP);
+	lv_obj_set_size(dial, cfg->screen_width, DIAL_HEIGHT);
+	lv_obj_set_ext_click_area(dial, DIAL_TOUCH);
+	lv_obj_set_scrollable(dial, false);
+	lv_obj_add_event_cb(dial, dial_draw_cb, LV_EVENT_DRAW_MAIN, NULL);
+	lv_obj_add_event_cb(dial, dial_cb, LV_EVENT_PRESSED, NULL);
+	lv_obj_add_event_cb(dial, dial_cb, LV_EVENT_PRESSING, NULL);
 
-	slider = lv_slider_create(page);
-	settingsrow_flat_slider(slider);
-	lv_obj_set_width(slider, lv_pct(92));
-	lv_slider_set_range(slider, METRONOME_BPM_MIN, METRONOME_BPM_MAX);
-	lv_obj_add_event_cb(slider, slider_cb, LV_EVENT_VALUE_CHANGED, NULL);
-
-	// Tap, start and stop, the bar.
-	lv_obj_t *bottom = plain_row(page);
-	lv_obj_set_flex_align(bottom, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-	lv_obj_set_style_margin_top(bottom, 24, 0);
-	pill_btns[0] = pill_button(bottom, tr("metronome_tap"), &pill_labels[0]);
 	// On the press, not the release: a tap is timed by when the finger lands.
-	lv_obj_add_event_cb(pill_btns[0], tap_cb, LV_EVENT_PRESSED, NULL);
-	play_btn = round_button(bottom, PLAY_BTN, &icon_play_large, &play_glyph);
-	lv_obj_set_style_image_recolor(play_glyph, lv_color_white(), 0);
-	lv_obj_set_style_image_recolor_opa(play_glyph, LV_OPA_COVER, 0);
-	lv_obj_add_event_cb(play_btn, play_cb, LV_EVENT_CLICKED, NULL);
-	pill_btns[1] = pill_button(bottom, BEAT_NAMES[metronome_beats()], &pill_labels[1]);
-	lv_obj_add_event_cb(pill_btns[1], beats_cb, LV_EVENT_CLICKED, NULL);
-
-	for (int i = 0; i < 2; i++) {
-		lv_obj_set_style_image_recolor_opa(round_glyphs[i], LV_OPA_COVER, 0);
-	}
-	refresh_theme();
-	theme_register_refresh(refresh_theme);
+	lv_obj_add_event_cb(corner_word(cfg, false, &tap_label), tap_cb, LV_EVENT_PRESSED, NULL);
+	lv_obj_t *play = ring(((int)cfg->screen_width - PLAY_BTN) / 2, FOOT_TOP, PLAY_BTN, 8, &icon_play_large, &play_glyph);
+	lv_obj_add_event_cb(play, play_cb, LV_EVENT_CLICKED, NULL);
+	lv_obj_add_event_cb(corner_word(cfg, true, &beats_label), beats_cb, LV_EVENT_CLICKED, NULL);
 
 	lv_obj_add_event_cb(metronomepage_screen, loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
 	lv_obj_add_event_cb(metronomepage_screen, unloaded_cb, LV_EVENT_SCREEN_UNLOADED, NULL);

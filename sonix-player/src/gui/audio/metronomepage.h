@@ -7,9 +7,10 @@
 
 #include "lvgl/lvgl.h"
 
-// The metronome, from the More page: a drawn metronome whose arm swings with
-// the beat, the tempo in beats per minute with its Italian name, a tap button
-// that takes the tempo from the finger, and the beats in a bar.
+// The metronome, from the More page: a pendulum that swings with the beat over
+// a bar of beats, the tempo in beats per minute with its Italian name, a dial
+// to drag it by, as on the Zune's radio, a word to tap it on, and the time
+// signature.
 //
 // It clicks only while its page is open (metronome.h): leaving stops it. It is
 // never heard over music: with something playing it says so and does not

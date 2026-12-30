@@ -14,6 +14,7 @@
 #include "src/gui/shell/dialog.h"
 #include "src/gui/gearboy/gearboysettings.h"
 #include "src/gui/shell/icons.h"
+#include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/switcher.h"
 #include "src/gui/shell/theme.h"
 #include "src/gui/shell/topbar.h"
@@ -65,7 +66,7 @@ lv_obj_t *gearboyplay_screen;
 #define B_X 300
 #define B_Y 592
 
-// Select and Start: two drawn pills in a row under the D-pad and A/B when the
+// Select and Start: two drawn buttons in a row under the D-pad and A/B when the
 // panel has PILL_ROW_NEEDS rows (the R1), otherwise two invisible rectangles in
 // the bottom corners of the picture (the R3 Pro II).
 #define CORNER_W 110
@@ -157,8 +158,8 @@ static int pill_y;
 
 static lv_obj_t *game_image;
 static lv_obj_t *pause_veil;
+static lv_obj_t *veil_title;
 static lv_obj_t *veil_label;
-static lv_obj_t *controls_bg;
 static lv_timer_t *poll_timer;
 static lv_image_dsc_t game_dsc;
 static uint32_t last_frame;
@@ -316,77 +317,62 @@ static lv_obj_t *pressable(lv_obj_t *parent, int x, int y, int w, int h, uint16_
 // the drawing
 // ---------------------------------------------------------------------------
 
-static void build_dpad(lv_obj_t *parent) {
-	// Two overlapping rounded rectangles, which make a cross. The eight touch
-	// cells go underneath and are wider than the arms of the cross, on purpose:
-	// a finger does not aim at the edge.
-	lv_color_t body = lv_color_make(58, 58, 62);
+// The controls are drawn once and lie clear of the picture: a new frame redraws
+// none of them. That is also why a press leaves no mark on them.
+#define LINE_PX 4
+#define ARROW_INSET 26 // from the end of an arm to the middle of its arrow
 
-	lv_obj_t *v = lv_obj_create(parent);
-	lv_obj_remove_style_all(v);
-	lv_obj_set_size(v, DPAD_CELL, DPAD_SIZE);
-	lv_obj_set_pos(v, DPAD_CX - DPAD_CELL / 2, DPAD_Y0);
-	lv_obj_set_style_bg_color(v, body, 0);
-	lv_obj_set_style_bg_opa(v, LV_OPA_COVER, 0);
-	lv_obj_set_style_radius(v, 16, 0);
-
-	lv_obj_t *h = lv_obj_create(parent);
-	lv_obj_remove_style_all(h);
-	lv_obj_set_size(h, DPAD_SIZE, DPAD_CELL);
-	lv_obj_set_pos(h, DPAD_X0, DPAD_CY - DPAD_CELL / 2);
-	lv_obj_set_style_bg_color(h, body, 0);
-	lv_obj_set_style_bg_opa(h, LV_OPA_COVER, 0);
-	lv_obj_set_style_radius(h, 16, 0);
-
-	// The hub in the middle, as on the real D-pad.
-	const int hub = 38;
-	lv_obj_t *dot = lv_obj_create(parent);
-	lv_obj_remove_style_all(dot);
-	lv_obj_set_size(dot, hub, hub);
-	lv_obj_set_pos(dot, DPAD_CX - hub / 2, DPAD_CY - hub / 2);
-	lv_obj_set_style_bg_color(dot, lv_color_make(38, 38, 42), 0);
-	lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
-	lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
-}
-
-static void build_button(lv_obj_t *parent, int x, int y, const char *label, uint16_t key) {
+static lv_obj_t *build_box(lv_obj_t *parent, int x, int y, int w, int h, int border) {
 	lv_obj_t *o = lv_obj_create(parent);
 	lv_obj_remove_style_all(o);
-	lv_obj_set_size(o, BTN_SIZE, BTN_SIZE);
 	lv_obj_set_pos(o, x, y);
-	lv_obj_set_style_bg_color(o, lv_color_make(150, 32, 74), 0); // the Game Boy button magenta
-	lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
-	lv_obj_set_style_radius(o, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_size(o, w, h);
+	lv_obj_set_style_border_color(o, lv_color_white(), 0);
+	lv_obj_set_style_border_width(o, border, 0);
+	return o;
+}
 
-	// Bold: on a 110-pixel circle a regular weight gets lost, and these are the
-	// only two letters looked at while playing.
+static void build_dpad(lv_obj_t *parent) {
+	// The outline of a cross: two boxes, and over them the black inside of each,
+	// which takes out the lines where they cross. The eight touch cells go
+	// underneath and are wider than the arms of the cross, on purpose: a finger
+	// does not aim at the edge.
+	const int arm = DPAD_CELL, vx = DPAD_CX - arm / 2, hy = DPAD_CY - arm / 2;
+	build_box(parent, vx, DPAD_Y0, arm, DPAD_SIZE, LINE_PX);
+	build_box(parent, DPAD_X0, hy, DPAD_SIZE, arm, LINE_PX);
+	const int in = arm - 2 * LINE_PX, in_long = DPAD_SIZE - 2 * LINE_PX;
+	lv_obj_t *inside[] = {build_box(parent, vx + LINE_PX, DPAD_Y0 + LINE_PX, in, in_long, 0),
+						  build_box(parent, DPAD_X0 + LINE_PX, hy + LINE_PX, in_long, in, 0)};
+	for (int i = 0; i < 2; i++) {
+		lv_obj_set_style_bg_color(inside[i], lv_color_black(), 0);
+		lv_obj_set_style_bg_opa(inside[i], LV_OPA_COVER, 0);
+	}
+
+	// An arrow near the end of each arm: left, up, right, down.
+	const int out = DPAD_SIZE / 2 - ARROW_INSET;
+	const int at[4][2] = {{-out, 0}, {0, -out}, {out, 0}, {0, out}};
+	for (int i = 0; i < 4; i++) {
+		lv_obj_t *arrow = lv_image_create(parent);
+		lv_image_set_src(arrow, &icon_chevron_left);
+		lv_obj_add_style(arrow, &theme_style_icon, 0);
+		lv_obj_set_pos(arrow, DPAD_CX + at[i][0] - icon_chevron_left.header.w / 2,
+					   DPAD_CY + at[i][1] - icon_chevron_left.header.h / 2);
+		lv_image_set_rotation(arrow, i * 900);
+	}
+}
+
+// A ring for A and B, a square box for Select and Start.
+static void build_button(lv_obj_t *parent, int x, int y, int w, int h, bool round, const char *label, uint16_t key) {
+	lv_obj_t *o = build_box(parent, x, y, w, h, round ? LINE_PX + 1 : LINE_PX - 1);
+	lv_obj_set_style_radius(o, round ? LV_RADIUS_CIRCLE : 0, 0);
+
 	lv_obj_t *text = lv_label_create(o);
 	lv_label_set_text(text, label);
-	lv_obj_set_style_text_font(text, &font_ui_36_bold, 0);
+	lv_obj_set_style_text_font(text, round ? fonts_metro_fit() : fonts_metro_line(), 0);
 	lv_obj_set_style_text_color(text, lv_color_white(), 0);
 	lv_obj_center(text);
 
-	pressable(parent, x, y, BTN_SIZE, BTN_SIZE, key);
-}
-
-// One of the Select/Start pills, in the D-pad's grey. Level rather than slanted:
-// gbinput zones are axis-aligned rectangles.
-static void build_pill(lv_obj_t *parent, int x, const char *label, uint16_t key) {
-	lv_obj_t *o = lv_obj_create(parent);
-	lv_obj_remove_style_all(o);
-	lv_obj_set_size(o, PILL_W, PILL_H);
-	lv_obj_set_pos(o, x, pill_y);
-	lv_obj_set_style_bg_color(o, lv_color_make(58, 58, 62), 0);
-	lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
-	lv_obj_set_style_radius(o, LV_RADIUS_CIRCLE, 0);
-
-	lv_obj_t *text = lv_label_create(o);
-	lv_label_set_text(text, label);
-	lv_obj_set_style_text_font(text, &font_ui_18, 0);
-	lv_obj_set_style_text_color(text, lv_color_make(190, 190, 195), 0);
-	lv_obj_center(text);
-
-	pressable(parent, x, pill_y, PILL_W, PILL_H, key);
+	pressable(parent, x, y, w, h, key);
 }
 
 // ---------------------------------------------------------------------------
@@ -516,7 +502,7 @@ static void menu_settings_cb(lv_event_t *e) {
 	// (screen_loaded_cb), which the settings page's back button or back swipe
 	// reaches on their own.
 	visiting_settings = true;
-	switch_screen(gearboysettings_screen);
+	gearboysettings_open();
 }
 
 static void build_menu(void) {
@@ -769,14 +755,18 @@ void gearboyplay_open(const char *rom_path, const char *title) {
 	}
 	snprintf(pending_rom, sizeof(pending_rom), "%s", rom_path);
 	snprintf(pending_title, sizeof(pending_title), "%s", title ? title : "");
+	lv_label_set_text(veil_title, pending_title);
 	switch_screen(gearboyplay_screen);
 }
 
-// The controls' background follows the theme, so it changes with it.
-static void refresh_theme(void) {
-	if (controls_bg) {
-		lv_obj_set_style_bg_color(controls_bg, theme()->screen_bg, 0);
-	}
+static lv_obj_t *veil_line(const char *text) {
+	lv_obj_t *line = lv_label_create(pause_veil);
+	lv_label_set_long_mode(line, LV_LABEL_LONG_WRAP);
+	lv_obj_set_width(line, lv_pct(100));
+	lv_obj_add_style(line, &theme_style_text_dim, 0);
+	lv_obj_set_style_text_font(line, fonts_metro_line(), 0);
+	lv_label_set_text(line, text);
+	return line;
 }
 
 void gearboyplay_init(gui_config_t *cfg) {
@@ -797,35 +787,27 @@ void gearboyplay_init(gui_config_t *cfg) {
 	lv_obj_set_style_bg_color(gearboyplay_screen, lv_color_black(), 0);
 	lv_obj_set_scrollable(gearboyplay_screen, false);
 
-	// Background for the controls half. This page's screen is black because the
-	// game picture sits above it and any other colour would frame it; below the
-	// picture there is nothing to frame, so the controls take the theme's own
-	// background.
-	controls_bg = lv_obj_create(gearboyplay_screen);
-	lv_obj_remove_style_all(controls_bg);
-	lv_obj_set_pos(controls_bg, 0, SCREEN_TOP + GAME_H);
-	lv_obj_set_size(controls_bg, GAME_W, panel_h - (SCREEN_TOP + GAME_H));
-	lv_obj_set_style_bg_color(controls_bg, theme()->screen_bg, 0);
-	lv_obj_set_style_bg_opa(controls_bg, LV_OPA_COVER, 0);
-
-	// What is shown until the first frame exists. Not a loading screen: it lasts
-	// half a second, and is only there because an empty black rectangle looks
-	// like a fault.
+	// What is shown until the first frame exists, or instead of it when there is
+	// none to come. An empty black rectangle looks like a fault. The way to the
+	// menu is told here because nothing on the page shows it, and it is the only
+	// way out.
 	pause_veil = lv_obj_create(gearboyplay_screen);
 	lv_obj_remove_style_all(pause_veil);
 	lv_obj_set_pos(pause_veil, 0, SCREEN_TOP);
 	lv_obj_set_size(pause_veil, GAME_W, GAME_H);
-	lv_obj_set_style_bg_color(pause_veil, lv_color_make(24, 24, 26), 0);
-	lv_obj_set_style_bg_opa(pause_veil, LV_OPA_COVER, 0);
+	lv_obj_set_style_pad_hor(pause_veil, SETTINGSROW_LEFT, 0);
+	lv_obj_set_style_pad_top(pause_veil, 72, 0);
+	lv_obj_set_style_pad_row(pause_veil, 12, 0);
+	lv_obj_set_flex_flow(pause_veil, LV_FLEX_FLOW_COLUMN);
 
-	veil_label = lv_label_create(pause_veil);
-	lv_label_set_text(veil_label, tr("gearboy_starting_the_game"));
-	lv_label_set_long_mode(veil_label, LV_LABEL_LONG_WRAP);
-	lv_obj_set_width(veil_label, GAME_W - 64);
-	lv_obj_set_style_text_align(veil_label, LV_TEXT_ALIGN_CENTER, 0);
-	lv_obj_set_style_text_font(veil_label, &font_ui_18, 0);
-	lv_obj_set_style_text_color(veil_label, lv_color_make(150, 150, 155), 0);
-	lv_obj_center(veil_label);
+	veil_title = lv_label_create(pause_veil);
+	lv_label_set_long_mode(veil_title, LV_LABEL_LONG_DOT);
+	lv_obj_set_width(veil_title, lv_pct(100));
+	lv_obj_set_style_max_height(veil_title, 3 * lv_font_get_line_height(fonts_metro_heading_least()), 0);
+	lv_obj_add_style(veil_title, &theme_style_text, 0);
+	lv_obj_set_style_text_font(veil_title, fonts_metro_heading_least(), 0);
+	veil_label = veil_line(tr("gearboy_starting_the_game"));
+	veil_line(tr("gearboy_menu_hint"));
 
 	game_image = lv_image_create(gearboyplay_screen);
 	lv_obj_set_pos(game_image, 0, SCREEN_TOP);
@@ -867,13 +849,13 @@ void gearboyplay_init(gui_config_t *cfg) {
 		}
 	}
 
-	build_button(gearboyplay_screen, B_X, B_Y, "B", GB_KEY_B);
-	build_button(gearboyplay_screen, A_X, A_Y, "A", GB_KEY_A);
+	build_button(gearboyplay_screen, B_X, B_Y, BTN_SIZE, BTN_SIZE, true, "B", GB_KEY_B);
+	build_button(gearboyplay_screen, A_X, A_Y, BTN_SIZE, BTN_SIZE, true, "A", GB_KEY_A);
 
 	if (pill_row) {
 		// The legends printed on the machine, not translated.
-		build_pill(gearboyplay_screen, PILL_X0, "SELECT", GB_KEY_SELECT);
-		build_pill(gearboyplay_screen, PILL_X0 + PILL_W + PILL_GAP, "START", GB_KEY_START);
+		build_button(gearboyplay_screen, PILL_X0, pill_y, PILL_W, PILL_H, false, "select", GB_KEY_SELECT);
+		build_button(gearboyplay_screen, PILL_X0 + PILL_W + PILL_GAP, pill_y, PILL_W, PILL_H, false, "start", GB_KEY_START);
 	}
 
 	// The menu and the badge last: they are the only two things that must sit
@@ -886,7 +868,6 @@ void gearboyplay_init(gui_config_t *cfg) {
 
 	lv_obj_add_event_cb(gearboyplay_screen, screen_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
 	lv_obj_add_event_cb(gearboyplay_screen, screen_unloaded_cb, LV_EVENT_SCREEN_UNLOADED, NULL);
-	theme_register_refresh(refresh_theme);
 
 	// No back swipe: while playing, a finger moving right means "run right",
 	// not "leave". The way out is the menu, opened by pressing the middle of
