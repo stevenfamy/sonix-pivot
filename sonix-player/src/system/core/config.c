@@ -157,9 +157,15 @@ long config_store_get_int(config_store_t *store, const char *section, const char
 }
 
 void config_store_set(config_store_t *store, const char *section, const char *key, const char *value) {
-	if (!store || !section || !key || !value) {
+	if (!store || !section || !key || !value || strpbrk(section, "\r\n") || strpbrk(key, "\r\n")) {
 		return;
 	}
+
+	// One line each in the file: what follows a line break, as in a file name off
+	// a card, would be read back as settings of its own.
+	char line[sizeof(store->entries->value)];
+	snprintf(line, sizeof(line), "%.*s", (int)strcspn(value, "\r\n"), value);
+	value = line;
 
 	config_entry_t *entry = find(store, section, key);
 	if (entry) {
