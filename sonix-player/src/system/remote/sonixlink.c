@@ -1133,6 +1133,78 @@ static int body_paths(client_t *c, char **out) {
 	return count;
 }
 
+static void card_root_copy(char *out, size_t size) {
+	pthread_mutex_lock(&lock);
+	snprintf(out, size, "%s", card_root);
+	pthread_mutex_unlock(&lock);
+}
+
+bool sonixlink_names_card(const char *path) {
+	char root[sizeof(card_root)];
+	card_root_copy(root, sizeof(root));
+	size_t len = strlen(root);
+	if (!path || len == 0 || strncmp(path, root, len) != 0 || path[len] != '/') {
+		return false;
+	}
+	for (const char *at = path; (at = strstr(at, "/..")) != NULL; at += 3) {
+		if (at[3] == '/' || at[3] == '\0') {
+			return false;
+		}
+	}
+	return true;
+}
+
+// The real path of `asked` when that is the card or something on it, resolved
+// first so that neither ".." nor a link leads out. Returns where the part
+// below the card's root starts, or -1.
+static int resolve_on_card(const char *asked, char real[PATH_MAX]) {
+	char root[sizeof(card_root)];
+	card_root_copy(root, sizeof(root));
+	char real_root[PATH_MAX];
+	if (!root[0] || !realpath(root, real_root) || !realpath(asked, real)) {
+		return -1;
+	}
+	size_t len = strlen(real_root);
+	return strncmp(real, real_root, len) == 0 && (real[len] == '\0' || real[len] == '/') ? (int)len : -1;
+}
+
+bool sonixlink_on_card(const char *path) {
+	// A track of a cue sheet has a path of its own; the file is the sheet.
+	char file[SONIXLINK_PATH_MAX];
+	char real[PATH_MAX];
+	if (!path || !path[0]) {
+		return false;
+	}
+	cue_split_path(path, file, sizeof(file));
+	return resolve_on_card(file, real) >= 0;
+}
+
+// The same for the track playing now, which need not be on the card.
+static bool playing_now(const char *path) {
+	pthread_mutex_lock(&lock);
+	bool same = have_state && g_state.path[0] && strcmp(g_state.path, path) == 0;
+	pthread_mutex_unlock(&lock);
+	return same;
+}
+
+// Takes the paths that are not on the card out of a selection. Returns how
+// many are left.
+static int keep_card_paths(char *paths, int count) {
+	int kept = 0;
+	char *to = paths;
+	const char *from = paths;
+	for (int i = 0; i < count; i++) {
+		size_t size = strlen(from) + 1;
+		if (sonixlink_names_card(from)) {
+			memmove(to, from, size);
+			to += size;
+			kept++;
+		}
+		from += size;
+	}
+	return kept;
+}
+
 static void route_command(client_t *c, const char *query) {
 	char what[32] = "";
 	char value[SONIXLINK_PATH_MAX] = "";
@@ -1198,6 +1270,10 @@ static void route_command(client_t *c, const char *query) {
 		} else if (strcmp(value, "0") == 0 || strcmp(value, "false") == 0) {
 			want = 0;
 		}
+		if (want != 0 && !sonixlink_names_card(path) && !playing_now(path)) {
+			reply_status(c, "404 Not Found", "not on the card");
+			return;
+		}
 		push_command_path(SONIXLINK_CMD_FAVOURITE, want, path);
 	} else if (strcmp(what, "queue_index") == 0) {
 		push_command(SONIXLINK_CMD_QUEUE_INDEX, number);
@@ -1231,7 +1307,11 @@ static void route_command(client_t *c, const char *query) {
 		}
 		char *paths = NULL;
 		int count = body_paths(c, &paths);
+		if (count > 0 && strstr(what, "_remove") == NULL) {
+			count = keep_card_paths(paths, count);
+		}
 		if (count == 0) {
+			free(paths);
 			reply_status(c, "400 Bad Request", "no paths");
 			return;
 		}
@@ -1309,8 +1389,11 @@ static void route_cover(client_t *c, const char *query) {
 		return;
 	}
 
+	// The pictures a scan can find beside a track (albumart.c), and only those.
+	bool picture = has_extension(path, ".jpg") || has_extension(path, ".jpeg") || has_extension(path, ".png");
 	struct stat st;
-	if (stat(path, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0 || st.st_size > 8 * 1024 * 1024) {
+	if (!picture || !sonixlink_on_card(path) || stat(path, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0 ||
+		st.st_size > 8 * 1024 * 1024) {
 		reply_status(c, "404 Not Found", "no cover");
 		return;
 	}
@@ -2038,6 +2121,10 @@ static void route_art(client_t *c, const char *query) {
 		reply_status(c, "400 Bad Request", "no path");
 		return;
 	}
+	if (!sonixlink_on_card(path) && !playing_now(path)) {
+		reply_status(c, "404 Not Found", "no artwork");
+		return;
+	}
 	char max_text[16] = "";
 	int max_side = 0;
 	if (query_value(query, "max", max_text, sizeof(max_text)) && max_text[0]) {
@@ -2300,28 +2387,15 @@ static void browse_read(const char *path, const char *indexed, browse_list_t *ou
 
 static void route_browse(client_t *c, const char *query) {
 	char root[sizeof(card_root)];
-	pthread_mutex_lock(&lock);
-	snprintf(root, sizeof(root), "%s", card_root);
-	pthread_mutex_unlock(&lock);
+	card_root_copy(root, sizeof(root));
 
 	char asked[SONIXLINK_PATH_MAX] = "";
 	query_value(query, "path", asked, sizeof(asked));
 
-	// Only inside the card: the path is resolved first, so neither ".." nor a
-	// link leads out of it.
-	char real_root[PATH_MAX];
 	char real[PATH_MAX];
-	if (!root[0] || !realpath(root, real_root)) {
-		reply_status(c, "404 Not Found", "no card");
-		return;
-	}
-	if (!realpath(asked[0] ? asked : root, real)) {
+	int root_len = resolve_on_card(asked[0] ? asked : root, real);
+	if (root_len < 0) {
 		reply_status(c, "404 Not Found", "no such folder");
-		return;
-	}
-	size_t root_len = strlen(real_root);
-	if (strncmp(real, real_root, root_len) != 0 || (real[root_len] != '\0' && real[root_len] != '/')) {
-		reply_status(c, "403 Forbidden", "outside the card");
 		return;
 	}
 	struct stat st;
@@ -2563,6 +2637,7 @@ static void read_client(client_t *c) {
 			client_close(c);
 			return;
 		}
+		c->opened_ms = now_ms(); // still arriving: not a stalled one
 		buf_add(&c->body, chunk, (size_t)n);
 		if (c->body.failed) {
 			c->body_want = 0;
@@ -2632,6 +2707,7 @@ static void write_client(client_t *c) {
 		ssize_t n = send(c->fd, c->out.data + c->sent, c->out.len - c->sent, MSG_NOSIGNAL);
 		if (n > 0) {
 			c->sent += (size_t)n;
+			c->opened_ms = now_ms(); // still taking it: not a stalled one
 			continue;
 		}
 		if (n < 0 && (errno == EINTR)) {
@@ -2674,6 +2750,7 @@ static void write_client(client_t *c) {
 		client_close(c);
 		return;
 	}
+	c->opened_ms = now_ms();
 	c->file_left -= (long)got;
 	if (c->file_left <= 0) {
 		client_done(c);
@@ -3131,7 +3208,8 @@ static void *sonixlink_worker(void *unused) {
 		}
 
 		// A connection that arrived and then said nothing holds a slot. Ten
-		// seconds is longer than any request of this protocol takes to arrive;
+		// seconds is longer than any request of this protocol takes to arrive,
+		// and a reply on its way starts them again with every piece sent;
 		// a Bluetooth link is given longer, between one request and the next.
 		for (int i = 0; i < MAX_CLIENTS; i++) {
 			if (clients[i].fd < 0) {

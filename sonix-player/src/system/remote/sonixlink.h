@@ -242,6 +242,13 @@ void sonixlink_set_db_path(const char *path);
 // The card's root: the only tree /api/browse may list. Called once at startup.
 void sonixlink_set_card_root(const char *path);
 
+// Whether a path the phone sent is a file or folder of the card, links and
+// ".." resolved; a cue sheet's track counts by its sheet.
+bool sonixlink_on_card(const char *path);
+
+// The same from the spelling alone, for long lists: nothing is read.
+bool sonixlink_names_card(const char *path);
+
 // Where the thumbnail cache lives -- the same file the player fills while its
 // own lists are drawn (see src/gui/cover.c). It is sent to the phone as it
 // stands: the pictures are already decoded and scaled, and the key is worked

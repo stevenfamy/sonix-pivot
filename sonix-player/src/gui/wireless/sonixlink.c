@@ -471,7 +471,7 @@ static void apply_command(const sonixlink_command_t *cmd) {
 		// a rescan, and a path that has gone is not something to start.
 		char path[512];
 		snprintf(path, sizeof(path), "%s", cmd->path);
-		if (!path[0] || access(path, R_OK) != 0) {
+		if (!sonixlink_on_card(path)) {
 			printf("sonixlink: the app asks for a track that is not there: %s\n", path);
 			break;
 		}
