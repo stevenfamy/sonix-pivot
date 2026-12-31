@@ -292,9 +292,13 @@ static ota_result_t pick_release(const json_doc_t *doc) {
 	if (release.size <= 0 || strncmp(release.url, "https://", 8) != 0) {
 		return OTA_CHECK_FAILED;
 	}
+	// Nothing to check the file against: not installed from here.
+	if (!release.sha256[0]) {
+		printf("ota: %s comes without a sha256\n", release.tag);
+		return OTA_CHECK_FAILED;
+	}
 	release_valid = true;
-	printf("ota: %s (%s) available, %ld bytes, sha256 %s\n", release.tag, release.name, release.size,
-		   release.sha256[0] ? release.sha256 : "not published");
+	printf("ota: %s (%s) available, %ld bytes, sha256 %s\n", release.tag, release.name, release.size, release.sha256);
 	return OTA_OK;
 }
 
@@ -479,7 +483,7 @@ static ota_result_t do_download(void) {
 	if (stop) {
 		r = OTA_CANCELLED;
 	}
-	if (r == OTA_OK && release.sha256[0]) {
+	if (r == OTA_OK) {
 		char hex[SHA256_HEX_LEN];
 		sha256_final_hex(&sha, hex);
 		if (strcasecmp(hex, release.sha256) != 0) {
@@ -499,7 +503,7 @@ static ota_result_t do_download(void) {
 		return OTA_DOWNLOAD_FAILED;
 	}
 	sync();
-	printf("ota: %s ready (%ld bytes%s)\n", final_path, done, release.sha256[0] ? ", sha256 matches" : "");
+	printf("ota: %s ready (%ld bytes, sha256 matches)\n", final_path, done);
 	return OTA_OK;
 }
 

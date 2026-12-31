@@ -12,12 +12,15 @@
 #include "src/system/audio/audio.h"
 #include "src/system/device/clock.h"
 #include "src/system/core/config.h"
+#include "src/system/core/lang.h"
+#include "src/gui/shell/confirm.h"
 #include "src/gui/streaming/streamart.h"
 #include "src/system/streaming/podcastcache.h"
 #include "src/system/remote/dlna.h"
 #include "src/system/device/power.h"
 #include "src/system/device/sysinfo.h"
 #include "src/system/device/system.h"
+#include "src/system/device/usb.h"
 
 
 // The card is scanned once and every name compared case-insensitively,
@@ -100,7 +103,54 @@ bool firmware_update_file_find(char *out, size_t out_size) {
 	return find_in_dir(root, name, out, out_size);
 }
 
+// Running out of battery while the flash is written leaves the player without a
+// system. A gauge that gives no number says nothing either way.
+#define UPDATE_MIN_PERCENT 20
+
+static bool battery_too_low(void) {
+	sync_battery_from_sysfs();
+	const char *text = read_battery_percent();
+	int percent = atoi(text);
+	if (text[0] < '0' || text[0] > '9' || percent >= UPDATE_MIN_PERCENT || read_battery_charging() ||
+		usb_vbus_present()) {
+		return false;
+	}
+	printf("firmware: battery at %d%%, no update without the charger\n", percent);
+	char message[200];
+	snprintf(message, sizeof(message), tr("battery_low_message"), percent);
+	confirm_notice("battery_low_title", message);
+	return true;
+}
+
+#ifndef HOST_BUILD
+// Arms the recovery kernel: two commands, erase the first block of /dev/mtd5,
+// write "ota:kernel2" into it. That is the whole of the stock firmware's
+// bootmode.sh, and it is what U-Boot reads to decide which kernel to start.
+// Read back, since the script's answer covers only its last command.
+static bool arm_recovery(void) {
+	static const char WANTED[] = "ota:kernel2";
+	for (int attempt = 0; attempt < 3; attempt++) {
+		int rc = system("/usr/bin/bootmode.sh Recovery");
+		char mark[sizeof(WANTED)] = "";
+		FILE *f = fopen("/dev/mtd5", "rb");
+		if (f) {
+			size_t got = fread(mark, 1, sizeof(WANTED) - 1, f);
+			mark[got] = '\0';
+			fclose(f);
+		}
+		if (strcmp(mark, WANTED) == 0) {
+			return true;
+		}
+		printf("firmware: bootmode.sh Recovery did not take (rc=%d)\n", rc);
+	}
+	return false;
+}
+#endif
+
 void firmware_update_start(void) {
+	if (battery_too_low()) {
+		return;
+	}
 #ifdef HOST_BUILD
 	printf("firmware: (host build) would arm recovery and reboot\n");
 #else
@@ -131,18 +181,16 @@ void firmware_update_start(void) {
 	sync();
 	sleep(1);
 
-	// Two commands: erase the first block of /dev/mtd5, write "ota:kernel2"
-	// into it. That is the whole of the stock firmware's bootmode.sh, and it
-	// is what U-Boot reads to decide which kernel to start.
-	int rc = system("/usr/bin/bootmode.sh Recovery");
-	if (rc != 0) {
-		printf("firmware: bootmode.sh Recovery failed (rc=%d)\n", rc);
+	// Not armed, the restart below comes back to the player as it is, with the
+	// file still on the card.
+	if (!arm_recovery()) {
+		printf("firmware: recovery not armed; restarting all the same\n");
 	}
 
 	sync();
 	sleep(1);
 
-	rc = system("reboot");
+	int rc = system("reboot");
 	(void)rc;
 
 	// Spins here rather than returning, as the stock binary does: with recovery
