@@ -4,12 +4,15 @@
 #include "src/system/library/cue.h"
 #include "src/system/library/library.h"
 #include "src/system/library/metadata.h"
+#include "src/system/library/pathmove.h"
 #include "src/system/playback/playlist.h"
 
+#include <ctype.h>
 #include <dirent.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <errno.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1254,4 +1257,193 @@ bool playlists_file_stamp(const char *name, char *path_out, size_t path_size, lo
 		*size_out = (long)st.st_size;
 	}
 	return true;
+}
+
+// ---------------------------------------------------------------------------
+// renamed and moved on the card (see pathmove.h)
+//
+// A playlist file names its songs from the root of the card or from the folder
+// it is in, so a song that moves leaves it, and so does a file that moves away
+// from its songs. Only the lines that name something else now are written
+// again, in the manner they had.
+// ---------------------------------------------------------------------------
+
+// `path` as an entry like `line` of a file in `base` would name it.
+static bool entry_like(const char *line, const char *base, const char *path, char *out, size_t size) {
+	bool drive = isalpha((unsigned char)line[0]) && line[1] == ':' && (line[2] == '\\' || line[2] == '/');
+	size_t root = strlen(card_root);
+	int wrote;
+	if (drive || line[0] == '\\') {
+		if (!root || strncmp(path, card_root, root) != 0) {
+			return false;
+		}
+		wrote = snprintf(out, size, "%.*s%s", drive ? 2 : 0, line, path + root);
+	} else if (line[0] == '/') {
+		wrote = snprintf(out, size, "%s", path);
+	} else {
+		// Up to the folder both are in, and down from there.
+		size_t common = 0;
+		for (size_t i = 0;; i++) {
+			bool end = !base[i] && path[i] == '/';
+			if (end || (base[i] == '/' && path[i] == '/')) {
+				common = i;
+			}
+			if (end || !base[i] || tolower((unsigned char)base[i]) != tolower((unsigned char)path[i])) {
+				break;
+			}
+		}
+		size_t used = 0;
+		for (const char *c = base + common; *c; c++) {
+			if (*c == '/') {
+				used += (size_t)snprintf(out + used, size - used, "../");
+				if (used >= size) {
+					return false;
+				}
+			}
+		}
+		// A name with a '#' or a blank in front would be read as something else.
+		const char *down = path + common + 1;
+		wrote = snprintf(out + used, size - used, "%s%s", !used && strchr("# \t", *down) ? "./" : "", down);
+		size -= used;
+	}
+	if (wrote < 0 || (size_t)wrote >= size) {
+		return false;
+	}
+	// A path with backslashes keeps them.
+	if (strchr(line, '\\') && !strchr(line, '/')) {
+		for (char *c = out; *c; c++) {
+			if (*c == '/') {
+				*c = '\\';
+			}
+		}
+	}
+	return true;
+}
+
+// One playlist file, which was in `was_in` before the move.
+static bool file_follow(const char *file, const char *was_in, const char *from, const char *to) {
+	FILE *in = fopen(file, "rb");
+	if (!in) {
+		return true; // nothing that could be read, nothing that was kept
+	}
+	char base[512], temp[FILENAME_MAX];
+	snprintf(base, sizeof(base), "%.*s", (int)(strrchr(file, '/') - file), file);
+	FILE *out = NULL;
+	char *raw = NULL;
+	size_t room = 0;
+	bool ok = true;
+	ssize_t length;
+	while (ok && (length = getline(&raw, &room, in)) > 0) {
+		long next = ftell(in);
+		char line[1024], old[1024], now[1024], text[1024];
+		size_t end = strcspn(raw, "\r\n");
+		char *body = line_body(raw);
+		size_t body_length = (size_t)(raw + end - body);
+		bool changes = false;
+		if (raw + end > body && *body != '#' && body_length < sizeof(line)) {
+			snprintf(line, sizeof(line), "%.*s", (int)body_length, body);
+			resolve_entry(line, was_in, old, sizeof(old));
+			path_moved(old, sizeof(old), from, to);
+			resolve_entry(line, base, now, sizeof(now));
+			// Not for an entry that led nowhere, nor one that is right as it is.
+			changes = strcasecmp(old, now) != 0 && entry_is_present(old) && entry_like(line, base, old, text, sizeof(text));
+		}
+		if (changes && !out) {
+			ok = snprintf(temp, sizeof(temp), "%s.tmp", file) < (int)sizeof(temp) && (out = fopen(temp, "wb")) != NULL;
+			// All the lines before, as they are.
+			char block[1024];
+			long before = next - (long)length;
+			fseek(in, 0, SEEK_SET);
+			while (ok && before > 0) {
+				size_t got = fread(block, 1, before < (long)sizeof(block) ? (size_t)before : sizeof(block), in);
+				ok = got > 0 && fwrite(block, 1, got, out) == got;
+				before -= (long)got;
+			}
+			fseek(in, next, SEEK_SET);
+		}
+		if (ok && changes) {
+			fwrite(raw, 1, (size_t)(body - raw), out);
+			fputs(text, out);
+			fwrite(raw + end, 1, (size_t)length - end, out);
+		} else if (ok && out) {
+			fwrite(raw, 1, (size_t)length, out);
+		}
+	}
+	free(raw);
+	ok &= !ferror(in);
+	fclose(in);
+	if (out) {
+		ok = fflush(out) == 0 && !ferror(out) && fsync(fileno(out)) == 0 && ok;
+		ok = fclose(out) == 0 && ok && rename(temp, file) == 0;
+		if (ok) {
+			printf("playlists: '%s' follows '%s'\n", file, to);
+		} else {
+			unlink(temp);
+		}
+	}
+	if (!ok) {
+		fprintf(stderr, "playlists: '%s' could not follow '%s'\n", file, to);
+	}
+	return ok;
+}
+
+// The playlist files of one folder, and with `deep` of all under it, which came
+// with it from `was`.
+static bool folder_follow(const char *folder, const char *was, bool deep, const char *from, const char *to) {
+	DIR *dir = opendir(folder);
+	if (!dir) {
+		return true;
+	}
+	bool ok = true;
+	struct dirent *de;
+	while ((de = readdir(dir)) != NULL) {
+		char child[512], child_was[512];
+		struct stat st;
+		if (de->d_name[0] == '.' || snprintf(child, sizeof(child), "%s/%s", folder, de->d_name) >= (int)sizeof(child) ||
+			snprintf(child_was, sizeof(child_was), "%s/%s", was, de->d_name) >= (int)sizeof(child_was)) {
+			continue;
+		}
+		if (has_playlist_extension(de->d_name)) {
+			ok &= file_follow(child, was, from, to);
+		} else if (deep && lstat(child, &st) == 0 && S_ISDIR(st.st_mode)) {
+			ok &= folder_follow(child, child_was, true, from, to);
+		}
+	}
+	closedir(dir);
+	return ok;
+}
+
+bool playlists_paths_moved(const char *from, const char *to) {
+	size_t root = strlen(card_root);
+	if (!root || strncmp(from, card_root, root) != 0 || from[root] != '/') {
+		return true;
+	}
+	bool ok = true;
+	struct stat st;
+	char folder[512];
+	// What moved itself: a playlist file, or those in the folder.
+	if (stat(to, &st) == 0 && S_ISDIR(st.st_mode)) {
+		ok &= folder_follow(to, from, true, from, to);
+	} else if (has_playlist_extension(to)) {
+		snprintf(folder, sizeof(folder), "%.*s", (int)(strrchr(from, '/') - from), from);
+		ok &= file_follow(to, folder, from, to);
+	}
+	// And those that may name it: in the player's own folders and in every one
+	// it was in, up to the card.
+	const char *const OWN[] = {dir_path, playlist_data_path};
+	for (int i = 0; i < 2; i++) {
+		char inside[512];
+		snprintf(inside, sizeof(inside), "%s", OWN[i]);
+		if (!path_moved(inside, sizeof(inside), to, to)) { // that is done
+			ok &= folder_follow(OWN[i], OWN[i], false, from, to);
+		}
+	}
+	snprintf(folder, sizeof(folder), "%s", from);
+	for (char *slash; (slash = strrchr(folder, '/')) != NULL && slash >= folder + root;) {
+		*slash = '\0';
+		if (strcasecmp(folder, OWN[0]) != 0 && strcasecmp(folder, OWN[1]) != 0) {
+			ok &= folder_follow(folder, folder, false, from, to);
+		}
+	}
+	return ok;
 }

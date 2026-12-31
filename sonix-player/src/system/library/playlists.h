@@ -162,4 +162,10 @@ typedef struct {
 // as it was.
 bool playlists_import(const char *source_path, bool overwrite, playlists_import_result_t *out);
 
+// A file, or a folder with what is in it, is at `to` now (see pathmove.h): the
+// .m3u files that name it from the Playlist folders, from the folders it was in
+// or from its own go on naming it. Not on the interface thread. False when one
+// could not be written.
+bool playlists_paths_moved(const char *from, const char *to);
+
 #endif // PLAYLISTS_H
