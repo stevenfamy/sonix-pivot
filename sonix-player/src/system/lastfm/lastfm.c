@@ -811,6 +811,7 @@ static void flush_pending(const char *name) {
 	}
 	pthread_mutex_lock(&lock);
 	int ready_count = 0;
+	int seen = pending_count;
 	for (int i = 0; i < pending_count; i++) {
 		if (pending[i].when) {
 			ready[ready_count++] = pending[i];
@@ -842,7 +843,7 @@ static void flush_pending(const char *name) {
 	file_count += kept;
 	int keep = 0;
 	for (int i = 0; i < pending_count; i++) {
-		if (!pending[i].when) {
+		if (!pending[i].when || i >= seen) {
 			pending[keep++] = pending[i];
 		}
 	}
@@ -1287,14 +1288,13 @@ static void qualify(void) {
 		!lastfm_play_counts(play.track.duration, play.listened)) {
 		return;
 	}
-	play.scrobbled = true;
-
 	play_t p = play.track;
 	p.when = play.real_start;
 	p.boot_start = play.boot_start;
 	pthread_mutex_lock(&lock);
 	if (pending_count < PENDING_MAX) {
 		pending[pending_count++] = p;
+		play.scrobbled = true; // with no room it is asked again, while the song plays
 		pthread_cond_signal(&wake);
 	}
 	pthread_mutex_unlock(&lock);

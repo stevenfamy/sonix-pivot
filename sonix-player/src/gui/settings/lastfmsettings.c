@@ -90,6 +90,11 @@ static void refresh(void) {
 }
 
 static void open_login(void) {
+	// Nobody would answer: the busy toast would stay for good.
+	if (!lastfm_available()) {
+		toast_error("api_keys_unavailable");
+		return;
+	}
 	lv_textarea_set_text(user_field, "");
 	lv_textarea_set_text(password_field, "");
 	lv_textarea_set_password_mode(password_field, true);
@@ -220,7 +225,7 @@ static void login_accept_cb(lv_event_t *e) {
 	lastfm_login(name, password);
 	lv_textarea_set_text(password_field, "");
 	waiting_for_login = true;
-	toast_busy("lastfm_state_signing_in");
+	toast_busy_dismissable("lastfm_state_signing_in");
 }
 
 static lv_obj_t *make_field(lv_obj_t *parent, gui_config_t *cfg, const char *placeholder, int y) {
