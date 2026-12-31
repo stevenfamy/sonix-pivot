@@ -9,6 +9,7 @@
 
 #include <ctype.h>
 #include <dirent.h>
+#include <errno.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -46,8 +47,8 @@ static pthread_mutex_t db_lock = PTHREAD_MUTEX_INITIALIZER;
 static char db_file[512];
 static file_identity_t db_identity;
 
-// Bumped whenever the row ids of AUDIOBOOK_TABLE may have moved: a scan empties
-// and refills it, a different card is a different set of books, and marking one
+// Bumped whenever the row ids of AUDIOBOOK_TABLE may have moved: a scan removes
+// and adds books, a different card is a different set of books, and marking one
 // finished changes which rows the finished list names. A handle built before
 // the bump is reading somebody else's rows, so it is made to say so instead.
 static unsigned generation = 1;
@@ -75,6 +76,7 @@ static pthread_t scan_thread;
 static volatile bool scan_running;
 static volatile bool scan_cancel;
 static volatile int scan_found;
+static bool scan_whole; // the scan's own: nothing on the card failed to be read
 static char scan_root[512];
 
 // For statements that are expected to fail once the schema is already right:
@@ -155,8 +157,8 @@ bool audiobookdb_open(const char *db_path) {
 	exec("CREATE INDEX IF NOT EXISTS AUDIOBOOK_PARTS_BOOK ON AUDIOBOOK_PARTS(book, idx)");
 
 	// The books heard to the end. Deliberately not a column: a rescan wipes
-	// AUDIOBOOK_TABLE and refills it, and having read a book is not something
-	// a rescan may forget.
+	// AUDIOBOOK_TABLE of the books that are gone, and having read a book is not
+	// something a rescan may forget.
 	exec("CREATE TABLE IF NOT EXISTS AUDIOBOOK_FINISHED("
 		 "path TEXT PRIMARY KEY, finished_at INT DEFAULT 0)");
 
@@ -571,6 +573,11 @@ static void write_position_locked(const char *book_path, const char *file, doubl
 		sqlite3_bind_text(stmt, 4, book_path, -1, SQLITE_TRANSIENT);
 		sqlite3_step(stmt);
 		sqlite3_finalize(stmt);
+	}
+	// Inside a scan's transaction it would only be on the card fifty books later.
+	if (!sqlite3_get_autocommit(db)) {
+		exec("COMMIT");
+		exec("BEGIN");
 	}
 	position_written = seq;
 	snprintf(position_written_book, sizeof(position_written_book), "%s", book_path);
@@ -1148,6 +1155,14 @@ static int natural_compare(const char *a, const char *b) {
 
 static int natural_qsort(const void *a, const void *b) { return natural_compare(*(const char *const *)a, *(const char *const *)b); }
 
+// Something on the card did not answer. Unless it is simply gone, the books it
+// would have named are not known to have left, and the scan removes none.
+static void note_unread(void) {
+	if (errno != ENOENT) {
+		scan_whole = false;
+	}
+}
+
 // Reads the names in `path`: files into `files`, subfolders into `dirs`, each
 // in natural order. Dot files and the folders a desktop leaves behind are
 // skipped, and so are links to folders -- a link to an ancestor would walk the
@@ -1155,10 +1170,11 @@ static int natural_qsort(const void *a, const void *b) { return natural_compare(
 static bool read_folder(const char *path, namelist_t *files, namelist_t *dirs) {
 	DIR *dir = opendir(path);
 	if (!dir) {
+		note_unread();
 		return false;
 	}
 	struct dirent *de;
-	while (!scan_cancel && (de = readdir(dir)) != NULL) {
+	while (!scan_cancel && (errno = 0, de = readdir(dir)) != NULL) {
 		if (de->d_name[0] == '.' || playlist_is_junk_name(de->d_name)) {
 			continue;
 		}
@@ -1168,6 +1184,7 @@ static bool read_folder(const char *path, namelist_t *files, namelist_t *dirs) {
 		}
 		struct stat st;
 		if (lstat(child, &st) != 0) {
+			note_unread();
 			continue;
 		}
 		if (S_ISDIR(st.st_mode)) {
@@ -1175,6 +1192,9 @@ static bool read_folder(const char *path, namelist_t *files, namelist_t *dirs) {
 		} else if (S_ISREG(st.st_mode) || (S_ISLNK(st.st_mode) && stat(child, &st) == 0 && S_ISREG(st.st_mode))) {
 			namelist_add(files, de->d_name);
 		}
+	}
+	if (!scan_cancel && errno) {
+		note_unread();
 	}
 	closedir(dir);
 	if (files->count > 1) {
@@ -1356,19 +1376,35 @@ static void book_from_tags(book_t *b, const song_metadata_t *tags) {
 	b->series_part = series_number(tags->series_part, false, NULL);
 }
 
+// Under db_lock: this path was found, so its row stays when the scan ends. Books
+// and parts apart: a file may have been the one and now be the other.
+static void mark_seen(const char *path, bool part) {
+	sqlite3_stmt *stmt = NULL;
+	bool ok = false;
+	if (sqlite3_prepare_v2(db, "INSERT OR IGNORE INTO scan_seen(path,part) VALUES(?,?)", -1, &stmt, NULL) == SQLITE_OK) {
+		sqlite3_bind_text(stmt, 1, path, -1, SQLITE_TRANSIENT);
+		sqlite3_bind_int(stmt, 2, part);
+		ok = sqlite3_step(stmt) == SQLITE_DONE;
+		sqlite3_finalize(stmt);
+	}
+	if (!ok) {
+		scan_whole = false;
+	}
+}
+
 // Under db_lock, inside the scan's transaction.
 static void insert_book(const char *path, const book_t *b) {
+	mark_seen(path, false);
 	sqlite3_stmt *stmt = NULL;
-	// Where the listener was survives a rescan: the scan stashes it in a temp
-	// table before wiping, and each insert copies its own back.
+	// A book already listed keeps its row, and with it where the listener was.
 	if (sqlite3_prepare_v2(db,
-						   "INSERT OR REPLACE INTO AUDIOBOOK_TABLE"
-						   "(path,name,size,mtime,author,series,series_part,added,folder,summary,"
-						   "last_played,resume_file,resume_pos)"
-						   " VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,"
-						   "COALESCE((SELECT last_played FROM old_state WHERE path=?1),0),"
-						   "(SELECT resume_file FROM old_state WHERE path=?1),"
-						   "(SELECT resume_pos FROM old_state WHERE path=?1))",
+						   "INSERT INTO AUDIOBOOK_TABLE"
+						   "(path,name,size,mtime,author,series,series_part,added,folder,summary)"
+						   " VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)"
+						   " ON CONFLICT(path) DO UPDATE SET name=excluded.name, size=excluded.size,"
+						   " mtime=excluded.mtime, author=excluded.author, series=excluded.series,"
+						   " series_part=excluded.series_part, added=excluded.added, folder=excluded.folder,"
+						   " summary=excluded.summary",
 						   -1, &stmt, NULL) != SQLITE_OK) {
 		return;
 	}
@@ -1402,6 +1438,7 @@ static void insert_book(const char *path, const book_t *b) {
 }
 
 static void insert_part(const char *path, const char *book, int index, const char *title) {
+	mark_seen(path, true);
 	sqlite3_stmt *stmt = NULL;
 	if (sqlite3_prepare_v2(db, "INSERT OR REPLACE INTO AUDIOBOOK_PARTS(path,book,idx,title) VALUES(?,?,?,?)", -1, &stmt, NULL) != SQLITE_OK) {
 		return;
@@ -1452,11 +1489,13 @@ static bool named_like(const char *rel, const char *stem, const char *title) {
 static void index_single(const char *path, const char *name, const char *rel, bool alone) {
 	struct stat st;
 	if (stat(path, &st) != 0) {
+		note_unread();
 		return;
 	}
 	song_metadata_t *tags = calloc(1, sizeof(*tags));
 	book_t *b = calloc(1, sizeof(*b));
 	if (!tags || !b) {
+		scan_whole = false;
 		free(tags);
 		free(b);
 		return;
@@ -1513,6 +1552,7 @@ static void index_folder(const char *dir, const char *key, const namelist_t *par
 	song_metadata_t *tags = calloc(1, sizeof(*tags));
 	book_t *b = calloc(1, sizeof(*b));
 	if (!tags || !b) {
+		scan_whole = false;
 		free(tags);
 		free(b);
 		return;
@@ -1527,6 +1567,7 @@ static void index_folder(const char *dir, const char *key, const namelist_t *par
 		const char *path = parts->items[i];
 		struct stat st;
 		if (stat(path, &st) != 0) {
+			note_unread();
 			continue;
 		}
 		// The summary is the first part's, or the first one any part carries:
@@ -1582,7 +1623,7 @@ static void index_folder(const char *dir, const char *key, const namelist_t *par
 	}
 
 	pthread_mutex_lock(&db_lock);
-	if (db) {
+	if (db && !scan_cancel) { // stopped half way through its parts, it stays as it was
 		insert_book(key, b);
 	}
 	pthread_mutex_unlock(&db_lock);
@@ -1752,28 +1793,24 @@ static void *scan_thread_func(void *arg) {
 	printf("audiobooks: scanning %s\n", scan_root);
 
 	pthread_mutex_lock(&db_lock);
-	// The rescan is wipe-and-refill, like the music library's, so books whose
-	// files are gone simply never come back. What must survive the wipe is
-	// where each book was left and when, so it is stashed in a temp table
-	// first and each insert copies its own back.
-	exec("CREATE TEMP TABLE IF NOT EXISTS old_state(path TEXT PRIMARY KEY, last_played INT, resume_file TEXT,"
-		 " resume_pos REAL)");
-	exec("DELETE FROM old_state");
-	exec("INSERT INTO old_state SELECT path, last_played, resume_file, resume_pos FROM AUDIOBOOK_TABLE"
-		 " WHERE last_played > 0 OR resume_file IS NOT NULL");
-	exec("DELETE FROM AUDIOBOOK_TABLE");
-	exec("DELETE FROM AUDIOBOOK_PARTS");
-	// The row ids restart at one, so anything holding them is pointing at
-	// other people's books.
-	bump_generation();
+	// The rows are written over in place and those whose files are gone are
+	// removed at the end, once the whole folder has been read: a scan stopped or
+	// cut off before that leaves every book, and where it was left.
+	scan_whole = exec("CREATE TEMP TABLE IF NOT EXISTS scan_seen(path TEXT, part INT, PRIMARY KEY(path, part))") &&
+				 exec("DELETE FROM scan_seen");
 	exec("BEGIN");
 	pthread_mutex_unlock(&db_lock);
 
 	scan_directory(scan_root, 0);
 
 	pthread_mutex_lock(&db_lock);
+	if (db && !scan_cancel && scan_whole) {
+		exec("DELETE FROM AUDIOBOOK_TABLE WHERE path NOT IN (SELECT path FROM scan_seen WHERE NOT part)");
+		exec("DELETE FROM AUDIOBOOK_PARTS WHERE path NOT IN (SELECT path FROM scan_seen WHERE part)");
+	}
 	exec("COMMIT");
 	if (db) {
+		exec("DELETE FROM scan_seen");
 		if (!scan_cancel) {
 			char sql[48];
 			snprintf(sql, sizeof(sql), "PRAGMA user_version=%d", SCHEMA_VERSION);

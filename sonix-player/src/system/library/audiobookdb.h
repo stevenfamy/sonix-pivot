@@ -145,8 +145,8 @@ void audiobookdb_touch(const char *path);
 // Books that have been heard to the end
 // ---------------------------------------------------------------------------
 //
-// Their own table rather than a column: a rescan is a wipe-and-refill of
-// AUDIOBOOK_TABLE, and "this book has been read" is not something a rescan is
+// Their own table rather than a column: a rescan removes the books
+// that are gone from AUDIOBOOK_TABLE, and "this book has been read" is not something a rescan is
 // entitled to forget. A row for a book that has since left the card never
 // shows: the listing joins the two.
 void audiobookdb_mark_finished(const char *path);

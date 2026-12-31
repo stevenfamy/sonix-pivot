@@ -1,11 +1,15 @@
-// What a row of the audiobook lists carries, and that an author's books and the
-// books in progress are the right ones.
+// What a row of the audiobook lists carries, that an author's books and the
+// books in progress are the right ones, and that no scan loses where a book was
+// left.
 #undef NDEBUG
 #include <assert.h>
 #include "src/system/library/audiobookdb.c"
 
 // The scan's helpers from other files, which no list asks for.
-bool has_extension(const char *n, const char *e) { return (void)n, (void)e, false; }
+bool has_extension(const char *n, const char *e) {
+	size_t ln = strlen(n), le = strlen(e);
+	return ln > le && strcasecmp(n + ln - le, e) == 0;
+}
 void file_identity_read(const char *p, file_identity_t *out) { (void)p, memset(out, 0, sizeof(*out)); }
 bool file_identity_changed(const char *p, const file_identity_t *was) { return (void)p, (void)was, false; }
 void thread_be_background(const char *n) { (void)n; }
@@ -14,7 +18,18 @@ bool id3chap_present(const char *p) { return (void)p, false; }
 mp4_file_t *mp4_open(const char *p) { return (void)p, NULL; }
 void mp4_close(mp4_file_t *m) { (void)m; }
 int mp4_chapter_count(const mp4_file_t *m) { return (void)m, 0; }
-void metadata_read(const char *p, song_metadata_t *out) { (void)p, memset(out, 0, sizeof(*out)); }
+// Each book read may stop the scan, or save a position the way the player does.
+static int cancel_after; // books, 0 for never
+static const char *save_book;
+void metadata_read(const char *p, song_metadata_t *out) {
+	(void)p, memset(out, 0, sizeof(*out));
+	if (save_book) {
+		audiobookdb_save_position(save_book, save_book, 77);
+	}
+	if (cancel_after && --cancel_after == 0) {
+		audiobookdb_scan_stop();
+	}
+}
 char *metadata_read_with_description(const char *p, song_metadata_t *out) { return metadata_read(p, out), NULL; }
 bool playlist_is_junk_name(const char *n) { return (void)n, false; }
 int library_collate_listorder(void *unused, int la, const void *a, int lb, const void *b) {
@@ -44,6 +59,107 @@ static void check(audiobook_list_t kind, const char *value, audiobook_order_t or
 	audiobookdb_index_close(ix);
 }
 
+static char root[] = "/tmp/audiobookdb-test.XXXXXX";
+
+static void book_file(const char *name, bool there) {
+	char path[256];
+	snprintf(path, sizeof(path), "%s/%s", root, name);
+	if (!there) {
+		unlink(path);
+		return;
+	}
+	FILE *f = fopen(path, "w");
+	assert(f);
+	fclose(f);
+}
+
+static double position(const char *name) {
+	char path[256], file[512];
+	double seconds = 0;
+	snprintf(path, sizeof(path), "%s/%s", root, name);
+	return audiobookdb_get_position(path, file, sizeof(file), &seconds) ? seconds : -1;
+}
+
+static void scan(int stop_after) {
+	cancel_after = stop_after;
+	assert(audiobookdb_scan_start(root));
+	while (audiobookdb_scan_running()) {
+		usleep(1000);
+	}
+	cancel_after = 0;
+}
+
+static void check_scans(void) {
+	assert(mkdtemp(root));
+	exec("DELETE FROM AUDIOBOOK_TABLE");
+	char path[3][256];
+	const char *names[] = {"a.mp3", "b.mp3", "c.mp3"};
+	for (int i = 0; i < 3; i++) {
+		book_file(names[i], true);
+		snprintf(path[i], sizeof(path[i]), "%s/%s", root, names[i]);
+	}
+	scan(0);
+	assert(audiobookdb_count() == 3);
+	for (int i = 0; i < 3; i++) {
+		audiobookdb_save_position(path[i], path[i], 100 + i);
+	}
+
+	// Stopped at the first book: the others are still listed, and where they
+	// were left. The same again, for what the first one left behind.
+	for (int n = 0; n < 2; n++) {
+		scan(1);
+		assert(audiobookdb_count() == 3);
+		assert(position("a.mp3") == 100 && position("b.mp3") == 101 && position("c.mp3") == 102);
+	}
+
+	// Played on while it runs: the newer place stays, both for a book already
+	// read again and for one still to come.
+	save_book = path[1];
+	scan(0);
+	save_book = NULL;
+	assert(position("a.mp3") == 100 && position("b.mp3") == 77 && position("c.mp3") == 102);
+
+	// A book whose file is gone leaves the list, but only at the end of a whole
+	// scan.
+	book_file("b.mp3", false);
+	scan(1);
+	assert(audiobookdb_count() == 3);
+	scan(0);
+	assert(audiobookdb_count() == 2 && position("b.mp3") == -1 && position("c.mp3") == 102);
+
+	// A folder that is there and cannot be read says nothing about its books.
+	if (getuid() != 0) {
+		assert(chmod(root, 0) == 0);
+		scan(0);
+		assert(chmod(root, 0700) == 0);
+		assert(audiobookdb_count() == 2 && position("c.mp3") == 102);
+	}
+
+	// One file in a folder is a book of its own; beside a second it is a part.
+	char sub[256], part[256];
+	snprintf(sub, sizeof(sub), "%s/sub", root);
+	snprintf(part, sizeof(part), "%s/x.mp3", sub);
+	mkdir(sub, 0700);
+	book_file("sub/x.mp3", true);
+	scan(0);
+	assert(audiobookdb_count() == 3 && !audiobookdb_is_folder_book(sub));
+	book_file("sub/y.mp3", true);
+	scan(0);
+	char book[512];
+	assert(audiobookdb_count() == 3 && audiobookdb_is_folder_book(sub));
+	assert(audiobookdb_book_for_file(part, book, sizeof(book)) && strcmp(book, sub) == 0);
+	book_file("sub/y.mp3", false);
+	scan(0);
+	assert(audiobookdb_count() == 3 && !audiobookdb_is_folder_book(sub));
+	assert(audiobookdb_book_for_file(part, book, sizeof(book)) && strcmp(book, part) == 0);
+
+	book_file("sub/x.mp3", false);
+	rmdir(sub);
+	book_file("a.mp3", false);
+	book_file("c.mp3", false);
+	rmdir(root);
+}
+
 int main(void) {
 	assert(audiobookdb_open(":memory:"));
 	exec("INSERT INTO AUDIOBOOK_TABLE(path,name,author,series,series_part,last_played,resume_file,resume_pos) VALUES"
@@ -52,6 +168,7 @@ int main(void) {
 	check(AUDIOBOOK_LIST_SERIES, "Tales", AUDIOBOOK_ORDER_SERIES, "1. First|Ann|/a;2. Second|Ann|/b;");
 	check(AUDIOBOOK_LIST_CONTINUE, NULL, AUDIOBOOK_ORDER_PLAYED, "Second|Ann|/b;");
 	check(AUDIOBOOK_LIST_AUTHOR, "", AUDIOBOOK_ORDER_NAME, "Third||/c;");
+	check_scans();
 	puts("audiobookdb: ok");
 	return 0;
 }
