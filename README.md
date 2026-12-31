@@ -107,8 +107,11 @@ with Microsoft or HiBy.
   queue of songs from the card that go with it, by genre, artist and year, and keeps
   adding to it for as long as you listen. Songs heard lately come last. It works
   offline, from the tags alone.
+- **When the queue ends**, the player stops, goes on with the next album or folder, or
+  goes on with similar songs, chosen as a mix is.
 - **DJ blend** (off at first) lets one song run into the next while both play, with
-  the beats lined up when their tempos are close. It uses more CPU and battery.
+  the beats lined up when their tempos are close. It uses more CPU and battery. The
+  quick panel can have a button for it.
 - **search** has its results under three words, **tracks**, **albums** and
   **artists**, each with its count. Every text field looks the same, a white box, over
   a flat keyboard whose keys leave no gaps between them.
@@ -136,7 +139,9 @@ with Microsoft or HiBy.
 - **chapters** lists every chapter of an audiobook, however many there are, each with
   its start and length, or its number when the book is a folder of files.
 - **files** shows the way to a folder as words: tap one to go back up to it. Moving
-  and copying pick their folder the same way, and never write over a file.
+  and copying pick their folder the same way, and never write over a file. What is
+  renamed or moved there keeps its favourites, play counts, history, pins and places
+  in playlists, also while it plays.
 - **dac** shows every sample rate the player offers a computer, with the one in
   use large in its place. It can be turned on again after a start that failed, a
   rate the output refuses stays on the page as an error, and turning it off never
@@ -149,7 +154,8 @@ with Microsoft or HiBy.
   total.
 - **The Wi-Fi transfer's web page** has the same look, on a phone as on a
   computer, and the way to the folder in words. It counts the files of an upload
-  and looks at the card before it says that something is done.
+  and looks at the card before it says that something is done. It asks for the code on
+  the player's page before it shows anything, unless that is switched off there.
 - **Lyrics search** lists the lyrics with the song's length first, then the others;
   tap one to read it before applying it.
 - **downloads**, in more, fetches everything that is missing at once: the lyrics of
@@ -186,6 +192,13 @@ with Microsoft or HiBy.
   saved first, with a notice, and only then does the computer get the card. The
   Wi-Fi transfer is stopped before that and comes back afterwards. It used to
   keep the card in use beside the computer, which could damage the files on it.
+- **The cable asks** when ADB is on: file transfer, which gives the card to the
+  computer until it is ejected or unplugged, or ADB.
+- **Backup and restore**, in the system settings, keeps settings, favourites, playlists,
+  play counts, pins, stations, podcasts and places in books in a folder on the card. A
+  restore puts back all of it or, if something is wrong with it, nothing. Passwords,
+  paired devices and sign-ins are not in it.
+- **Credits**: tap **sonix pivot** in About.
 - **Page motion**, after funeOS: pages and Now Playing turn on their
   left edge, "music", "audiobooks", "stats", "wireless", "more" and "settings" grow
   from their place on Home into the heading of their page and shrink back, and any other Home
@@ -961,7 +974,7 @@ sonix-player/
 │   ├── assets/                      
 │   │   ├── gui/                     some of the .png assets the UI loads at runtime - the rest are inside the binary.
 │   │   ├── fonts/                   the faces: default, bold, Japanese, Korean (Hangul from Pretendard, OFL), Thai, Arabic
-│   │   └── icons/                   176 SVGs and PNGs, baked into src/gui/shell/icons.c
+│   │   └── icons/                   177 SVGs and PNGs, baked into src/gui/shell/icons.c
 │   │   
 │   │
 │   ├── launcher/                    sonix_launch.c: runs the player, reboots when it exits
@@ -986,8 +999,8 @@ sonix-player/
 │   │   │   │                        file manager, picture and text viewer
 │   │   │   ├── nowplaying/          player screen, cover art, cassette, queue, chapters,
 │   │   │   │                        lyrics search
-│   │   │   ├── settings/            18 files, one page each
-│   │   │   ├── shell/               38 files: theme, screen switcher, status bar, control centre,
+│   │   │   ├── settings/            20 pages, one file each
+│   │   │   ├── shell/               39 files: theme, screen switcher, status bar, control centre,
 │   │   │   │                        keyboard, popups, toasts, settings rows, first start, icons.c
 │   │   │   ├── streaming/           podcast and radio pages, OPML import
 │   │   │   └── wireless/            Wi-Fi, file transfer, AirPlay, DLNA, SonixLink

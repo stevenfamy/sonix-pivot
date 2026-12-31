@@ -49,8 +49,7 @@ This is everything Sonix Pivot can do today, on the **HiBy R1**.
 ## Playback
 
 - **Playback modes** - normal, repeat all, repeat one, shuffle, and a continuous shuffle that deals a new order every round.
-- **Play albums back to back** - when an album ends, the next one starts.
-- **Play by folder** - when a folder ends, playback goes on with the next folder.
+- **When the queue ends** - stop, go on with the next album or folder, or go on with **similar songs** from your card. Choose it in **Settings > Music**.
 - **Add to queue** - as the next track or at the end.
 - **Queue** - reorder it, select tracks in it, and see the **history** of what you played today, yesterday and before.
 - **Start a mix** - from the menu of a song, an album or an artist, or from Now Playing's own menu: a queue of songs from your card that go with it, by genre, artist and year, with your favourites and what you play most a little more often. Songs you heard lately come last, and no artist comes twice in a row while there are others. It adds songs by itself for as long as you listen, needs no internet, and pauses while you repeat. A mix started from the song that plays does not interrupt it, and **Remember track** brings it back after a restart.
@@ -155,7 +154,7 @@ This is everything Sonix Pivot can do today, on the **HiBy R1**.
 
 ## More
 
-- **File manager** - browse the card, create folders, rename, move, copy and delete. It never writes over a file. Pictures and text files open right there.
+- **File manager** - browse the card, create folders, rename, move, copy and delete. It never writes over a file. A song, album or folder that is renamed or moved here keeps its favourites, play counts, history, pins and places in playlists, and what plays goes on playing. Lyrics files and CUE sheets go along. Pictures and text files open right there.
 - **Metronome** - 30 to 250 BPM, up to 7 beats per bar, and tap tempo.
 - **Stopwatch** - with up to 99 laps.
 - **Downloads** - all the missing lyrics or artist photos in one go, in the background, while you listen or with the screen off.
@@ -171,13 +170,13 @@ This is everything Sonix Pivot can do today, on the **HiBy R1**.
 - **Bluetooth receiver** - a phone or a computer connects to the player and plays through it, like a speaker. The codec and the quality of what comes in are shown.
 - **AirPlay** - play from an iPhone, iPad or Mac on the player. To save the battery, Wi-Fi may sleep again when nothing has played for ten minutes with the screen off; DLNA does the same.
 - **DLNA** - send music to the player from an app on your phone (needs a microSD card).
-- **Wi-Fi transfer** - open `sonix-transfer.local` (or the address on screen) in a browser on the same Wi-Fi to upload files and folders, download, rename, move and delete, and see hidden files. Music stops while it is on. With a computer on the USB cable, the card goes to it once the files coming in are saved; the same goes for podcast and firmware downloads and for copying in the file browser.
+- **Wi-Fi transfer** - open `sonix-transfer.local` (or the address on screen) in a browser on the same Wi-Fi to upload files and folders, download, rename, move and delete, and see hidden files. The browser asks for the code on the player's page first; you can switch that off on the same page. Music stops while it is on. With a computer on the USB cable, the card goes to it once the files coming in are saved; the same goes for podcast and firmware downloads and for copying in the file browser.
 - **SonixLink** - control the player from the SonixLink app on your phone, over Wi-Fi or Bluetooth: browse the library, the queue and the favourites, with covers.
-- **USB storage** - with the player on, connect it to a computer or a phone with the cable and the microSD shows up as a drive. With Detect changes on, the library picks up the new music when you unplug it.
+- **USB storage** - with the player on, connect it to a computer or a phone with the cable and the microSD shows up as a drive. With Detect changes on, the library picks up the new music when you unplug it. With ADB on, the player asks what the cable is for: **file transfer** or **ADB**.
 
 ## Control centre and status bar
 
-- Pull down from the status bar to open the **Control centre**: what is playing, brightness, and buttons for Wi-Fi, Bluetooth, AirPlay, DLNA, SonixLink, Wi-Fi transfer, EQ, PEQ, MSEB, Soundfield, Fade, Gapless, Gain, Line out and the three sleep timers.
+- Pull down from the status bar to open the **Control centre**: what is playing, brightness, and buttons for Wi-Fi, Bluetooth, AirPlay, DLNA, SonixLink, Wi-Fi transfer, EQ, PEQ, MSEB, Soundfield, Fade, DJ blend, Gapless, Gain, Line out and the three sleep timers.
 - Tap the title or the artist of what is playing to open **Now Playing**.
 - Choose which buttons are shown and in what order.
 - The status bar shows the clock, Wi-Fi, Bluetooth, play or pause and the battery percentage, on the right, over Now Playing as well.
@@ -216,6 +215,7 @@ This is everything Sonix Pivot can do today, on the **HiBy R1**.
 - **Date and time** - automatic over Wi-Fi (the time zone is found by itself) or set by hand on wheels, with 24-hour or AM/PM clock and daylight saving time.
 - **Languages** - English, Italiano, Deutsch, Español, Français, Nederlands, Polski, Português BR, Čeština, Russian, Chinese and Japanese. Titles in Korean, Thai and Arabic are shown too.
 - **Firmware update** - from a `.upt` file on the card, with enough battery or the charger in. **Via internet** looks for Sonix Pivot releases; there are none yet.
-- **About** - device, serial number, card space and version.
+- **About** - device, serial number, card space and version. Tap **sonix pivot** for the credits: every project in the firmware, who made it and its address.
+- **Backup and restore** - settings, favourites, playlists, play counts, stats, pins, smart playlists, radio stations, podcasts and places in books go to a folder on the card, and come back from there. Wi-Fi passwords, paired devices and sign-ins are never in it.
 - **Factory reset** - settings, Wi-Fi networks and Bluetooth devices are erased. The music on the card is not touched.
 - **Developer options** - tap "Build number" five times in About: ADB, log to the microSD, database log, Bluetooth log, and running processes and memory.

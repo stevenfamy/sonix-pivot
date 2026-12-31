@@ -897,8 +897,8 @@ void library_queue_save(const char *const *paths, int count, int current_index, 
 // not. Rewriting a few thousand rows on every track change is not free.
 void library_queue_save_index(int current_index);
 
-// Which record the queue is, kept beside it so that "play albums back to back"
-// still knows after a reboot. Empty, or absent, when the queue is not a record.
+// Which record the queue is, kept beside it so that "the next album or folder"
+// at its end still knows after a reboot. Empty, or absent, when the queue is not a record.
 void library_queue_save_album(const char *album);
 bool library_queue_load_album(char *out, int size);
 
