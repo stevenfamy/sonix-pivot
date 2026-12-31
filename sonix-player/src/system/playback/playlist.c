@@ -1065,11 +1065,14 @@ bool playlist_become_mix(const library_mix_t *mix) {
 	if (entry_count == 0 || !playlist_at_end()) {
 		return false;
 	}
-	char *kept[MIX_KEEPS], path[512];
+	char *kept[MIX_KEEPS];
 	int count = 0;
 	bool whole = false; // the last of them is the one playing
+	// Not playlist_path_at(): a scan that ends meanwhile would have it build the
+	// queue anew, of another length, in the middle of this.
 	for (size_t i = entry_count > MIX_KEEPS ? entry_count - MIX_KEEPS : 0; i < entry_count; i++) {
-		whole = playlist_path_at((int)i, path, sizeof(path)) && (kept[count] = strdup(path)) != NULL;
+		const char *path = entry_path(order[i]);
+		whole = path && (kept[count] = strdup(path)) != NULL;
 		count += whole;
 	}
 	if (whole) {
