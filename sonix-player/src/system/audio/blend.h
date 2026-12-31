@@ -81,4 +81,14 @@ long blend_in_frames(const blend_t *b);
 // says, in frames from out_at and in_at.
 void blend_rewind(blend_t *b, int frames, long *out_frame, long *in_frame);
 
+// Whether two songs may go over into each other on an output of `rate`, where the
+// one that comes is converted to it, to its end, if it has another. Never two
+// converted songs together. A song that `runs_on` into the one after it is not
+// converted, since that one could not join it without a gap; and none loses its
+// treble to an old recording below CD rate.
+static inline bool blend_rates_fit(int out_rate, int in_rate, int rate, bool runs_on) {
+	return out_rate <= 192000 && in_rate <= 192000 &&
+		   (in_rate == rate || (out_rate == rate && !runs_on && (rate >= 44100 || in_rate < rate)));
+}
+
 #endif // BLEND_H

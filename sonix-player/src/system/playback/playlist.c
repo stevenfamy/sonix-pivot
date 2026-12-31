@@ -1408,23 +1408,23 @@ bool playlist_advance_auto(char *out, size_t out_size) {
 	return playlist_current_path(out, out_size);
 }
 
-bool playlist_peek_auto(char *out, size_t out_size) {
+static bool peek(size_t steps, char *out, size_t out_size) {
 	if (entry_count == 0 || !out) {
 		return false;
 	}
 	size_t next;
 	if (ordered_queue) {
-		if (pos + 1 >= entry_count) {
+		if (pos + steps >= entry_count) {
 			return false;
 		}
-		next = pos + 1;
+		next = pos + steps;
 	} else {
 		switch (mode) {
 		case PLAYBACK_MODE_REPEAT_ONE:
 			next = pos;
 			break;
 		case PLAYBACK_MODE_REPEAT_ALL:
-			next = (pos + 1) % entry_count;
+			next = (pos + steps) % entry_count;
 			break;
 		case PLAYBACK_MODE_SHUFFLE:
 		case PLAYBACK_MODE_SHUFFLE_REPEAT:
@@ -1432,14 +1432,22 @@ bool playlist_peek_auto(char *out, size_t out_size) {
 		default:
 			// Past the end of a shuffle-repeat deal comes a new deal, which
 			// is not dealt yet: nothing to say about it.
-			if (pos + 1 >= entry_count) {
+			if (pos + steps >= entry_count) {
 				return false;
 			}
-			next = pos + 1;
+			next = pos + steps;
 			break;
 		}
 	}
 	return playlist_path_at((int)next, out, out_size);
+}
+
+bool playlist_peek_auto(char *out, size_t out_size) {
+	return peek(1, out, out_size);
+}
+
+bool playlist_peek_second(char *out, size_t out_size) {
+	return peek(2, out, out_size);
 }
 
 bool playlist_next(char *out, size_t out_size) {

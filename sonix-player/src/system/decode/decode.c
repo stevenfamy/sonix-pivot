@@ -11,6 +11,7 @@
 #include "dsd.h"
 #include "mp4.h"
 #include "opusdec.h"
+#include "resample.h"
 #include "sndfile.h"
 #include "wavpackdec.h"
 #include "apedec.h"
@@ -574,6 +575,10 @@ struct decoder {
 	uint64_t cue_begin;  // first frame of the track inside the file
 	uint64_t cue_frames; // how many frames the track lasts
 	uint64_t cue_read;   // frames handed out since the window opened
+
+	// At another rate than the file's: see decoder_convert(). NULL otherwise.
+	resampler_t *resampler;
+	int rate_out;
 };
 
 // ".alac" is a label, not a container.
@@ -2460,7 +2465,9 @@ int decoder_dsd_multiple(const decoder_t *dec) {
 	return (dec && dec->format == DECODE_FORMAT_DSD) ? dsd_multiple(dec->impl.dsd) : 0;
 }
 
-int decoder_sample_rate(const decoder_t *dec) { return dec->sample_rate; }
+int decoder_source_rate(const decoder_t *dec) { return dec->sample_rate; }
+
+int decoder_sample_rate(const decoder_t *dec) { return dec->resampler ? dec->rate_out : dec->sample_rate; }
 
 bool decoder_source_span(const decoder_t *dec, char *file, size_t size, double *begin, double *end) {
 	if (!dec || dec->growing || !dec->file[0] || !file || size == 0) {
@@ -2478,7 +2485,8 @@ bool decoder_source_span(const decoder_t *dec, char *file, size_t size, double *
 }
 
 uint64_t decoder_total_pcm_frames(const decoder_t *dec) {
-	return dec->cue_frames ? dec->cue_frames : dec->total_pcm_frames;
+	uint64_t total = dec->cue_frames ? dec->cue_frames : dec->total_pcm_frames;
+	return dec->resampler ? resample_length(dec->resampler, total) : total;
 }
 
 static uint64_t decoder_read_s16_inner(decoder_t *dec, uint64_t frame_count, short *pBuffer);
@@ -2502,6 +2510,21 @@ static uint64_t cue_took(decoder_t *dec, uint64_t got) {
 }
 
 uint64_t decoder_read_pcm_frames_s16(decoder_t *dec, uint64_t frame_count, short *pBuffer) {
+	if (dec->resampler) {
+		uint64_t done = 0;
+		while (done < frame_count) {
+			int32_t raw[256 * 2];
+			uint64_t got = resample_read(dec->resampler, frame_count - done < 256 ? frame_count - done : 256, raw);
+			if (got == 0) {
+				break;
+			}
+			for (uint64_t i = 0; i < 2 * got; i++) {
+				pBuffer[2 * done + i] = (short)((raw[i] >> 16) + ((raw[i] >> 15 & 1) && raw[i] < 0x7fff8000));
+			}
+			done += got;
+		}
+		return done;
+	}
 	frame_count = cue_clamp(dec, frame_count);
 	if (frame_count == 0) {
 		return 0; // the track ends here, even though the file goes on
@@ -2609,12 +2632,30 @@ static uint64_t decoder_read_s16_inner(decoder_t *dec, uint64_t frame_count, sho
 	}
 }
 
-uint64_t decoder_read_pcm_frames_s32(decoder_t *dec, uint64_t frame_count, int32_t *pBuffer) {
+static uint64_t decoder_read_s32_own(decoder_t *dec, uint64_t frame_count, int32_t *pBuffer) {
 	frame_count = cue_clamp(dec, frame_count);
 	if (frame_count == 0) {
 		return 0;
 	}
 	return cue_took(dec, decoder_read_s32_inner(dec, frame_count, pBuffer));
+}
+
+uint64_t decoder_read_pcm_frames_s32(decoder_t *dec, uint64_t frame_count, int32_t *pBuffer) {
+	return dec->resampler ? resample_read(dec->resampler, frame_count, pBuffer)
+						  : decoder_read_s32_own(dec, frame_count, pBuffer);
+}
+
+static uint64_t resample_source(void *user, uint64_t frames, int32_t *dst) {
+	return decoder_read_s32_own(user, frames, dst);
+}
+
+bool decoder_convert(decoder_t *dec, int rate) {
+	if (dec->resampler || dec->channels != 2 || dec->growing || decoder_passthrough(dec)) {
+		return false;
+	}
+	dec->rate_out = rate;
+	dec->resampler = resample_open(dec->sample_rate, rate, resample_source, dec);
+	return dec->resampler != NULL;
 }
 
 static uint64_t decoder_read_s32_inner(decoder_t *dec, uint64_t frame_count, int32_t *pBuffer) {
@@ -2675,7 +2716,7 @@ static uint64_t decoder_read_s32_inner(decoder_t *dec, uint64_t frame_count, int
 	}
 }
 
-uint64_t decoder_seekable_limit(decoder_t *dec) {
+static uint64_t seekable_limit_own(decoder_t *dec) {
 	if (!dec || dec->total_pcm_frames == 0) {
 		return 0;
 	}
@@ -2693,6 +2734,11 @@ uint64_t decoder_seekable_limit(decoder_t *dec) {
 	// succeed than to aim at the limit and fail.
 	double share = (double)done / (double)total;
 	return (uint64_t)((double)dec->total_pcm_frames * share * 0.90);
+}
+
+uint64_t decoder_seekable_limit(decoder_t *dec) {
+	uint64_t limit = seekable_limit_own(dec);
+	return limit && dec->resampler ? resample_length(dec->resampler, limit) : limit;
 }
 
 bool decoder_is_growing(const decoder_t *dec) {
@@ -2722,6 +2768,10 @@ bool decoder_take_starved(decoder_t *dec) {
 int decoder_seek_to_frame(decoder_t *dec, uint64_t frame_index) {
 	if (!dec)
 		return 0;
+	if (dec->resampler) {
+		uint64_t total = decoder_total_pcm_frames(dec);
+		frame_index = resample_seek(dec->resampler, total && frame_index > total ? total : frame_index);
+	}
 
 	// Inside a CUE track the caller counts from the start of the TRACK; the
 	// decoder counts from the start of the FILE.
@@ -2742,7 +2792,7 @@ int decoder_seek_to_frame(decoder_t *dec, uint64_t frame_index) {
 	//
 	// Callers should have clamped already (decoder_seekable_limit); this is the
 	// second turn of the key, for the ones that forget.
-	uint64_t limit = decoder_seekable_limit(dec);
+	uint64_t limit = seekable_limit_own(dec);
 	if (limit > 0 && frame_index > limit) {
 		frame_index = limit;
 	}
@@ -2959,6 +3009,7 @@ void decoder_close(decoder_t *dec) {
 		break;
 	}
 
+	resample_close(dec->resampler);
 	growfile_close(growing);
 	free(dec);
 }

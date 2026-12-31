@@ -1459,7 +1459,7 @@ bool device_state_advance_auto(char *out_path, size_t out_size) {
 void device_state_read_ahead(double position, double total) {
 	bool blend = !radio_is_active() && blend_may(current_metadata_file);
 	if (!blend) {
-		crossover_want(NULL, NULL, REPLAYGAIN_OFF);
+		crossover_want(NULL, NULL, false, REPLAYGAIN_OFF);
 	}
 	if (radio_is_active() || total <= 0.0 || total - position > (blend ? BLEND_LEAD_SECS : READAHEAD_LEAD_SECS)) {
 		return;
@@ -1473,16 +1473,22 @@ void device_state_read_ahead(double position, double total) {
 				 playlist_peek_auto(next, sizeof(next));
 
 	if (blend) {
-		// The library is asked once for the same two.
-		static char out[512], in[512];
-		static bool apart;
-		if (known && (strcmp(out, current_metadata_file) != 0 || strcmp(in, next) != 0)) {
+		// The library is asked once for the same three.
+		static char out[512], in[512], then[512];
+		static bool apart, runs_on;
+		char after[512];
+		if (!playlist_peek_second(after, sizeof(after))) {
+			after[0] = '\0';
+		}
+		if (known && (strcmp(out, current_metadata_file) != 0 || strcmp(in, next) != 0 || strcmp(then, after) != 0)) {
 			snprintf(out, sizeof(out), "%s", current_metadata_file);
 			snprintf(in, sizeof(in), "%s", next);
+			snprintf(then, sizeof(then), "%s", after);
 			apart = strcmp(out, in) != 0 && blend_may(in) && !follows_on(out, in);
+			runs_on = apart && then[0] && follows_on(in, then);
 		}
 		bool wanted = known && apart && position >= READAHEAD_SETTLE_SECS;
-		crossover_want(wanted ? out : NULL, wanted ? in : NULL, replaygain_mode_now());
+		crossover_want(wanted ? out : NULL, wanted ? in : NULL, wanted && runs_on, replaygain_mode_now());
 	}
 	if (total - position > READAHEAD_LEAD_SECS) {
 		return;

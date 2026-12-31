@@ -3409,7 +3409,7 @@ static void play_decoded_file(const char *filepath, decode_format_t format, cros
 	progress_current_secs =
 		second && !seek_request ? (double)crossover_position(cross) / sample_rate : opening_position();
 	progress_floor_secs = -1.0;
-	stream_sample_rate = sample_rate;
+	stream_sample_rate = decoder_source_rate(dec);
 	stream_channels = channels;
 	stream_bits = source_bits;
 	stream_dsd_multiple = dsd_multiple;
@@ -4634,7 +4634,7 @@ void audio_stop(void) {
 	seek_target_secs = -1.0;
 	track_completed = false; // deliberate stop is not a natural completion
 	pthread_mutex_unlock(&audio_mutex);
-	crossover_want(NULL, NULL, REPLAYGAIN_OFF); // the card may be about to go
+	crossover_want(NULL, NULL, false, REPLAYGAIN_OFF); // the card may be about to go
 	playback_wake();
 }
 

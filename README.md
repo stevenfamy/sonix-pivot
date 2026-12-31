@@ -110,8 +110,8 @@ with Microsoft or HiBy.
 - **When the queue ends**, the player stops, goes on with the next album or folder, or
   goes on with similar songs, chosen as a mix is.
 - **DJ blend** (off at first) lets one song run into the next while both play, with
-  the beats lined up when their tempos are close. It uses more CPU and battery. The
-  quick panel can have a button for it.
+  the beats lined up when their tempos are close, also when their sample rates
+  differ. It uses more CPU and battery. The quick panel can have a button for it.
 - **search** has its results under three words, **tracks**, **albums** and
   **artists**, each with its count. Every text field looks the same, a white box, over
   a flat keyboard whose keys leave no gaps between them.

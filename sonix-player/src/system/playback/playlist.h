@@ -265,6 +265,8 @@ bool playlist_advance_auto(char *out, size_t out_size);
 // it would stop, or when what comes next is not decided yet (a new shuffle
 // deal).
 bool playlist_peek_auto(char *out, size_t out_size);
+// The one after that, likewise.
+bool playlist_peek_second(char *out, size_t out_size);
 
 // User-initiated next/prev, walking the playback order. Copy the new track's
 // path into `out`; return false only when the queue is empty.

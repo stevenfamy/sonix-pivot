@@ -15,12 +15,14 @@
 typedef struct {
 	char out[512], in[512];
 	replaygain_mode_t gain;
+	bool runs_on; // `in`, into the song after it
+	int rate;	  // of the output, 0 until crossover_due() has told
 } pair_t;
 
 typedef struct {
 	pair_t pair;
 	blend_plan_t plan;
-	int rate, in_bits, in_gain_q15;
+	int rate, in_rate, in_bits, in_gain_q15;
 	int64_t out_frame, in_frame;
 	decoder_t *in; // the song that comes, standing at in_frame
 } ready_t;
@@ -37,7 +39,8 @@ static ready_t ready; // empty for no plan
 // ---------------------------------------------------------------------------
 
 static bool same_pair(const pair_t *a, const pair_t *b) {
-	return strcmp(a->out, b->out) == 0 && strcmp(a->in, b->in) == 0 && a->gain == b->gain;
+	return strcmp(a->out, b->out) == 0 && strcmp(a->in, b->in) == 0 && a->gain == b->gain && a->runs_on == b->runs_on &&
+		   a->rate == b->rate;
 }
 
 static bool still_wanted(const pair_t *pair) {
@@ -94,7 +97,7 @@ static bool listen_to(const pair_t *pair, decoder_t *dec, blend_side_t *side, bo
 static decoder_t *open_at(const pair_t *pair, int64_t frame) {
 	decoder_t *dec = open_song(pair->in);
 	short *frames = malloc(LISTEN_FRAMES * 2 * sizeof(*frames));
-	bool ok = dec && frames;
+	bool ok = dec && frames && (decoder_sample_rate(dec) == pair->rate || decoder_convert(dec, pair->rate));
 	while (ok && frame > 0) {
 		uint64_t got =
 			decoder_read_pcm_frames_s16(dec, frame < LISTEN_FRAMES ? (uint64_t)frame : LISTEN_FRAMES, frames);
@@ -111,14 +114,12 @@ static decoder_t *open_at(const pair_t *pair, int64_t frame) {
 
 static bool plan_pair(const pair_t *pair, ready_t *plan) {
 	decoder_t *out = open_song(pair->out), *in = out ? open_song(pair->in) : NULL;
-	int rate = out ? decoder_sample_rate(out) : 0;
+	int out_rate = out ? decoder_sample_rate(out) : 0, in_rate = in ? decoder_sample_rate(in) : 0, rate = pair->rate;
 	blend_side_t end = {0}, start = {0};
-	// ponytail: two songs of different rates fade instead; to sound together one
-	// of them would have to be resampled, and then for as long as it plays.
-	bool ok = in && decoder_sample_rate(in) == rate && rate <= 192000 && listen_to(pair, out, &end, true) &&
-			  listen_to(pair, in, &start, false) &&
-			  blend_plan(&end, (double)decoder_total_pcm_frames(out) / rate, &start,
-						 (double)decoder_total_pcm_frames(in) / rate, &plan->plan);
+	bool ok = in && blend_rates_fit(out_rate, in_rate, rate, pair->runs_on) &&
+			  listen_to(pair, out, &end, true) && listen_to(pair, in, &start, false) &&
+			  blend_plan(&end, (double)decoder_total_pcm_frames(out) / out_rate, &start,
+						 (double)decoder_total_pcm_frames(in) / in_rate, &plan->plan);
 	// ponytail: keeping the pitch costs four times as much at twice the rate, too
 	// much above 96 kHz; search in every other frame there if it is ever missed.
 	ok = ok && !(plan->plan.stretch && rate > 96000);
@@ -129,6 +130,7 @@ static bool plan_pair(const pair_t *pair, ready_t *plan) {
 		}
 		plan->pair = *pair;
 		plan->rate = rate;
+		plan->in_rate = in_rate;
 		plan->in_bits = decoder_source_bits(in);
 		plan->in_gain_q15 = replaygain_gain_q15(tags, pair->gain);
 		plan->out_frame = llrint(plan->plan.out_at * rate);
@@ -154,7 +156,7 @@ static void *worker_main(void *arg) {
 		fresh = false;
 		pair_t pair = wanted;
 		pthread_mutex_unlock(&lock);
-		if (!pair.out[0]) {
+		if (!pair.out[0] || !pair.rate) {
 			continue;
 		}
 
@@ -179,9 +181,9 @@ static void *worker_main(void *arg) {
 		}
 		if (current && ok) {
 			const blend_plan_t *p = &plan.plan;
-			fprintf(stderr, "crossover: at %.1f s for %.1f s into '%s' from %.1f s, %s %.1f > %.1f a minute%s (%ld ms)\n",
+			fprintf(stderr, "crossover: at %.1f s for %.1f s into '%s' from %.1f s, %s %.1f > %.1f a minute%s, %d > %d Hz (%ld ms)\n",
 					p->out_at, p->secs, pair.in, p->in_at, p->beats ? "beats" : "no beats", p->out_bpm, p->in_bpm,
-					p->stretch ? ", pitch kept" : "", ms);
+					p->stretch ? ", pitch kept" : "", plan.in_rate, plan.rate, ms);
 		} else if (current) {
 			fprintf(stderr, "crossover: none into '%s' (%ld ms)\n", pair.in, ms);
 		}
@@ -189,19 +191,21 @@ static void *worker_main(void *arg) {
 	return NULL;
 }
 
-void crossover_want(const char *out, const char *in, replaygain_mode_t gain) {
-	pair_t pair = {.gain = gain};
+void crossover_want(const char *out, const char *in, bool runs_on, replaygain_mode_t gain) {
+	pair_t pair = {.gain = gain, .runs_on = runs_on};
 	if (out && in && strlen(out) < sizeof(pair.out) && strlen(in) < sizeof(pair.in)) {
 		snprintf(pair.out, sizeof(pair.out), "%s", out);
 		snprintf(pair.in, sizeof(pair.in), "%s", in);
 	} else {
-		pair.gain = REPLAYGAIN_OFF;
+		pair = (pair_t){.gain = REPLAYGAIN_OFF};
 	}
 	static bool started; // the interface's thread only
 	pthread_mutex_lock(&lock);
+	pair.rate = wanted.rate;
 	bool changed = !same_pair(&wanted, &pair);
 	ready_t old = {0};
 	if (changed) {
+		pair.rate = 0;
 		wanted = pair;
 		fresh = true;
 		old = take_ready();
@@ -237,6 +241,11 @@ struct crossover {
 
 int64_t crossover_due(const char *path, int rate, int bits) {
 	pthread_mutex_lock(&lock);
+	if (wanted.out[0] && wanted.rate != rate && strcmp(wanted.out, path) == 0) {
+		wanted.rate = rate;
+		fresh = true;
+		pthread_cond_signal(&wake);
+	}
 	int64_t at = strcmp(ready.pair.out, path) == 0 && ready.rate == rate && (bits == 32 || ready.in_bits <= 16)
 					 ? ready.out_frame
 					 : -1;

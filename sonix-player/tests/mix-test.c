@@ -329,6 +329,7 @@ static void check_end(void) {
 	assert(playlist_current_index() == 3 && queued(0) == 1 && queued(3) == 31 && playlist_is_custom());
 	for (int i = 4; i < 14; i++) assert(queued(i) <= 40 && (queued(i) - 1) % 10 != 0); // its kind, none of the album
 	assert(playlist_peek_auto(path, sizeof(path)) && !strcmp(path, song(queued(4))));
+	assert(playlist_peek_second(path, sizeof(path)) && !strcmp(path, song(queued(5))));
 	assert(playlist_prev(path, sizeof(path)) && !strcmp(path, song(21)));
 	// And on from there as any mix.
 	playlist_set_current(11);

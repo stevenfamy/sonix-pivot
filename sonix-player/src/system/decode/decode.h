@@ -66,6 +66,7 @@ decoder_t *decoder_open_info(const char *filepath, decode_format_t format);
 int decoder_channels(const decoder_t *dec);
 int decoder_source_bits(const decoder_t *dec); // 16 for mp3/ogg, the real depth for flac
 int decoder_sample_rate(const decoder_t *dec);
+int decoder_source_rate(const decoder_t *dec); // the file's own, whatever decoder_convert() makes of it
 
 // The file the frames are read from, and where the track lies inside it as
 // fractions of the file's frames: 0 and 1 for an ordinary file, the track's
@@ -134,6 +135,11 @@ int decoder_dsd_multiple(const decoder_t *dec);
 // then on, so the effects apply. Call before the first read. False when this
 // is not a DSD file or the filter could not be set up.
 bool decoder_dsd_to_pcm(decoder_t *dec);
+
+// From here on the stream is one of another sample rate, in every number above and
+// below; the depth and the bitrate stay the file's. Before the first read, stereo
+// and a whole file only. False when it cannot be done: nothing has changed then.
+bool decoder_convert(decoder_t *dec, int rate);
 
 // Seek decoder to the specified frame index. Returns nonzero on success, 0 on failure.
 int decoder_seek_to_frame(decoder_t *dec, uint64_t frame_index);

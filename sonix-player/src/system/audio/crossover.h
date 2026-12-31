@@ -16,18 +16,25 @@
 // both through the blend. Halfway the first song is over as far as the player is concerned: the
 // queue moves on, and the next song carries on with the crossover it is handed,
 // on the output that stayed open (gapless, in audio.c).
+//
+// That output has the first song's sample rate, and it stays that way: a song of
+// another rate is converted to it, to its end. Not two in a row, or an album in
+// high resolution would never be heard as it is: a converted song only goes over
+// into one of the output's own rate, and fades otherwise.
 // ---------------------------------------------------------------------------
 
 // Plans the way from `out` to `in`, or forgets the plan with NULL and closes its
 // files (any thread may, the rest is the interface's). Returns at once; asked
-// again for the same two it does nothing. `gain` is the ReplayGain
-// `in` will be played with (replaygain_mode_now()).
-void crossover_want(const char *out, const char *in, replaygain_mode_t gain);
+// again for the same two it does nothing. `runs_on`: the song after `in` follows
+// it on the same record. `gain` is the ReplayGain `in` will be played with
+// (replaygain_mode_now()).
+void crossover_want(const char *out, const char *in, bool runs_on, replaygain_mode_t gain);
 
 // The rest is the playback thread's.
 
 // The frame of `path` where a planned crossover begins, or -1. Only to a song
-// that can sound together with this one, on an output of `bits`.
+// that can sound together with this one, on an output of `bits`. Planning waits
+// for the first time this is asked, which tells the rate of the output.
 int64_t crossover_due(const char *path, int rate, int bits);
 
 typedef struct crossover crossover_t;

@@ -281,8 +281,20 @@ static void check_loud(void) {
 	free(x);
 }
 
+static void check_rates(void) {
+	assert(blend_rates_fit(48000, 48000, 48000, true));	  // nothing to convert
+	assert(blend_rates_fit(44100, 96000, 44100, false));  // the one that comes is
+	assert(blend_rates_fit(96000, 44100, 44100, true));	  // back to the output's own
+	assert(!blend_rates_fit(96000, 96000, 44100, false)); // not two in a row
+	assert(!blend_rates_fit(44100, 96000, 44100, true));  // an album without gaps
+	assert(!blend_rates_fit(22050, 44100, 22050, false)); // an old recording first
+	assert(blend_rates_fit(32000, 22050, 32000, false));
+	assert(!blend_rates_fit(44100, 384000, 44100, false));
+}
+
 int main(void) {
 	srand(1);
+	check_rates();
 	check_ends();
 	check_beat();
 	check_beats(120, 120, false);
