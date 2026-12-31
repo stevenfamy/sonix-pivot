@@ -262,6 +262,83 @@ static void check_refused(void) {
 	clean();
 }
 
+// Notes that did not come from this player: dropped, and nothing touched.
+static void check_foreign(void) {
+	char out[600], inner[600], upper[600], long_one[1200];
+	snprintf(out, sizeof(out), "%.*s/out", (int)(strrchr(card, '/') - card), card);
+	snprintf(inner, sizeof(inner), "%s/a", out);
+	snprintf(upper, sizeof(upper), "%s/A", out);
+	assert(mkdir(out, 0777) == 0);
+	char aside[610];
+	snprintf(aside, sizeof(aside), "%s~", inner);
+	assert(mkdir(aside, 0777) == 0);
+	assert(library_move_note(inner, upper) > 0); // it would be finished as one of capitals
+
+	folder("fine");
+	memset(long_one, 'x', sizeof(long_one));
+	long_one[sizeof(long_one) - 1] = '\0';
+	memcpy(long_one, at("fine/"), strlen(at("fine/")));
+	run_sql("INSERT INTO FAVOURITES VALUES('@/ghost/1.mp3','n','a',5)");
+	const char *const ENDS[] = {"/../out", "/fine/../fine", "/./fine", "//fine", "/fine/", "/fine/.", "/fine/..", "", "/"};
+	for (size_t i = 0; i < sizeof(ENDS) / sizeof(ENDS[0]); i++) {
+		char bad[600];
+		snprintf(bad, sizeof(bad), "%s%s", card, ENDS[i]);
+		assert(library_move_note(at("ghost"), bad) > 0 && library_move_note(bad, at("fine")) > 0);
+	}
+	assert(library_move_note(at("ghost"), out) > 0 && library_move_note(at("ghost"), "fine") > 0);
+	assert(library_move_note(at("ghost"), long_one) > 0 && library_move_note(at("ghost"), "") > 0);
+	run_sql("INSERT INTO PENDING_MOVES(source,target) VALUES('@/ghost',NULL)");
+	int told = others_told;
+	pathmove_finish();
+	assert(number("SELECT COUNT(*) FROM PENDING_MOVES") == 0 && others_told == told);
+	assert(access(aside, F_OK) == 0 && access(upper, F_OK) != 0);
+	assert(count("SELECT COUNT(*) FROM FAVOURITES WHERE path='@/ghost/1.mp3'") == 1);
+	// Names that only look like it are names.
+	assert(under_root(at("..a/.b/c.."), card) && under_root(at("..."), card));
+	clean();
+}
+
+// What has the temporary name is not written through.
+static void check_temporary(void) {
+	char kept[600];
+	snprintf(kept, sizeof(kept), "%.*s/kept", (int)(strrchr(card, '/') - card), card);
+	FILE *f = fopen(kept, "w");
+	assert(f && fputs("mine", f) >= 0 && fclose(f) == 0);
+	folder("tmp");
+	put("tmp/1.wav", "xxxx");
+	put("tmp/1.cue", "FILE \"1.wav\" WAVE\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n");
+	put("tmp/l.m3u", "1.wav\n");
+	assert(symlink(kept, at("tmp/1.cue.tmp")) == 0 && symlink(kept, at("tmp/l.m3u.tmp")) == 0);
+	assert(moved("tmp/1.wav", "tmp/2.wav"));
+	assert(reads("tmp/l.m3u", "2.wav\n"));
+	assert(reads("tmp/1.cue", "FILE \"2.wav\" WAVE\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n"));
+	char text[10] = "";
+	f = fopen(kept, "r");
+	assert(f && fread(text, 1, sizeof(text) - 1, f) == 4 && fclose(f) == 0 && strcmp(text, "mine") == 0);
+	struct stat st;
+	assert(lstat(at("tmp/l.m3u"), &st) == 0 && S_ISREG(st.st_mode) && !on_it("tmp/l.m3u.tmp") && !on_it("tmp/1.cue.tmp"));
+	put("tmp/l.m3u.tmp", "a longer rest of one that was cut short");
+	assert(moved("tmp/2.wav", "tmp/3.wav") && reads("tmp/l.m3u", "3.wav\n"));
+}
+
+// The .lrc beside a song goes with it, over nothing.
+static void check_lyrics(void) {
+	folder("ly");
+	folder("ly/in");
+	put("ly/a.mp3", "x");
+	put("ly/a.lrc", "words of a");
+	put("ly/ab.lrc", "words of ab");
+	put("ly/note.txt", "x");
+	put("ly/note.lrc", "no song's");
+	assert(moved("ly/a.mp3", "ly/b.x.mp3") && !on_it("ly/a.lrc") && reads("ly/b.x.lrc", "words of a"));
+	assert(moved("ly/b.x.mp3", "ly/in/c.mp3") && !on_it("ly/b.x.lrc") && reads("ly/in/c.lrc", "words of a"));
+	assert(reads("ly/ab.lrc", "words of ab"));
+	put("ly/taken.lrc", "other words");
+	assert(moved("ly/in/c.mp3", "ly/taken.mp3"));
+	assert(reads("ly/taken.lrc", "other words") && reads("ly/in/c.lrc", "words of a"));
+	assert(moved("ly/note.txt", "ly/in/note.txt") && on_it("ly/note.lrc"));
+}
+
 static void check_names(void) {
 	// "/a/b" is not "/a/bc", and "%" and "_" are letters.
 	static const char *const FOLDERS[] = {"a", "a/b", "a/bc", "a/b0", "a/100%_x", "a/100zzyx"};
@@ -632,6 +709,9 @@ int main(int argc, char **argv) {
 	check_late();
 	check_chosen();
 	check_m3u();
+	check_foreign();
+	check_temporary();
+	check_lyrics();
 	check_refused();
 	check_many();
 	library_close();

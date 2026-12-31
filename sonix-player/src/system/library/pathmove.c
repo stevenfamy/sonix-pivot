@@ -14,6 +14,7 @@
 #include "src/system/library/cue.h"
 #include "src/system/library/filetree.h"
 #include "src/system/library/library.h"
+#include "src/system/library/lyrics.h"
 #include "src/system/library/playcount.h"
 #include "src/system/library/playlists.h"
 #include "src/system/playback/audiobook.h"
@@ -97,8 +98,9 @@ static DIR *open_folder_of(const char *path) {
 }
 
 // What goes with a file: the tags an episode was downloaded with, which say
-// which episode it is; and into another folder a CUE sheet with its audio and
-// the audio with its sheets, since a sheet finds it by the name beside it.
+// which episode it is; the lyrics beside a song; and into another folder a CUE
+// sheet with its audio and the audio with its sheets, since a sheet finds it by
+// the name beside it.
 static void companions(const char *from, const char *to) {
 	struct stat st;
 	if (lstat(from, &st) != 0 || !S_ISREG(st.st_mode)) {
@@ -108,6 +110,11 @@ static void companions(const char *from, const char *to) {
 	snprintf(a, sizeof(a), "%s.tags", from);
 	snprintf(b, sizeof(b), "%s.tags", to);
 	if (there(a) && !there(b)) {
+		step_add(a, b);
+	}
+	// The words of a song. Those of a sheet's tracks go by the sheet.
+	if (!cue_is_sheet(from) && playlist_is_playable_file(from) && playlist_is_playable_file(to) &&
+		lyrics_path_for(from, "lrc", a, sizeof(a)) && lyrics_path_for(to, "lrc", b, sizeof(b)) && there(a) && !there(b)) {
 		step_add(a, b);
 	}
 	if (same_folder(from, to) || (!cue_is_sheet(from) && !playlist_is_playable_file(from))) {

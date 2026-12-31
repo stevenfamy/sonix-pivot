@@ -15,6 +15,6 @@ esac
 ${CC:-cc} ${TEST_CFLAGS:-} -O1 -ffunction-sections -fdata-sections -DHOST_BUILD=1 -DLV_CONF_INCLUDE_SIMPLE=1 \
     -I"$test_dir/include" -I. -Ilvgl $platform_flags tests/pathsmoved-test.c \
     src/system/db/sqlite3_impl.c src/system/library/cue.c src/system/library/filetree.c \
-    src/system/library/playlists.c \
+    src/system/library/playlists.c src/system/library/lyrics.c \
     -lpthread -lm -o "$test_dir/test"
 "$test_dir/test" "$test_dir"
