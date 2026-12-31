@@ -77,6 +77,7 @@ typedef struct {
 	int skip_depth;		// >0 while inside <script>, <style> or <head>
 
 	epub_css_t css;
+	uint32_t sheet_bytes; // of the stylesheets linked so far
 	bool in_style;	  // inside a <style>: its text is a stylesheet, not prose
 	int hidden_depth; // >0 while inside something the stylesheet hides
 } parse_t;
@@ -388,8 +389,13 @@ static void load_linked_sheet(parse_t *p, const epub_xml_t *x) {
 	if (index < 0) {
 		return;
 	}
-	uint32_t size = 0;
-	const char *sheet = epub_zip_extract(&p->book->zip, index, &p->book->chapter_arena, EPUB_MAX_STYLESHEET, &size);
+	// Counted before it is read, so one that turns out broken counts too.
+	uint32_t size = epub_zip_size(&p->book->zip, index);
+	if (size > EPUB_MAX_STYLESHEETS - p->sheet_bytes) {
+		return;
+	}
+	p->sheet_bytes += size;
+	const char *sheet = epub_zip_extract(&p->book->zip, index, &p->book->chapter_arena, size, NULL);
 	if (sheet && size) {
 		epub_css_add(&p->css, sheet, size);
 	}
@@ -428,6 +434,26 @@ static void add_image(parse_t *p, const epub_xml_t *x) {
 	close_block(p);
 }
 
+// How much of a text of `len` bytes to take at once, `max` at most: not into the
+// middle of a character, nor of an entity (epub_xml_unescape() looks twelve
+// bytes ahead for the end of one).
+static size_t text_piece(const char *text, size_t len, size_t max) {
+	if (len <= max) {
+		return len;
+	}
+	size_t n = max;
+	for (size_t back = 1; back <= 12; back++) {
+		if (text[max - back] == '&') {
+			n = max - back;
+			break;
+		}
+	}
+	while (n > 0 && ((unsigned char)text[n] & 0xC0u) == 0x80u) {
+		n--;
+	}
+	return n ? n : max;
+}
+
 bool epub_parse_chapter(ebook_t *book, const char *xhtml) {
 	parse_t p;
 	memset(&p, 0, sizeof(p));
@@ -437,6 +463,16 @@ bool epub_parse_chapter(ebook_t *book, const char *xhtml) {
 
 	if (!grow_blocks(&p) || !grow_spans(&p)) {
 		return false;
+	}
+
+	// The text is hardly ever longer than the document it is in. Room for all of
+	// it now means no copies left behind while it grows, and the pages that are
+	// not reached cost nothing.
+	size_t whole = strlen(xhtml) + 1u;
+	p.text = arena_alloc(&book->chapter_arena, whole);
+	if (p.text) {
+		p.text[0] = '\0';
+		p.text_cap = (uint32_t)whole;
 	}
 
 	epub_xml_t x;
@@ -456,8 +492,14 @@ bool epub_parse_chapter(ebook_t *book, const char *xhtml) {
 			if (p.skip_depth > 0 || p.hidden_depth > 0) {
 				continue;
 			}
-			size_t len = epub_xml_unescape(decoded, sizeof(decoded), x.text, x.text_len);
-			if (!add_run(&p, decoded, len)) {
+			bool room = true;
+			for (size_t at = 0; room && at < x.text_len;) {
+				size_t piece = text_piece(x.text + at, x.text_len - at, sizeof(decoded) - 1);
+				size_t len = epub_xml_unescape(decoded, sizeof(decoded), x.text + at, piece);
+				room = add_run(&p, decoded, len);
+				at += piece;
+			}
+			if (!room) {
 				break;
 			}
 			continue;

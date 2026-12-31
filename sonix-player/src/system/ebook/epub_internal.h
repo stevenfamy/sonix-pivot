@@ -19,7 +19,8 @@
 // one big image a book is entitled to, an illustration in the text is not.
 #define EPUB_MAX_IMAGE (4u * 1024u * 1024u)
 #define EPUB_IMAGE_ARENA_FIRST (128u * 1024u)
-#define EPUB_MAX_STYLESHEET (512u * 1024u)
+// All the stylesheets of one chapter together: they stay in memory with it.
+#define EPUB_MAX_STYLESHEETS (512u * 1024u)
 
 // How much the two arenas ask for first. The book's is small because a book's
 // own data is small; the chapter's is a page of text and a little over.

@@ -53,10 +53,15 @@ int bookmark_count(const char *book_path);
 // Reads one, oldest first. False when `index` is past the end.
 bool bookmark_get(const char *book_path, int index, bookmark_t *out);
 
-// Adds one and saves. `text` may be NULL. False when the book is full or the
-// same position is already marked -- marking the same page twice is a reader
-// pressing twice, not a second bookmark.
-bool bookmark_add(const char *book_path, uint32_t spine, uint32_t block, uint32_t offset, const char *text);
+typedef enum {
+	BOOKMARK_SAVED,
+	BOOKMARK_DUPLICATE, // that position is marked already: a reader pressing twice
+	BOOKMARK_FULL,		// the book has as many as it may hold
+	BOOKMARK_FAILED,	// the reader's settings have no room for it
+} bookmark_result_t;
+
+// Adds one and saves. `text` may be NULL.
+bookmark_result_t bookmark_add(const char *book_path, uint32_t spine, uint32_t block, uint32_t offset, const char *text);
 
 // Removes the one at `index`, closing the gap so the numbering stays dense.
 bool bookmark_remove(const char *book_path, int index);

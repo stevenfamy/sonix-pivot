@@ -35,6 +35,9 @@ static uint32_t read32(const uint8_t *p) {
 	return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
+// How much of a member is read from the card at a time.
+#define ZIP_CHUNK (16u * 1024u)
+
 static bool read_at(FILE *f, long offset, void *into, size_t size) {
 	return fseek(f, offset, SEEK_SET) == 0 && fread(into, 1, size, f) == size;
 }
@@ -214,6 +217,44 @@ uint32_t epub_zip_size(const epub_zip_t *zip, int index) {
 	return zip->entries[index].uncomp_size;
 }
 
+// Unpacks the member's deflate stream, which is at the file's position, into
+// `out`. The packed bytes pass through a small buffer: holding them whole beside
+// the result would cost as much again, and how many there are is only what the
+// directory claims.
+static bool inflate_member(FILE *f, const epub_zip_entry_t *e, uint8_t *out) {
+	tinfl_decompressor *inflator = malloc(sizeof(*inflator));
+	uint8_t *chunk = malloc(ZIP_CHUNK);
+	uint32_t left = e->comp_size;
+	size_t have = 0, at = 0, written = 0;
+	tinfl_status status = TINFL_STATUS_FAILED;
+	if (inflator && chunk) {
+		tinfl_init(inflator);
+		do {
+			if (at == have) {
+				have = left < ZIP_CHUNK ? left : ZIP_CHUNK;
+				at = 0;
+				if (fread(chunk, 1, have, f) != have) {
+					status = TINFL_STATUS_FAILED;
+					break;
+				}
+				left -= (uint32_t)have;
+			}
+			// A raw deflate stream, not a zlib one: a ZIP member has no zlib
+			// header. The output buffer holds the whole result, whose size the
+			// directory already gave, so the non-wrapping flag applies and tinfl
+			// needs no window of its own.
+			size_t in = have - at, room = e->uncomp_size - written;
+			status = tinfl_decompress(inflator, chunk + at, &in, out, out + written, &room,
+									  TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF | (left ? TINFL_FLAG_HAS_MORE_INPUT : 0));
+			at += in;
+			written += room;
+		} while (status == TINFL_STATUS_NEEDS_MORE_INPUT && (at < have || left));
+	}
+	free(chunk);
+	free(inflator);
+	return status == TINFL_STATUS_DONE && written == e->uncomp_size;
+}
+
 void *epub_zip_extract(const epub_zip_t *zip, int index, epub_arena_t *arena, uint32_t limit, uint32_t *size_out) {
 	if (size_out) {
 		*size_out = 0;
@@ -248,30 +289,8 @@ void *epub_zip_extract(const epub_zip_t *zip, int index, epub_arena_t *arena, ui
 		if (e->comp_size != e->uncomp_size || !read_at(zip->file, data_at, out, e->uncomp_size)) {
 			return NULL;
 		}
-	} else {
-		// The compressed bytes are read into a plain malloc and freed before
-		// this returns. They are the one thing here that does not belong to the
-		// book: keeping them in the arena would hold the compressed copy for as
-		// long as the decompressed one.
-		uint8_t *packed = malloc(e->comp_size ? e->comp_size : 1u);
-		if (!packed) {
-			return NULL;
-		}
-		if (!read_at(zip->file, data_at, packed, e->comp_size)) {
-			free(packed);
-			return NULL;
-		}
-
-		// A raw deflate stream, not a zlib one: a ZIP member has no zlib
-		// header. The output buffer holds the whole result, whose size the
-		// directory already gave, so the non-wrapping flag applies and tinfl
-		// needs no window of its own.
-		size_t written = tinfl_decompress_mem_to_mem(out, e->uncomp_size, packed, e->comp_size,
-													 TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF);
-		free(packed);
-		if (written != e->uncomp_size) {
-			return NULL;
-		}
+	} else if (fseek(zip->file, data_at, SEEK_SET) != 0 || !inflate_member(zip->file, e, out)) {
+		return NULL;
 	}
 
 	out[e->uncomp_size] = '\0';

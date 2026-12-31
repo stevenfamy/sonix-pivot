@@ -97,22 +97,22 @@ static void write_entry(const char *book_path, int index, const bookmark_t *bm) 
 	config_store_set(config_ebook_store(), SECTION, key, value);
 }
 
-bool bookmark_add(const char *book_path, uint32_t spine, uint32_t block, uint32_t offset, const char *text) {
+bookmark_result_t bookmark_add(const char *book_path, uint32_t spine, uint32_t block, uint32_t offset, const char *text) {
 	if (!book_path || !book_path[0]) {
-		return false;
+		return BOOKMARK_FAILED;
 	}
 	int count = bookmark_count(book_path);
-	if (count >= BOOKMARK_MAX_PER_BOOK) {
-		return false;
-	}
 
 	// The same page marked twice is a reader who pressed twice.
 	for (int i = 0; i < count; i++) {
 		bookmark_t existing;
 		if (bookmark_get(book_path, i, &existing) && existing.spine == spine && existing.block == block &&
 			existing.offset == offset) {
-			return false;
+			return BOOKMARK_DUPLICATE;
 		}
+	}
+	if (count >= BOOKMARK_MAX_PER_BOOK) {
+		return BOOKMARK_FULL;
 	}
 
 	bookmark_t bm;
@@ -135,8 +135,15 @@ bool bookmark_add(const char *book_path, uint32_t spine, uint32_t block, uint32_
 
 	write_entry(book_path, count, &bm);
 	set_count(book_path, count + 1);
+	// A full store drops a new key without a word, so what was written is read
+	// back before it is called saved.
+	bookmark_t stored;
+	if (!bookmark_get(book_path, count, &stored) || stored.spine != spine || stored.block != block || stored.offset != offset) {
+		set_count(book_path, count);
+		return BOOKMARK_FAILED;
+	}
 	config_store_save(config_ebook_store());
-	return true;
+	return BOOKMARK_SAVED;
 }
 
 bool bookmark_remove(const char *book_path, int index) {

@@ -1806,12 +1806,16 @@ static void save_bookmark(void) {
 	}
 	char text[BOOKMARK_TEXT_MAX];
 	page_snippet(text, sizeof(text));
-	if (bookmark_add(ebook_path(book), ebook_chapter_index(book), page_block, page_offset, text)) {
+	switch (bookmark_add(ebook_path(book), ebook_chapter_index(book), page_block, page_offset, text)) {
+	case BOOKMARK_SAVED:
 		toast_glyph(&icon_bookmark_check, "ebookreader_bookmark_saved");
-	} else {
-		// Already there, or the book is full. Saying so is better than a tap
-		// that looks like it did nothing.
+		break;
+	case BOOKMARK_DUPLICATE:
 		toast_plain("ebookreader_bookmark_duplicate");
+		break;
+	default: // no room, in the book or in the settings
+		toast_error("audiobook_bookmark_failed");
+		break;
 	}
 }
 
