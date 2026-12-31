@@ -2604,6 +2604,24 @@ static void unpause_failed(void) {
 	}
 }
 
+// Whether a track that ended early did so because its file has no more in it: not
+// one that was still downloading when it was opened, and one whose last byte the
+// card still gives.
+static bool file_is_whole(decoder_t *dec) {
+	char path[512];
+	double begin, end;
+	if (!decoder_source_span(dec, path, sizeof(path), &begin, &end) || growfile_is_growing(path)) {
+		return false;
+	}
+	FILE *f = fopen(path, "rb");
+	if (!f) {
+		return false;
+	}
+	bool whole = fseeko(f, -1, SEEK_END) == 0 && fgetc(f) != EOF;
+	fclose(f);
+	return whole;
+}
+
 // A write failure that survived every in-place recovery still gets one clean
 // retry of the whole track: close everything, pause, and play the same file
 // again from the top, so a failed start costs a half-second hiccup rather than
@@ -4003,9 +4021,13 @@ static void play_decoded_file(const char *filepath, decode_format_t format, cros
 			// Without the second test the player walks itself through the whole
 			// list: every truncated track advances the queue, and the next one --
 			// not downloaded yet -- is truncated in turn.
+			//
+			// A file of the card's own that is only shorter than its header says
+			// has been played to its end, and the queue goes on.
 			uint64_t declared = decoder_total_pcm_frames(dec);
 			uint64_t reached = (uint64_t)(bytes_played / frame_bytes);
-			bool cut_short = declared > 0 && sample_rate > 0 && reached + (uint64_t)sample_rate < declared;
+			bool cut_short = declared > 0 && sample_rate > 0 && reached + (uint64_t)sample_rate < declared &&
+							 !file_is_whole(dec);
 
 			pthread_mutex_lock(&audio_mutex);
 			bool natural_end = audio_command != AUDIO_CMD_STOP && !play_request && !cut_short;
@@ -4367,34 +4389,35 @@ int audio_init(void) {
 	return 0;
 }
 
-int audio_play(const char *filepath) {
-	fprintf(stderr, "audio[%ld]: play requested '%s'\n", log_ms(), filepath);
-
-	// NO route write here: this runs on the UI thread while the previous
-	// track's PCM may still be open, and poking "Output Port Switch" with a
-	// configured stream up stalls the DMA (the after-headphone-plug wedge).
-	// The playback thread routes at track start, the stock engine's way.
-
+// Queues a file to be opened by the playback thread, playing or paused, from
+// `start_secs` or, at 0 or below, from its beginning. Everything is set under one
+// hold of the mutex, the seek included: otherwise the playback thread could open
+// the file and push its first second out of the speakers before the seek reached
+// it.
+static int track_request(const char *filepath, double start_secs, bool paused) {
 	pthread_mutex_lock(&audio_mutex);
 	restart_fresh_pending = false; // an explicit play beats the armed restart
 	strncpy(current_filepath, filepath, sizeof(current_filepath) - 1);
+	current_filepath[sizeof(current_filepath) - 1] = '\0';
 	play_request = true;
 	play_request_ms = log_ms();
 	write_fail_retry_used = false;
-	audio_command = AUDIO_CMD_PLAY;
-	playback_status = AUDIO_STATUS_PLAYING;
+	audio_command = paused ? AUDIO_CMD_PAUSE : AUDIO_CMD_PLAY;
+	playback_status = paused ? AUDIO_STATUS_PAUSED : AUDIO_STATUS_PLAYING;
+
+	// A seek still waiting belongs to the outgoing track.
+	seek_request = start_secs > 0;
+	seek_target_secs = start_secs > 0 ? start_secs : -1.0;
 
 	// Zero the progress now instead of leaving the outgoing track's numbers up
 	// until the thread has opened the new file: the UI polls this at any
 	// moment, and stale values make the bar jump back to where the previous
 	// track was before snapping to the new one.
-	progress_current_secs = 0.0;
+	progress_current_secs = start_secs > 0 ? start_secs : 0.0;
 	progress_floor_secs = -1.0;
 	progress_total_secs = 0.0;
 	stream_sample_rate = 0;
 	stream_channels = 0;
-	seek_request = false;
-	seek_target_secs = -1.0;
 	stream_bits = 0;
 	stream_bitrate_kbps = 0;
 	stream_lossy = false;
@@ -4405,62 +4428,29 @@ int audio_play(const char *filepath) {
 	return 0;
 }
 
+int audio_play(const char *filepath) {
+	fprintf(stderr, "audio[%ld]: play requested '%s'\n", log_ms(), filepath);
+
+	// NO route write here: this runs on the UI thread while the previous
+	// track's PCM may still be open, and poking "Output Port Switch" with a
+	// configured stream up stalls the DMA (the after-headphone-plug wedge).
+	// The playback thread routes at track start, the stock engine's way.
+	return track_request(filepath, 0, false);
+}
+
 // Play a file starting somewhere other than its beginning: an audiobook picked
 // up where it was left. Same shape as audio_play_paused() -- which comes up
 // PAUSED at `start_secs` for the boot-time "remember track" restore, consuming
 // the queued PAUSE and the queued seek before a frame is written, so nothing
-// is heard until play is pressed. Both are functions of their own rather than
-// a play followed by a seek because both halves are set under one hold of the
-// mutex: otherwise the playback thread could open the file and push its first
-// second out of the speakers before the seek reached it.
+// is heard until play is pressed.
 int audio_play_at(const char *filepath, double start_secs) {
 	fprintf(stderr, "audio[%ld]: play requested '%s' from %.1f s\n", log_ms(), filepath, start_secs);
-
-	pthread_mutex_lock(&audio_mutex);
-	restart_fresh_pending = false; // an explicit play beats the armed restart
-	strncpy(current_filepath, filepath, sizeof(current_filepath) - 1);
-	current_filepath[sizeof(current_filepath) - 1] = '\0';
-	play_request = true;
-	play_request_ms = log_ms();
-	write_fail_retry_used = false;
-	audio_command = AUDIO_CMD_PLAY;
-	playback_status = AUDIO_STATUS_PLAYING;
-	if (start_secs > 0) {
-		seek_request = true;
-		seek_target_secs = start_secs;
-	}
-	progress_current_secs = start_secs > 0 ? start_secs : 0;
-	progress_floor_secs = -1.0;
-	progress_total_secs = 0;
-	pthread_mutex_unlock(&audio_mutex);
-
-	pthread_cond_signal(&audio_cond);
-	return 0;
+	return track_request(filepath, start_secs, false);
 }
 
 int audio_play_paused(const char *filepath, double start_secs) {
 	fprintf(stderr, "audio[%ld]: restore requested '%s' at %.1f s (paused)\n", log_ms(), filepath, start_secs);
-
-	pthread_mutex_lock(&audio_mutex);
-	restart_fresh_pending = false; // an explicit play beats the armed restart
-	strncpy(current_filepath, filepath, sizeof(current_filepath) - 1);
-	current_filepath[sizeof(current_filepath) - 1] = '\0';
-	play_request = true;
-	play_request_ms = log_ms();
-	write_fail_retry_used = false;
-	audio_command = AUDIO_CMD_PAUSE;
-	playback_status = AUDIO_STATUS_PAUSED;
-	if (start_secs > 0) {
-		seek_request = true;
-		seek_target_secs = start_secs;
-	}
-	progress_current_secs = start_secs > 0 ? start_secs : 0;
-	progress_floor_secs = -1.0;
-	progress_total_secs = 0;
-	pthread_mutex_unlock(&audio_mutex);
-
-	pthread_cond_signal(&audio_cond);
-	return 0;
+	return track_request(filepath, start_secs, true);
 }
 
 // audio_notify_resume() below is told by the power manager the moment the SoC
@@ -4482,8 +4472,8 @@ long audio_quiet_ms(void) {
 // How long the pending play request has been waiting, or 0 when there is none.
 //
 // Read without taking audio_mutex on purpose: the caller is the watchdog, and
-// the case it exists to report is the playback thread not coming back -- which
-// on the unpause path means it is inside snd_pcm_open() with audio_mutex held.
+// the case it exists to report is the playback thread not coming back, which it
+// may do with audio_mutex held.
 // A watchdog that blocks on the very lock it is investigating reports nothing.
 // Both values are a word wide on this target, so the worst a lock-free read can
 // see is the state from an instant ago.
