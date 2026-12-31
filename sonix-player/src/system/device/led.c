@@ -77,6 +77,13 @@ static time_t s_last_playing; // when something was last playing
 static bool s_on_charger;	  // a cable is supplying, charge finished or not
 static time_t s_charger_since; // when that last changed
 
+// Not the time of day, which the network or the user may set in between.
+static time_t now_s(void) {
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return ts.tv_sec;
+}
+
 static void write_str(const char *path, const char *value) {
 	FILE *f = fopen(path, "w");
 	if (!f) {
@@ -191,7 +198,7 @@ static void apply(void) {
 		// reach it.
 		pattern = PATTERN_IDLE_AQUA;
 	} else if (s_idle_off_enabled && !s_on_charger && s_standby &&
-			   time(NULL) - idle_window_start() >= IDLE_OFF_SECONDS) {
+			   now_s() - idle_window_start() >= IDLE_OFF_SECONDS) {
 		// LED off in standby: the screen has been off this long with nothing
 		// playing and nothing else going on. The window runs from whichever
 		// came last -- the screen going dark, playback stopping, the cable
@@ -226,7 +233,7 @@ void led_init(void) {
 	fprintf(stderr, "led: pattern node %s, red trigger %s, blue %s\n", have_pattern_node ? "ok" : "missing",
 			have_red_node ? "ok" : "missing", have_blue_node ? "ok" : "missing");
 
-	s_last_playing = time(NULL); // the power-on colour holds for the first idle window
+	s_last_playing = now_s(); // the power-on colour holds for the first idle window
 
 	// Exactly the stock startup sequence: red trigger released, pattern 1 (blue
 	// on the R1).
@@ -250,7 +257,7 @@ void led_set_on_charger(bool present) {
 	// A cable going in or out restarts the idle window, so the aqua gets its
 	// twenty seconds after an unplug instead of the LED going dark in the same
 	// instant as the cable leaves.
-	s_charger_since = time(NULL);
+	s_charger_since = now_s();
 	apply();
 }
 
@@ -260,7 +267,7 @@ void led_update_playback(bool playing, int sample_rate, bool podcast, bool dsd) 
 	s_podcast = podcast;
 	s_dsd = dsd;
 	if (s_playing) {
-		s_last_playing = time(NULL);
+		s_last_playing = now_s();
 	}
 	apply();
 }
@@ -303,14 +310,14 @@ void led_set_idle_off(bool enabled) {
 
 void led_set_standby(bool standby) {
 	if (standby && !s_standby) {
-		s_standby_since = time(NULL); // the idle window starts here
+		s_standby_since = now_s(); // the idle window starts here
 	}
 	s_standby = standby;
 	if (!standby) {
 		// Waking counts as activity: the aqua shows for a fresh idle window
 		// before the option can dim it again.
-		s_last_playing = time(NULL);
-		s_standby_since = time(NULL);
+		s_last_playing = now_s();
+		s_standby_since = now_s();
 	}
 	apply();
 }

@@ -230,5 +230,7 @@ void screenshot_request(void) {
 
 	// gui_post is the bridge from any thread to the GUI thread: the function
 	// runs at the top of the next lv_timer_handler() pass.
-	gui_post(capture_async, NULL);
+	if (!gui_post(capture_async, NULL)) {
+		finish(); // or no other one would ever be taken
+	}
 }

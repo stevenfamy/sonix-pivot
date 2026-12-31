@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include "src/gui/library/browser.h"
 #include "src/gui/library/audiobookextras.h"
@@ -1148,9 +1149,8 @@ static void lyrics_arrived(void *user) {
 static void *lyrics_worker(void *arg) {
 	lyrics_job_t *job = arg;
 	job->found = lyrics_load(job->path, job->title, &job->lyrics);
-	if (!gui_post(lyrics_arrived, job)) {
-		lyrics_free(&job->lyrics);
-		free(job);
+	while (!gui_post(lyrics_arrived, job)) {
+		usleep(50 * 1000); // nothing else asks for the words of this file
 	}
 	return NULL;
 }
@@ -1583,9 +1583,8 @@ static void lyrics_fetched(void *user) {
 static void *lyrics_fetch_worker(void *arg) {
 	lyrics_fetch_t *job = arg;
 	job->result = lrclib_search(job->title, job->artist, job->album, job->duration, &job->records, &job->count);
-	if (!gui_post(lyrics_fetched, job)) {
-		lrclib_free(job->records, job->count);
-		free(job);
+	while (!gui_post(lyrics_fetched, job)) {
+		usleep(50 * 1000); // or the search would stay busy for good
 	}
 	return NULL;
 }
