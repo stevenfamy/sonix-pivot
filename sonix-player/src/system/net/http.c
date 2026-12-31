@@ -60,6 +60,55 @@ const char *http_last_error(void) {
 }
 
 // ---------------------------------------------------------------------------
+// Ending a request from another thread
+// ---------------------------------------------------------------------------
+
+static __thread http_wake_t *this_wake;
+
+void http_set_wake(http_wake_t *wake) { this_wake = wake; }
+
+void http_wake(http_wake_t *wake) {
+	pthread_mutex_lock(&wake->lock);
+	wake->woken = true;
+	if (wake->fd >= 0) {
+		shutdown(wake->fd, SHUT_RDWR); // also ends a connect() under way
+	}
+	pthread_mutex_unlock(&wake->lock);
+}
+
+void http_wake_reset(http_wake_t *wake) {
+	pthread_mutex_lock(&wake->lock);
+	wake->woken = false;
+	pthread_mutex_unlock(&wake->lock);
+}
+
+// False when this thread has been told to stop.
+static bool wake_note(int fd) {
+	if (!this_wake) {
+		return true;
+	}
+	pthread_mutex_lock(&this_wake->lock);
+	bool go_on = !this_wake->woken;
+	if (go_on) {
+		this_wake->fd = fd;
+	}
+	pthread_mutex_unlock(&this_wake->lock);
+	return go_on;
+}
+
+// Off the note first: once closed, the number can be another file's.
+static void close_socket(int fd) {
+	if (this_wake) {
+		pthread_mutex_lock(&this_wake->lock);
+		if (this_wake->fd == fd) {
+			this_wake->fd = -1;
+		}
+		pthread_mutex_unlock(&this_wake->lock);
+	}
+	close(fd);
+}
+
+// ---------------------------------------------------------------------------
 // URL handling
 // ---------------------------------------------------------------------------
 
@@ -226,10 +275,10 @@ static int connect_to(const char *host, int port, int timeout_secs) {
 		setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
 		setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
 
-		if (connect(fd, a->ai_addr, a->ai_addrlen) == 0) {
+		if (wake_note(fd) && connect(fd, a->ai_addr, a->ai_addrlen) == 0) {
 			break;
 		}
-		close(fd);
+		close_socket(fd);
 		fd = -1;
 	}
 
@@ -287,7 +336,7 @@ static void conn_close(conn_t *c) {
 		c->tls = NULL;
 	}
 	if (c->fd >= 0) {
-		close(c->fd);
+		close_socket(c->fd);
 		c->fd = -1;
 	}
 }
@@ -320,7 +369,7 @@ static bool conn_open(conn_t *c, const url_t *u, int timeout_secs, char *err, si
 		if (err && err[0]) {
 			set_last_error("%s", err);
 		}
-		close(c->fd);
+		close_socket(c->fd);
 		c->fd = -1;
 		return false;
 	}
@@ -1150,7 +1199,7 @@ void http_stream_close(http_stream_t *st) {
 		st->tls = NULL;
 	}
 	if (st->fd >= 0) {
-		close(st->fd);
+		close_socket(st->fd);
 		st->fd = -1;
 	}
 }

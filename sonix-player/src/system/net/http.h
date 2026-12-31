@@ -1,6 +1,7 @@
 #ifndef HTTP_H
 #define HTTP_H
 
+#include <pthread.h>
 #include <stdbool.h>
 #include <stddef.h>
 
@@ -185,6 +186,23 @@ void http_stream_close(http_stream_t *st);
 // This is what makes stopping a station immediate: without it a station whose
 // server has gone quiet holds its thread for the whole receive timeout.
 void http_stream_wake(http_stream_t *st);
+
+// The same for whole requests, including the connecting and the handshake that
+// come before there is a stream to wake: a thread that names one of these has
+// its open socket noted there, and http_wake() from another thread ends the
+// request on it and refuses the ones after it, until http_wake_reset(). Only
+// the name lookup runs to its own end.
+typedef struct {
+	pthread_mutex_t lock;
+	int fd; // -1 with no connection open
+	bool woken;
+} http_wake_t;
+
+#define HTTP_WAKE_INITIALIZER {PTHREAD_MUTEX_INITIALIZER, -1, false}
+
+void http_set_wake(http_wake_t *wake); // for this thread; NULL for none
+void http_wake(http_wake_t *wake);
+void http_wake_reset(http_wake_t *wake);
 
 // Why the last http_get() or http_stream_open() on THIS thread failed, when
 // the reason is one a person could act on -- a device clock so wrong that

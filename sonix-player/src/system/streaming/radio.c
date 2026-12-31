@@ -1,5 +1,6 @@
 #define _GNU_SOURCE 1 // strcasestr
 #include "radio.h"
+#include <ctype.h>
 
 #include <errno.h>
 #include <inttypes.h>
@@ -194,7 +195,10 @@ static void unescape_into(const char *p, char *out, size_t out_size) {
 			break;
 		case 'u': {
 			unsigned cp = hex4(p + 1);
-			p += 5;
+			p++;
+			for (int i = 0; i < 4 && isxdigit((unsigned char)*p); i++) {
+				p++; // no further than there are digits: the text may end here
+			}
 			// A surrogate pair is two escapes; join them or the name comes
 			// out as two replacement characters.
 			if (cp >= 0xD800 && cp <= 0xDBFF && p[0] == '\\' && p[1] == 'u') {
@@ -1737,28 +1741,84 @@ static radio_station_t now_station;
 // The transport, and the rule that keeps it single-writer.
 //
 // Every start gets a generation number. The playing thread carries its own and
-// stops the moment it is no longer the current one, and a new station is not
-// started until the old thread has been joined. Exactly one thread may be
-// inside audio_external_write() at a time; a shared stop flag is not enough,
-// because a thread parked in a socket read can wake after the flag has been
-// cleared for its successor.
-static pthread_t play_thread;
-static bool play_thread_valid; // a thread exists and has not been joined
-static volatile bool play_thread_running;
+// stops the moment it is no longer the current one, and each thread joins the
+// one before it before it does anything. Exactly one thread may be inside
+// audio_external_write() at a time; a shared stop flag is not enough, because
+// a thread parked in a socket read can wake after the flag has been cleared for
+// its successor.
+//
+// The join is the new thread's and not the caller's: a thread looking up a name
+// ends only when the lookup does, which can take ten seconds, and the caller is
+// the interface. What the caller waits for is the output (output_open), which
+// is let go of within a write.
+static pthread_mutex_t transport_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_t play_thread; // the newest
+static bool play_thread_valid; // a thread exists and nobody has joined it
 static volatile unsigned play_generation;
 static bool recent_recorded; // only the transport thread uses this
 
-// The live connection, so a stop can shut its socket down and bring the reader
-// out of recv() at once instead of waiting out the receive timeout.
-static pthread_mutex_t stream_lock = PTHREAD_MUTEX_INITIALIZER;
-static http_stream_t *live_stream;
+// Every request the transport makes, so a stop can end the one under way
+// instead of waiting out its timeouts.
+static http_wake_t transport_wake = HTTP_WAKE_INITIALIZER;
+
+// Whether the transport holds the sound card. Taken only by a thread that is
+// still the current one, under the lock: once a stop has seen this false, it
+// stays so.
+static pthread_mutex_t output_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t output_closed = PTHREAD_COND_INITIALIZER;
+static bool output_open;
 
 static void now_touch(void) { now_serial++; }
+
+static uint32_t now_ms(void) {
+	struct timespec t;
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return (uint32_t)t.tv_sec * 1000u + (uint32_t)(t.tv_nsec / 1000000);
+}
 
 // Every point in the playing thread that could carry on asks this instead of
 // reading a shared flag: it is true only while this thread is still the one
 // the rest of the program thinks is playing.
 static bool still_mine(unsigned mine) { return play_generation == mine; }
+
+// The playing thread's way to now_state: a thread that has been superseded is
+// finishing late, and the station it would write about is another one. True
+// with now_lock held.
+static bool now_lock_mine(unsigned mine) {
+	pthread_mutex_lock(&now_lock);
+	if (still_mine(mine)) {
+		return true;
+	}
+	pthread_mutex_unlock(&now_lock);
+	return false;
+}
+
+// Stopped for a reason worth showing.
+static void now_failed(unsigned mine, const char *why) {
+	if (now_lock_mine(mine)) {
+		snprintf(now_state.error, sizeof(now_state.error), "%.*s", (int)sizeof(now_state.error) - 1, why);
+		now_state.playing = false;
+		now_state.connecting = false;
+		now_touch();
+		pthread_mutex_unlock(&now_lock);
+	}
+}
+
+static bool output_begin(unsigned mine, int rate, int bits) {
+	pthread_mutex_lock(&output_lock);
+	output_open = still_mine(mine) && audio_external_begin(rate, 2, bits);
+	bool ok = output_open;
+	pthread_mutex_unlock(&output_lock);
+	return ok;
+}
+
+static void output_end(void) {
+	audio_external_end();
+	pthread_mutex_lock(&output_lock);
+	output_open = false;
+	pthread_cond_broadcast(&output_closed);
+	pthread_mutex_unlock(&output_lock);
+}
 
 // ---------------------------------------------------------------------------
 // The network buffer
@@ -1873,6 +1933,7 @@ static void radio_buffer_note_title(radio_buffer_t *b) {
 
 static void *radio_buffer_main(void *arg) {
 	radio_buffer_t *b = (radio_buffer_t *)arg;
+	http_set_wake(&transport_wake); // the segments of an HLS station are requests of their own
 
 	for (;;) {
 		pthread_mutex_lock(&b->lock);
@@ -2076,6 +2137,7 @@ static void radio_buffer_prefill(radio_buffer_t *b, unsigned mine, int bytes, in
 // ---------------------------------------------------------------------------
 
 typedef struct {
+	unsigned mine;
 	bool open;
 	int rate;
 	int channels; // what the STREAM is, not what the card was opened as
@@ -2111,18 +2173,20 @@ static bool radio_push_pcm(radio_out_t *out, short *pcm, short *stereo, int fram
 	// channels crossed.
 	if (!out->open || rate != out->rate || channels != out->channels || out->bits != 16) {
 		if (out->open) {
-			audio_external_end();
+			output_end();
 		}
 		out->rate = rate;
 		out->channels = channels;
 		out->bits = 16;
-		out->open = audio_external_begin(out->rate, 2, 16);
+		out->open = output_begin(out->mine, out->rate, 16);
 		if (!out->open) {
 			fprintf(stderr, "radio: cannot open the output at %d Hz\n", out->rate);
 			return false;
 		}
 
-		pthread_mutex_lock(&now_lock);
+		if (!now_lock_mine(out->mine)) {
+			return true;
+		}
 		now_state.sample_rate = out->rate;
 		now_state.channels = out->channels;
 		if (bitrate_kbps > 0) {
@@ -2168,7 +2232,9 @@ static bool radio_push_pcm(radio_out_t *out, short *pcm, short *stereo, int fram
 		eq_process(stereo, frames, 2, rate);
 		audio_external_write(stereo, frames);
 	}
-	record_first_play();
+	if (still_mine(out->mine)) {
+		record_first_play();
+	}
 	return true;
 }
 
@@ -2182,18 +2248,20 @@ static bool radio_push_pcm32(radio_out_t *out, int32_t *pcm, int32_t *stereo, in
 
 	if (!out->open || rate != out->rate || channels != out->channels || out->bits != 32) {
 		if (out->open) {
-			audio_external_end();
+			output_end();
 		}
 		out->rate = rate;
 		out->channels = channels;
 		out->bits = 32;
-		out->open = audio_external_begin(out->rate, 2, 32);
+		out->open = output_begin(out->mine, out->rate, 32);
 		if (!out->open) {
 			fprintf(stderr, "radio: cannot open the output at %d Hz, 32 bit\n", out->rate);
 			return false;
 		}
 
-		pthread_mutex_lock(&now_lock);
+		if (!now_lock_mine(out->mine)) {
+			return true;
+		}
 		now_state.sample_rate = out->rate;
 		now_state.channels = out->channels;
 		snprintf(now_state.codec, sizeof(now_state.codec), "%s", codec_name ? codec_name : "");
@@ -2226,7 +2294,9 @@ static bool radio_push_pcm32(radio_out_t *out, int32_t *pcm, int32_t *stereo, in
 	}
 	eq_process_s32(frames_out, frames, 2, rate);
 	audio_external_write(frames_out, frames);
-	record_first_play();
+	if (still_mine(out->mine)) {
+		record_first_play();
+	}
 	return true;
 }
 
@@ -2414,23 +2484,13 @@ static bool stream_may_be_flac(const char *url, const char *content_type) {
 // it unreadable.
 // ---------------------------------------------------------------------------
 
-// What is downloading right now, so another thread can tell it to give up.
-// Same reason and same lock as `live_stream`.
-static hls_t *live_hls;
-
 static bool play_hls(const char *url, unsigned mine) {
 	char why[192] = "";
 	fprintf(stderr, "radio: %s is HLS, opening the segmented transport\n", url);
 
 	hls_t *h = hls_open(url, why, sizeof(why));
 	if (!h) {
-		pthread_mutex_lock(&now_lock);
-		snprintf(now_state.error, sizeof(now_state.error), "%.*s", (int)sizeof(now_state.error) - 1,
-				 why[0] ? why : tr("radio_unreadable"));
-		now_state.playing = false;
-		now_state.connecting = false;
-		now_touch();
-		pthread_mutex_unlock(&now_lock);
+		now_failed(mine, why[0] ? why : tr("radio_unreadable"));
 		return true; // nothing to retry: it is the format, not the network
 	}
 
@@ -2439,14 +2499,10 @@ static bool play_hls(const char *url, unsigned mine) {
 		return true;
 	}
 
-	pthread_mutex_lock(&stream_lock);
-	live_hls = h;
-	pthread_mutex_unlock(&stream_lock);
-
 	hls_codec_t codec = hls_codec(h);
 	bool clean = false;
 	bool ever_decoded = false;
-	radio_out_t out = {0};
+	radio_out_t out = {.mine = mine};
 
 	drmp3_uint8 *input = radio_input;
 	short *pcm = radio_pcm;
@@ -2460,13 +2516,7 @@ static bool play_hls(const char *url, unsigned mine) {
 	if (codec == HLS_CODEC_AAC) {
 		aac = aacdec_open_adts();
 		if (!aac) {
-			pthread_mutex_lock(&now_lock);
-			snprintf(now_state.error, sizeof(now_state.error), "%s",
-					 tr("radio_aac_unsupported"));
-			now_state.playing = false;
-			now_state.connecting = false;
-			now_touch();
-			pthread_mutex_unlock(&now_lock);
+			now_failed(mine, tr("radio_aac_unsupported"));
 			clean = true;
 			goto done_hls;
 		}
@@ -2477,7 +2527,15 @@ static bool play_hls(const char *url, unsigned mine) {
 	}
 	radio_buffer_prefill(&radio_buffer, mine, RADIO_PREFILL_BYTES, RADIO_PREFILL_MS);
 
+	uint32_t opened_at = now_ms();
 	while (still_mine(mine)) {
+		// As for a plain stream: data keeps coming and none of it is audio.
+		if (!ever_decoded && now_ms() - opened_at >= RADIO_SILENCE_TIMEOUT * 1000u) {
+			fprintf(stderr, "radio: %d s of segments with no decodable audio\n", RADIO_SILENCE_TIMEOUT);
+			now_failed(mine, tr("radio_format_unsupported_generic"));
+			clean = true;
+			break;
+		}
 		if (have < RADIO_IN_BUFFER) {
 			int got = radio_buffer_read(&radio_buffer, input + have, RADIO_IN_BUFFER - have);
 			if (got <= 0) {
@@ -2556,15 +2614,10 @@ static bool play_hls(const char *url, unsigned mine) {
 	}
 
 done_hls:
-	pthread_mutex_lock(&stream_lock);
-	live_hls = NULL;
-	pthread_mutex_unlock(&stream_lock);
-
-	radio_buffer_stop(&radio_buffer); // before the source it is reading closes
-
 	if (out.open) {
-		audio_external_end();
+		output_end(); // first: a stop is waiting for it
 	}
+	radio_buffer_stop(&radio_buffer); // before the source it is reading closes
 	aacdec_close(aac);
 	hls_close(h);
 
@@ -2631,12 +2684,7 @@ static void play_flac(bool ogg, const drmp3_uint8 *prefix, int prefix_len, unsig
 		int frames = radioflac_read(f, pcm, RADIO_FLAC_CHUNK);
 		if (frames < 0) {
 			fprintf(stderr, "radio: no FLAC frame in the stream\n");
-			pthread_mutex_lock(&now_lock);
-			snprintf(now_state.error, sizeof(now_state.error), "%s", tr("radio_unreadable"));
-			now_state.playing = false;
-			now_state.connecting = false;
-			now_touch();
-			pthread_mutex_unlock(&now_lock);
+			now_failed(mine, tr("radio_unreadable"));
 			*clean = true;
 			*give_up = true;
 			break;
@@ -2650,20 +2698,22 @@ static void play_flac(bool ogg, const drmp3_uint8 *prefix, int prefix_len, unsig
 		char announced[256];
 		while (radio_buffer_take_title(&radio_buffer, announced, sizeof(announced)) || radioflac_take_title(f, announced, sizeof(announced))) {
 			onair_clean(announced, sizeof(announced));
-			pthread_mutex_lock(&now_lock);
-			snprintf(now_state.title, sizeof(now_state.title), "%s", announced);
-			now_touch();
-			pthread_mutex_unlock(&now_lock);
+			if (now_lock_mine(mine)) {
+				snprintf(now_state.title, sizeof(now_state.title), "%s", announced);
+				now_touch();
+				pthread_mutex_unlock(&now_lock);
+			}
 		}
 
 		int rate, channels, bits;
 		radioflac_format(f, &rate, &channels, &bits);
 		if (bits != shown_bits) {
 			shown_bits = bits;
-			pthread_mutex_lock(&now_lock);
-			now_state.bits = bits;
-			now_touch();
-			pthread_mutex_unlock(&now_lock);
+			if (now_lock_mine(mine)) {
+				now_state.bits = bits;
+				now_touch();
+				pthread_mutex_unlock(&now_lock);
+			}
 		}
 		*ever_decoded = true;
 
@@ -2701,18 +2751,12 @@ static bool play_one_connection(const char *url, unsigned mine, char *redirect, 
 		return false;
 	}
 
-	// Published so a stop from another thread can shut the socket down and
-	// bring the reads below back at once. Cleared again before this returns.
-	pthread_mutex_lock(&stream_lock);
 	if (!still_mine(mine)) {
 		// Stopped while the connection was being made: let go of it here
 		// rather than start playing something nobody is waiting for.
-		pthread_mutex_unlock(&stream_lock);
 		http_stream_close(&stream);
 		return true;
 	}
-	live_stream = &stream;
-	pthread_mutex_unlock(&stream_lock);
 
 	// On stderr rather than stdout, which is buffered when the player's output
 	// is redirected to a file.
@@ -2744,11 +2788,6 @@ static bool play_one_connection(const char *url, unsigned mine, char *redirect, 
 		char next[RADIO_URL_MAX];
 		bool found = !served_hls && got > 0 && playlist_first_url(text, next, sizeof(next));
 
-		pthread_mutex_lock(&stream_lock);
-		if (live_stream == &stream) {
-			live_stream = NULL;
-		}
-		pthread_mutex_unlock(&stream_lock);
 		http_stream_close(&stream);
 
 		if (served_hls) {
@@ -2762,23 +2801,20 @@ static bool play_one_connection(const char *url, unsigned mine, char *redirect, 
 			printf("radio: server sent a playlist -> %s\n", next);
 			snprintf(redirect, redirect_size, "%s", next);
 		} else {
-			pthread_mutex_lock(&now_lock);
-			snprintf(now_state.error, sizeof(now_state.error), "%s",
-					 tr("radio_playlist_empty"));
-			now_touch();
-			pthread_mutex_unlock(&now_lock);
+			now_failed(mine, tr("radio_playlist_empty"));
 		}
 		return true; // handled either way: no reconnect to the same address
 	}
 
 	// The station keeps the name it had in the list, which is the one the user
 	// picked. The stream's own icy-name only fills in when there is no name.
-	pthread_mutex_lock(&now_lock);
-	if (!now_state.station[0] && stream.icy_name[0]) {
-		snprintf(now_state.station, sizeof(now_state.station), "%s", stream.icy_name);
-		now_touch();
+	if (now_lock_mine(mine)) {
+		if (!now_state.station[0] && stream.icy_name[0]) {
+			snprintf(now_state.station, sizeof(now_state.station), "%s", stream.icy_name);
+			now_touch();
+		}
+		pthread_mutex_unlock(&now_lock);
 	}
-	pthread_mutex_unlock(&now_lock);
 
 	drmp3dec decoder;
 	drmp3dec_init(&decoder);
@@ -2788,12 +2824,12 @@ static bool play_one_connection(const char *url, unsigned mine, char *redirect, 
 	short *stereo = radio_stereo;
 	int have = 0;
 
-	radio_out_t out = {0};
+	radio_out_t out = {.mine = mine};
 	bool clean = false;
 	bool ended = false;
 	bool ever_decoded = false;
 	bool give_up = false; // the stream is not what it claimed, and will not be on the next try
-	time_t opened_at = time(NULL);
+	uint32_t opened_at = now_ms();
 
 	// What the header claims. The bytes get the last word, once there are some:
 	// see the note over codec_from_content_type().
@@ -2811,22 +2847,16 @@ static bool play_one_connection(const char *url, unsigned mine, char *redirect, 
 		// Connected, receiving, and nothing has come out of the decoder for
 		// RADIO_SILENCE_TIMEOUT seconds. Stop and say so rather than reconnect,
 		// which would only repeat it.
-		if (!ever_decoded && difftime(time(NULL), opened_at) >= RADIO_SILENCE_TIMEOUT) {
+		if (!ever_decoded && now_ms() - opened_at >= RADIO_SILENCE_TIMEOUT * 1000u) {
 			fprintf(stderr, "radio: %d s connected with no decodable audio (%s)\n", RADIO_SILENCE_TIMEOUT,
 					stream.content_type[0] ? stream.content_type : "no content-type");
-			pthread_mutex_lock(&now_lock);
+			char why[sizeof(now_state.error)];
 			if (stream.content_type[0] && strcasestr(stream.content_type, "mpeg") == NULL) {
-				snprintf(now_state.error, sizeof(now_state.error),
-						 tr("radio_format_unsupported"),
-						 stream.content_type);
+				snprintf(why, sizeof(why), tr("radio_format_unsupported"), stream.content_type);
 			} else {
-				snprintf(now_state.error, sizeof(now_state.error), "%s",
-						 tr("radio_not_mp3"));
+				snprintf(why, sizeof(why), "%s", tr("radio_not_mp3"));
 			}
-			now_state.playing = false;
-			now_state.connecting = false;
-			now_touch();
-			pthread_mutex_unlock(&now_lock);
+			now_failed(mine, why);
 			clean = true;
 			break;
 		}
@@ -2843,10 +2873,11 @@ static bool play_one_connection(const char *url, unsigned mine, char *redirect, 
 		char announced[sizeof(stream.stream_title)];
 		if (radio_buffer_take_title(&radio_buffer, announced, sizeof(announced))) {
 			onair_clean(announced, sizeof(announced));
-			pthread_mutex_lock(&now_lock);
-			snprintf(now_state.title, sizeof(now_state.title), "%s", announced);
-			now_touch();
-			pthread_mutex_unlock(&now_lock);
+			if (now_lock_mine(mine)) {
+				snprintf(now_state.title, sizeof(now_state.title), "%s", announced);
+				now_touch();
+				pthread_mutex_unlock(&now_lock);
+			}
 		}
 
 		// The bytes decide, once there are enough of them to look at, and they
@@ -2881,12 +2912,7 @@ static bool play_one_connection(const char *url, unsigned mine, char *redirect, 
 		if (codec == RADIO_CODEC_AAC && !aac) {
 			aac = aacdec_open_adts();
 			if (!aac) {
-				pthread_mutex_lock(&now_lock);
-				snprintf(now_state.error, sizeof(now_state.error), "%s", tr("radio_aac_unsupported"));
-				now_state.playing = false;
-				now_state.connecting = false;
-				now_touch();
-				pthread_mutex_unlock(&now_lock);
+				now_failed(mine, tr("radio_aac_unsupported"));
 				clean = true;
 				break;
 			}
@@ -2966,11 +2992,7 @@ static bool play_one_connection(const char *url, unsigned mine, char *redirect, 
 			// instead of leaving a station that is silent for no visible
 			// reason.
 			fprintf(stderr, "radio: this stream is neither MP3, AAC nor FLAC\n");
-			pthread_mutex_lock(&now_lock);
-			snprintf(now_state.error, sizeof(now_state.error), "%s",
-					 tr("radio_format_unsupported_generic"));
-			now_touch();
-			pthread_mutex_unlock(&now_lock);
+			now_failed(mine, tr("radio_format_unsupported_generic"));
 			clean = true;
 			break;
 		}
@@ -2981,19 +3003,10 @@ static bool play_one_connection(const char *url, unsigned mine, char *redirect, 
 	}
 
 done:
-	// Off the shared slot before anything is torn down, so a stop arriving now
-	// cannot shut down a socket this thread is already closing.
-	pthread_mutex_lock(&stream_lock);
-	if (live_stream == &stream) {
-		live_stream = NULL;
-	}
-	pthread_mutex_unlock(&stream_lock);
-
-	radio_buffer_stop(&radio_buffer); // before the source it is reading closes
-
 	if (out.open) {
-		audio_external_end();
+		output_end(); // first: a stop is waiting for it
 	}
+	radio_buffer_stop(&radio_buffer); // before the source it is reading closes
 	aacdec_close(aac); // a no-op when the stream was MP3 and one was never opened
 	http_stream_close(&stream);
 
@@ -3038,14 +3051,34 @@ static void report_click(const char *uuid) {
 	}
 }
 
+typedef struct {
+	unsigned mine;
+	pthread_t before; // the thread to wait for, when there is one
+	bool has_before;
+} transport_t;
+
 static void *play_main(void *arg) {
-	unsigned mine = (unsigned)(uintptr_t)arg;
-	recent_recorded = false;
+	transport_t start = *(transport_t *)arg;
+	free(arg);
+	unsigned mine = start.mine;
 	// NOT background: this thread feeds the DAC, and starving it is a dropout.
+
+	// Two playing threads must never be at work at the same time: the buffers
+	// above are shared.
+	if (start.has_before) {
+		pthread_join(start.before, NULL);
+	}
+	// In this order: a stop raises the generation first and wakes second, so
+	// one that comes now is seen by the question or ends the first request.
+	http_wake_reset(&transport_wake);
+	http_set_wake(&transport_wake);
+	recent_recorded = false;
 
 	char url[RADIO_URL_MAX];
 	char uuid[40];
-	pthread_mutex_lock(&now_lock);
+	if (!now_lock_mine(mine)) {
+		return NULL;
+	}
 	snprintf(url, sizeof(url), "%s", now_station.url);
 	snprintf(uuid, sizeof(uuid), "%s", now_station.uuid);
 	pthread_mutex_unlock(&now_lock);
@@ -3060,13 +3093,7 @@ static void *play_main(void *arg) {
 	char why[128] = "";
 	bool is_hls = false;
 	if (!resolve_playlist(url, sizeof(url), why, sizeof(why), &is_hls)) {
-		pthread_mutex_lock(&now_lock);
-		snprintf(now_state.error, sizeof(now_state.error), "%s", why);
-		now_state.playing = false;
-		now_state.connecting = false;
-		now_touch();
-		pthread_mutex_unlock(&now_lock);
-		play_thread_running = false;
+		now_failed(mine, why);
 		printf("radio: transport finished (%s)\n", why);
 		return NULL;
 	}
@@ -3078,7 +3105,9 @@ static void *play_main(void *arg) {
 
 	for (int attempt = 0; attempt <= RADIO_MAX_RETRIES && still_mine(mine); attempt++) {
 		if (attempt > 0) {
-			pthread_mutex_lock(&now_lock);
+			if (!now_lock_mine(mine)) {
+				break;
+			}
 			now_state.connecting = true;
 			now_state.playing = false;
 			now_touch();
@@ -3113,11 +3142,7 @@ static void *play_main(void *arg) {
 		}
 	}
 
-	// Only the current thread may touch the shared state on its way out: a
-	// thread that has been superseded is finishing late, and the station it
-	// would clear belongs to whoever replaced it.
-	if (still_mine(mine)) {
-		pthread_mutex_lock(&now_lock);
+	if (now_lock_mine(mine)) {
 		if (!now_state.playing && !now_state.error[0]) {
 			snprintf(now_state.error, sizeof(now_state.error), "%s", tr("radio_station_unreachable"));
 		}
@@ -3130,35 +3155,28 @@ static void *play_main(void *arg) {
 		pthread_mutex_unlock(&now_lock);
 	}
 
-	play_thread_running = false;
 	printf("radio: transport finished\n");
 	return NULL;
 }
 
-// Brings the playing thread down and waits for it to be gone. Bumping the
-// generation is noticed at every step of the loop, and shutting the socket down
-// brings a blocked read back at once. The join is required, not a courtesy: two
-// playing threads must never be alive at the same time -- see play_generation.
+// Ends the playing thread's work and waits until it has let go of the output,
+// not until it is gone: see play_generation. Raising the generation is noticed
+// at every step of the loop, and what it may be waiting for is ended.
 static void transport_stop(void) {
-	play_generation++;
+	__atomic_add_fetch(&play_generation, 1, __ATOMIC_SEQ_CST);
+	http_wake(&transport_wake);
 
-	pthread_mutex_lock(&stream_lock);
-	if (live_stream) {
-		http_stream_wake(live_stream);
-	}
-	// The same nudge for HLS: there is no open socket to shut down -- segments
-	// are fetched one at a time -- so the abort flag is the only way to stop it
-	// without waiting out the download in progress.
-	if (live_hls) {
-		hls_abort(live_hls);
-	}
-	pthread_mutex_unlock(&stream_lock);
+	pthread_mutex_lock(&radio_buffer.lock);
+	radio_buffer.stop = true;
+	pthread_cond_broadcast(&radio_buffer.filled);
+	pthread_cond_broadcast(&radio_buffer.drained);
+	pthread_mutex_unlock(&radio_buffer.lock);
 
-	if (play_thread_valid) {
-		pthread_join(play_thread, NULL);
-		play_thread_valid = false;
+	pthread_mutex_lock(&output_lock);
+	while (output_open) {
+		pthread_cond_wait(&output_closed, &output_lock);
 	}
-	play_thread_running = false;
+	pthread_mutex_unlock(&output_lock);
 }
 
 // Starts the transport for whatever is in now_station. The caller owns the
@@ -3166,15 +3184,25 @@ static void transport_stop(void) {
 static bool transport_start(void) {
 	transport_stop();
 
-	unsigned mine = ++play_generation;
-	play_thread_running = true;
-
-	if (pthread_create(&play_thread, NULL, play_main, (void *)(uintptr_t)mine) != 0) {
-		play_thread_running = false;
+	transport_t *start = malloc(sizeof(*start));
+	if (!start) {
 		return false;
 	}
-	play_thread_valid = true;
-	return true;
+	pthread_mutex_lock(&transport_lock);
+	start->mine = __atomic_add_fetch(&play_generation, 1, __ATOMIC_SEQ_CST);
+	start->before = play_thread;
+	start->has_before = play_thread_valid;
+	pthread_t thread;
+	bool ok = pthread_create(&thread, NULL, play_main, start) == 0;
+	if (ok) {
+		play_thread = thread;
+		play_thread_valid = true;
+	}
+	pthread_mutex_unlock(&transport_lock);
+	if (!ok) {
+		free(start);
+	}
+	return ok;
 }
 
 bool radio_play(const radio_station_t *station) {

@@ -16,9 +16,10 @@
 // that stops a server answering with a film.
 #define MANIFEST_MAX (256 * 1024)
 
-// One segment. Ten seconds at 320 kbps is 400 KB: four megabytes leaves room
-// for stations that cut long, and stops anything else.
-#define SEGMENT_MAX (4 * 1024 * 1024)
+// One segment. Ten seconds at 320 kbps is 400 KB: two megabytes leaves room
+// for stations that cut long, and stops anything else. A segment and what is
+// left of the one before it are in memory at the same time.
+#define SEGMENT_MAX (2 * 1024 * 1024)
 
 #define FETCH_TIMEOUT_SECS 12
 
@@ -422,7 +423,7 @@ int hls_ts_extract(const unsigned char *seg, int seg_len, unsigned char *out, in
 		if (data_len <= 0) {
 			break;
 		}
-		memcpy(out + written, data, (size_t)data_len);
+		memmove(out + written, data, (size_t)data_len); // `out` may be `seg` itself
 		written += data_len;
 	}
 
@@ -557,7 +558,6 @@ static int fetch_new_segments(hls_t *h, int max_segments) {
 		int raw_len = (int)body_len;
 		unsigned char *elementary = raw;
 		int elementary_len = raw_len;
-		unsigned char *scratch = NULL;
 
 		if (raw_len >= 8 && (memcmp(raw + 4, "ftyp", 4) == 0 || memcmp(raw + 4, "styp", 4) == 0 ||
 							 memcmp(raw + 4, "moof", 4) == 0)) {
@@ -567,18 +567,12 @@ static int fetch_new_segments(hls_t *h, int max_segments) {
 		}
 
 		if (raw[0] == TS_SYNC || (raw_len > TS_PACKET && raw[TS_PACKET] == TS_SYNC)) {
-			scratch = malloc((size_t)raw_len);
-			if (!scratch) {
-				free(body);
-				continue;
-			}
-			int got = hls_ts_extract(raw, raw_len, scratch, raw_len, &h->ts_pid, &h->ts_stream_type);
+			// In place: what comes out is always shorter than what it is read from.
+			int got = hls_ts_extract(raw, raw_len, raw, raw_len, &h->ts_pid, &h->ts_stream_type);
 			if (got <= 0) {
-				free(scratch);
 				free(body);
 				continue;
 			}
-			elementary = scratch;
 			elementary_len = got;
 		} else {
 			int skip = skip_id3(raw, raw_len);
@@ -594,18 +588,13 @@ static int fetch_new_segments(hls_t *h, int max_segments) {
 			int keep = h->pending_len - h->pending_read;
 			int want = keep + elementary_len;
 			if (want > h->pending_cap) {
-				int cap = h->pending_cap ? h->pending_cap : 65536;
-				while (cap < want) {
-					cap *= 2;
-				}
-				unsigned char *grown = realloc(h->pending, (size_t)cap);
+				unsigned char *grown = realloc(h->pending, (size_t)want);
 				if (!grown) {
-					free(scratch);
 					free(body);
 					continue;
 				}
 				h->pending = grown;
-				h->pending_cap = cap;
+				h->pending_cap = want;
 			}
 			// Compact what is still unread to the front, then append the new
 			// data, so the buffer does not grow without bound.
@@ -618,7 +607,6 @@ static int fetch_new_segments(hls_t *h, int max_segments) {
 			taken++;
 		}
 
-		free(scratch);
 		free(body);
 	}
 
