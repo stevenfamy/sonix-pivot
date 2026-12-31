@@ -26,18 +26,22 @@ Qobuz, iPod mode, the other themes and all visualisers but one
 
 <table>
 <tr>
-<td align="center" width="20%"><img src="docs/screenshots/metro-lock-screen.png" alt="Metro lock screen"><br><sub>Lock screen</sub></td>
-<td align="center" width="20%"><img src="docs/screenshots/metro-home.png" alt="Metro home screen"><br><sub>Home</sub></td>
-<td align="center" width="20%"><img src="docs/screenshots/metro-lists.png" alt="Metro music lists"><br><sub>Music</sub></td>
-<td align="center" width="20%"><img src="docs/screenshots/metro-now-playing.png" alt="Metro Now Playing"><br><sub>Now Playing</sub></td>
-<td align="center" width="20%"><img src="docs/screenshots/metro-now-playing-controls.png" alt="Metro Now Playing controls"><br><sub>Its controls</sub></td>
+<td align="center" width="25%"><img src="docs/screenshots/metro-lock-screen.png" alt="Metro lock screen"><br><sub>Lock screen</sub></td>
+<td align="center" width="25%"><img src="docs/screenshots/metro-home.png" alt="Metro home screen"><br><sub>Home</sub></td>
+<td align="center" width="25%"><img src="docs/screenshots/metro-home-panel.png" alt="The panel left of Home: now playing, pins and what was played lately"><br><sub>Pins and played lately</sub></td>
+<td align="center" width="25%"><img src="docs/screenshots/metro-quick-panel.png" alt="Metro quick panel"><br><sub>Quick panel</sub></td>
 </tr>
 <tr>
-<td align="center" width="20%"><img src="docs/screenshots/metro-smart-playlist.png" alt="A smart playlist, written as a sentence"><br><sub>Smart playlist</sub></td>
-<td align="center" width="20%"><img src="docs/screenshots/metro-downloads.png" alt="All missing artist photos in one go"><br><sub>Photos and lyrics</sub></td>
-<td align="center" width="20%"><img src="docs/screenshots/metro-stats.png" alt="Metro stats"><br><sub>Stats</sub></td>
-<td align="center" width="20%"><img src="docs/screenshots/metro-quick-panel.png" alt="Metro quick panel"><br><sub>Quick panel</sub></td>
-<td align="center" width="20%"><img src="docs/screenshots/metro-settings.png" alt="Metro settings"><br><sub>Settings</sub></td>
+<td align="center" width="25%"><img src="docs/screenshots/metro-lists.png" alt="Metro music lists"><br><sub>Music</sub></td>
+<td align="center" width="25%"><img src="docs/screenshots/metro-now-playing.png" alt="Metro Now Playing"><br><sub>Now Playing</sub></td>
+<td align="center" width="25%"><img src="docs/screenshots/metro-now-playing-controls.png" alt="Metro Now Playing controls"><br><sub>Its controls</sub></td>
+<td align="center" width="25%"><img src="docs/screenshots/metro-dj-blend.png" alt="The settings for gapless playback, DJ blend and fade"><br><sub>DJ blend</sub></td>
+</tr>
+<tr>
+<td align="center" width="25%"><img src="docs/screenshots/metro-smart-playlist.png" alt="A smart playlist, written as a sentence"><br><sub>Smart playlist</sub></td>
+<td align="center" width="25%"><img src="docs/screenshots/metro-downloads.png" alt="All missing artist photos in one go"><br><sub>Photos and lyrics</sub></td>
+<td align="center" width="25%"><img src="docs/screenshots/metro-stats.png" alt="Metro stats"><br><sub>Stats</sub></td>
+<td align="center" width="25%"><img src="docs/screenshots/metro-settings.png" alt="Metro settings"><br><sub>Settings</sub></td>
 </tr>
 </table>
 
