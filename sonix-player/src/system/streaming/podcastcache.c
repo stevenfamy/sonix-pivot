@@ -25,6 +25,10 @@
 #define FETCH_TIMEOUT_SECS 20
 #define FETCH_CHUNK 32768
 
+// One episode's share of the cache at most, half of it: a server that goes on
+// sending without an end stops here. Fits the 32-bit `long` of the counters.
+#define EPISODE_MAX_BYTES (1024L * 1024L * 1024L)
+
 static char cache_dir[512];
 
 // Every error exit records what went wrong, and the page shows that instead of
@@ -751,6 +755,10 @@ static bool download_pump(download_t *d, long until, bool *finished) {
 			fprintf(stderr, "podcastcache: write failed (card full?)\n");
 			return false;
 		}
+		if (d->done > EPISODE_MAX_BYTES - n) {
+			fprintf(stderr, "podcastcache: %lld is too big, stopping\n", d->episode_id);
+			return false;
+		}
 
 		// Flush before announcing the new length: without it the reader would
 		// go looking on disk for bytes still sitting in the stdio buffer.
@@ -843,6 +851,15 @@ bool podcastcache_start(long long episode_id, const char *url, const char *mime,
 		return false;
 	}
 
+	// So is this: whoever had the turn may have been fetching this very episode,
+	// which is then complete and maybe playing. Opening it for writing again
+	// would empty it.
+	if (podcastcache_has(episode_id, mime, out, size)) {
+		busy_release();
+		free(d);
+		return true;
+	}
+
 	// The generation is taken AFTER the wait: a value read before it would be
 	// stale by the time the turn arrives, and an episode change that happened
 	// during the wait would cancel this download the moment it starts.
@@ -875,6 +892,15 @@ bool podcastcache_start(long long episode_id, const char *url, const char *mime,
 	}
 
 	d->total = d->stream.content_length;
+	if (d->total > EPISODE_MAX_BYTES) {
+		fprintf(stderr, "podcastcache: %lld is too big: %ld bytes\n", episode_id, d->total);
+		set_error(tr("system_update_no_space"));
+		http_stream_close(&d->stream);
+		clear_active(d->episode_id);
+		busy_release();
+		free(d);
+		return false;
+	}
 	prune(d->total > 0 ? d->total : 0);
 
 	// The marker before the file: if power is lost between the two lines, an

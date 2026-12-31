@@ -1151,9 +1151,9 @@ static bool podcastpage_prepare_track(const char *path) {
 	// under the audio thread makes it report "track finished", and the queue
 	// advances by itself onto another missing episode.
 	podcastcache_set_network_wanted(true);
-	waiting_for_episode = true;
 	device_state_stop();
 	prefetch_urgent(path);
+	waiting_for_episode = true; // after the request: queue_watch_cb() ends a wait without one
 	gui_post(downloading_note_async, NULL);
 	return false;
 }
@@ -1299,6 +1299,14 @@ static void fetch_start_thread(void) {
 // results coming back, on the GUI thread
 // ---------------------------------------------------------------------------
 
+// Hands a result to the GUI thread. Its queue can be full while the interface
+// is busy; a result that is dropped would leave the page waiting for ever.
+static void post_result(void (*cb)(void *)) {
+	while (!gui_post(cb, NULL)) {
+		usleep(50000);
+	}
+}
+
 static void play_started_async(void *user) {
 	(void)user;
 	player_refresh_now_playing();
@@ -1389,7 +1397,7 @@ static void run_feed_job(const job_t *job) {
 	pthread_mutex_lock(&job_lock);
 	result_pending = true;
 	pthread_mutex_unlock(&job_lock);
-	gui_post(feed_done_cb, NULL);
+	post_result(feed_done_cb);
 }
 
 unsigned podcastpage_feed_load(long long feed_id, int want, bool with_info) {
@@ -1521,7 +1529,7 @@ static bool play_queued_from(int index) {
 	// going back. Plain device_state_play_list would shuffle the
 	// episodes whenever the play mode is random.
 	device_state_play_list_ordered_at(path_ptr, count, 0, resume > 0 ? resume : -1.0);
-	gui_post(play_started_async, NULL);
+	post_result(play_started_async);
 	return true;
 }
 
@@ -1627,7 +1635,7 @@ static void *worker_main(void *arg) {
 		pthread_mutex_lock(&job_lock);
 		result_pending = true;
 		pthread_mutex_unlock(&job_lock);
-		gui_post(job.kind == JOB_SEARCH || job.kind == JOB_TRENDING ? list_done_cb : play_done_cb, NULL);
+		post_result(job.kind == JOB_SEARCH || job.kind == JOB_TRENDING ? list_done_cb : play_done_cb);
 	}
 	return NULL;
 }
@@ -2905,6 +2913,16 @@ static void queue_watch_cb(lv_timer_t *timer) {
 	}
 	bool downloading = fetch_want_id != 0;
 	pthread_mutex_unlock(&fetch_lock);
+	// The request is over and playback has not started: either the episode is
+	// here and the message saying so was lost, or it could not be fetched. A
+	// wait left standing keeps the Wi-Fi awake for good.
+	if (waiting_for_episode && !downloading) {
+		resume_if_waiting_async(NULL);
+		if (waiting_for_episode) {
+			waiting_for_episode = false;
+			toast_error(tr("podcast_download_failed"));
+		}
+	}
 	podcastcache_set_network_wanted(downloading || waiting_for_episode);
 }
 

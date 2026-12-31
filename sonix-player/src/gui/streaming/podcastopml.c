@@ -447,8 +447,8 @@ static void *lookup_main(void *arg) {
 		if (a->result <= 0 && podcastrss_read_feed(job->urls[i], &a->found)) {
 			a->result = 2;
 		}
-		if (!gui_post(answer_cb, a)) {
-			free(a);
+		while (!gui_post(answer_cb, a)) {
+			usleep(50000); // the queue is full: a lost answer would stay "looking"
 		}
 	}
 	free(job->urls);
@@ -807,13 +807,15 @@ static void *export_lookup_main(void *arg) {
 		}
 		u->id = ids[i];
 		snprintf(u->url, sizeof(u->url), "%s", feed.url);
-		if (!gui_post(export_url_cb, u)) {
-			free(u);
+		while (!gui_post(export_url_cb, u)) {
+			usleep(50000);
 		}
 	}
 	free(ids);
 	// After the addresses: the posts are taken in the order they were made.
-	gui_post(export_done_cb, NULL);
+	while (!gui_post(export_done_cb, NULL)) {
+		usleep(50000); // it is what ends the busy toast
+	}
 	return NULL;
 }
 

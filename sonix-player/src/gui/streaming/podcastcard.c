@@ -475,7 +475,6 @@ typedef struct {
 	int *shown; // the episodes the filter lets through, in the order shown
 	int shown_count;
 	filter_t filter;
-	int menu_shown;
 	unsigned states_seen;
 	// "Resume listening": the episode of this podcast left halfway most
 	// recently.
@@ -508,8 +507,12 @@ static bool feed_loaded;
 static bool feed_more;
 static char feed_error[256];
 
-// The page whose episode menu is open.
+// The page whose episode menu is open, and the episode it is about: its file on
+// the card, its id in the catalogue. Not its place in the list, which can be
+// read again under the menu and under the question it asks.
 static page_t *menu_page;
+static char menu_path[900];
+static long long menu_id;
 
 // The titles come in from the tags on a thread of their own, a file at a time:
 // reading four hundred files' tags before drawing anything would be seconds of
@@ -1369,10 +1372,13 @@ static void resume_cb(lv_event_t *e) {
 
 static episode_t *menu_episode(void) {
 	page_t *p = menu_page;
-	if (!p || p->menu_shown < 0 || p->menu_shown >= p->shown_count) {
-		return NULL;
+	for (int i = 0; p && i < p->count; i++) {
+		episode_t *e = &p->episodes[i];
+		if (p->feed ? e->id == menu_id : e->path && strcmp(e->path, menu_path) == 0) {
+			return e;
+		}
 	}
-	return &p->episodes[p->shown[p->menu_shown]];
+	return NULL;
 }
 
 static void mark_cb(void *user) {
@@ -1472,7 +1478,6 @@ static void delete_confirmed(void *user) {
 	podcaststate_forget(e->path);
 	sync();
 	remove_folder_if_empty(open_show.folder);
-	p->menu_shown = -1;
 	card_read();
 	if (p->count == 0) {
 		switch_screen_return_to(podcast_screen);
@@ -1492,12 +1497,13 @@ static void delete_cb(void *user) {
 }
 
 static void open_menu(page_t *p, lv_obj_t *anchor, int index) {
-	menu_page = p;
-	p->menu_shown = index;
-	episode_t *e = menu_episode();
-	if (!e) {
+	if (index < 0 || index >= p->shown_count) {
 		return;
 	}
+	const episode_t *e = &p->episodes[p->shown[index]];
+	menu_page = p;
+	menu_id = e->id;
+	snprintf(menu_path, sizeof(menu_path), "%s", e->path ? e->path : "");
 	// Separate tables for the two states rather than a label chosen with a
 	// ternary: the string collector reads initialisers.
 	static const popover_item_t CARD_UNHEARD[] = {
@@ -1631,7 +1637,6 @@ static void delete_many_confirmed(void *user) {
 	}
 	sync();
 	remove_folder_if_empty(open_show.folder);
-	p->menu_shown = -1;
 	card_read();
 	if (p->count == 0) {
 		switch_screen_return_to(podcast_screen);
@@ -1800,7 +1805,6 @@ void podcastcard_open_feed(const podcast_feed_t *feed) {
 			selection_stop(p);
 			episodes_free(p);
 			p->filter = FILTER_ALL;
-			p->menu_shown = -1;
 			p->has_resume = false;
 			feed_loaded = false;
 			feed_more = false;
@@ -2023,7 +2027,6 @@ static void build_page(page_t *p, gui_config_t *cfg) {
 	lv_obj_add_style(p->screen, &theme_style_screen, 0);
 	p->page_title = settingsrow_title(p->screen, cfg, "podcasts");
 	settingsrow_title_corner_slots(p->page_title, cfg, 1);
-	p->menu_shown = -1;
 
 	// Sort on the card; follow on the catalogue. In the same place while
 	// choosing: the cross that ends it.

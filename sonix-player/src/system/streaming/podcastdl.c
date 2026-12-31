@@ -14,6 +14,7 @@
 #include "src/system/device/usb.h"
 #include "src/system/net/http.h"
 #include "src/system/core/utils.h"
+#include "src/system/streaming/podcastcache.h"
 #include "src/system/streaming/podcaststate.h"
 
 #define DL_TIMEOUT_SECS 20
@@ -141,7 +142,19 @@ bool podcastdl_path(const podcast_episode_t *episode, const char *feed_title, ch
 	snprintf(fallback, sizeof(fallback), "%lld", episode->id);
 	char name[DL_NAME_MAX + 1];
 	podcastdl_safe_name(episode->title, fallback, name, sizeof(name));
-	snprintf(out, size, "%s/%s.%s", folder, name, extension_for(episode->mime));
+	const char *ext = extension_for(episode->mime);
+	// Two episodes of a podcast can have the same title: the second one saved
+	// has its id behind it.
+	snprintf(out, size, "%s/%s (%lld).%s", folder, name, episode->id, ext);
+	if (access(out, F_OK) == 0) {
+		return true;
+	}
+	char plain[768];
+	snprintf(plain, sizeof(plain), "%s/%s.%s", folder, name, ext);
+	long long there = access(plain, F_OK) == 0 ? podcastcache_episode_id(plain) : 0;
+	if (there == 0 || there == episode->id) {
+		snprintf(out, size, "%s", plain);
+	}
 	return true;
 }
 
