@@ -119,7 +119,7 @@ static void cancel_cb(lv_event_t *e) {
 
 static void accept_cb(lv_event_t *e) {
 	(void)e;
-	char name[NAME_MAX_LEN + 1];
+	char name[NAME_MAX_LEN * 4 + 1]; // the field counts characters, of up to four bytes
 	const char *typed = lv_textarea_get_text(name_field);
 	snprintf(name, sizeof(name), "%s", typed ? typed : "");
 	char *start = name;

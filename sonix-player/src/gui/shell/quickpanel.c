@@ -607,9 +607,9 @@ static void prev_cb(lv_event_t *e) {
 // Reads one comma-separated list of button names into `out`, keeping only names
 // that are still buttons and dropping the ones already taken by an earlier
 // list. A truncated or hand-mangled setting therefore costs the names it
-// mangled and nothing else. "-" is kept as an empty place, which is how the
-// grid's gaps survive a restart.
-static uint8_t parse_list(const char *saved, uint8_t *out, uint8_t cap, bool *placed) {
+// mangled and nothing else. With `gaps`, "-" is kept as an empty place, which is
+// how the grid's survive a restart; the hidden list has none.
+static uint8_t parse_list(const char *saved, uint8_t *out, uint8_t cap, bool *placed, bool gaps) {
 	uint8_t n = 0;
 	const char *p = saved ? saved : "";
 
@@ -625,7 +625,7 @@ static uint8_t parse_list(const char *saved, uint8_t *out, uint8_t cap, bool *pl
 		while (len > 0 && start[len - 1] == ' ') {
 			len--;
 		}
-		if (len == strlen(QP_SLOT_EMPTY_KEY) && strncmp(QP_SLOT_EMPTY_KEY, start, len) == 0) {
+		if (gaps && len == strlen(QP_SLOT_EMPTY_KEY) && strncmp(QP_SLOT_EMPTY_KEY, start, len) == 0) {
 			out[n++] = QP_BTN_NONE;
 			continue;
 		}
@@ -674,14 +674,16 @@ static void order_load(void) {
 	// Long enough for a saved grid of empty places plus every button the file
 	// never mentioned, which is the worst a hand-edited file can produce.
 	uint8_t line[QP_SLOT_COUNT + QP_BTN_COUNT];
-	uint8_t line_n = parse_list(config_get("quickpanel", "order", ""), line, QP_LIST_SPLIT, placed);
+	uint8_t line_n = parse_list(config_get("quickpanel", "order", ""), line, QP_LIST_SPLIT, placed, true);
 	if (saved_version >= 4) {
 		line_n += parse_list(config_get("quickpanel", "order_more", ""), line + line_n,
-							 (uint8_t)(QP_SLOT_COUNT - line_n), placed);
+							 (uint8_t)(QP_SLOT_COUNT - line_n), placed, true);
 	}
-	hidden_n = parse_list(config_get("quickpanel", "hidden", ""), hidden, QP_BTN_COUNT, placed);
+	hidden_n = parse_list(config_get("quickpanel", "hidden", ""), hidden, QP_BTN_COUNT, placed, false);
 	hidden_n += parse_list(config_get("quickpanel", "hidden_more", ""), hidden + hidden_n,
-						   (uint8_t)(QP_BTN_COUNT - hidden_n), placed);
+						   (uint8_t)(QP_BTN_COUNT - hidden_n), placed, false);
+
+	bool had_link = placed[QP_BTN_SONIXLINK];
 
 	// Anything the file did not mention: a fresh install, or a button that did
 	// not exist when it was written. It goes into the panel, because a control
@@ -713,8 +715,12 @@ static void order_load(void) {
 			if (line[i] != QP_BTN_FADE) {
 				continue;
 			}
-			line[i] = QP_BTN_SONIXLINK;
 			hidden[hidden_n++] = QP_BTN_FADE;
+			if (had_link) {
+				line[i] = QP_BTN_NONE; // SonixLink has its place already
+				break;
+			}
+			line[i] = QP_BTN_SONIXLINK;
 
 			// SonixLink was appended a moment ago as an unmentioned button; now
 			// that it has a place of its own, that copy has to go.

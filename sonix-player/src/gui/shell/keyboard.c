@@ -832,7 +832,11 @@ static void kb_t9_key_cb(lv_event_t *e) {
 		kb->t9_tap = 0;
 	}
 
+	uint32_t before = lv_textarea_get_cursor_pos(kb->field);
 	lv_textarea_add_text(kb->field, kb_t9_step(kb, k, kb->t9_tap));
+	if (lv_textarea_get_cursor_pos(kb->field) == before) {
+		kb->t9_last_key = -1; // a full field took nothing: there is nothing to replace
+	}
 	kb_cand_refresh(kb);
 
 	if (kb->t9_timer) {

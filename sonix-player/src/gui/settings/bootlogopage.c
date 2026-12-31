@@ -81,12 +81,29 @@ static void scan(void) {
 	qsort(names, (size_t)count, NAME_MAX_LEN, compare_names);
 }
 
+// The name as the settings keep it, whose values are short: a longer one is cut
+// between two characters.
+#define NAME_KEPT 150
+static void kept_name(const char *name, char out[NAME_KEPT + 1]) {
+	size_t n = strlen(name);
+	if (n > NAME_KEPT) {
+		n = NAME_KEPT;
+		while (n > 0 && ((unsigned char)name[n] & 0xC0) == 0x80) {
+			n--;
+		}
+	}
+	memcpy(out, name, n);
+	out[n] = '\0';
+}
+
 static void paint_checks(void) {
 	bool custom = bootlogo_has_custom();
 	const char *chosen = config_get("ui", "bootlogo_file", "");
 	lv_obj_set_hidden(default_check, custom);
 	for (int i = 0; i < count; i++) {
-		lv_obj_set_hidden(checks[i], !custom || strcmp(names[i], chosen) != 0);
+		char kept[NAME_KEPT + 1];
+		kept_name(names[i], kept);
+		lv_obj_set_hidden(checks[i], !custom || strcmp(kept, chosen) != 0);
 	}
 }
 
@@ -107,7 +124,9 @@ static void job_done(void *user) {
 	busy = false;
 	toast_busy_end();
 	if (job->ok) {
-		config_set("ui", "bootlogo_file", job->name);
+		char kept[NAME_KEPT + 1];
+		kept_name(job->name, kept);
+		config_set("ui", "bootlogo_file", kept);
 		config_save();
 		toast_success("bootlogo_changed");
 	} else {

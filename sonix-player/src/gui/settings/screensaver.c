@@ -538,6 +538,7 @@ static void drag_cb(lv_event_t *e) {
 	if (code == LV_EVENT_PRESSED) {
 		lv_indev_get_point(indev, &start);
 		lv_anim_delete(saver, anim_y_cb);
+		start.y -= lv_obj_get_y(saver); // caught on its way: taken from where it is
 		tracking = true;
 		engaged = false;
 		return;
@@ -564,7 +565,7 @@ static void drag_cb(lv_event_t *e) {
 
 	if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
 		tracking = false;
-		if (!engaged) {
+		if (!engaged && lv_obj_get_y(saver) == 0) {
 			return;
 		}
 		engaged = false;
