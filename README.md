@@ -10,6 +10,10 @@ see **[FEATURES.md](FEATURES.md)**. Some of it was taken out on purpose: Tidal,
 Qobuz, iPod mode, the other themes and all visualisers but one
 ([the full list](#removed-from-sonix-and-sonix-visualiser)).
 
+This firmware is tailored to me: how I want my player to look, and how I like to
+use it. What I use gets better, and what I never use gets removed. If that suits
+you too, you are welcome to it.
+
 > [!Note]
 > AI-assisted coding tools were used in developing this fork.
 
