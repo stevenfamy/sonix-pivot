@@ -365,4 +365,63 @@ bool config_store_save(config_store_t *store) {
 	return ok;
 }
 
+bool config_store_export(config_store_t *store, const char *path, config_goes_t goes) {
+	config_store_t out = {calloc((size_t)store->capacity, sizeof(config_entry_t)), store->capacity, 0, "", true, "settings copy"};
+	if (!out.entries || snprintf(out.path, sizeof(out.path), "%s", path) >= (int)sizeof(out.path)) {
+		free(out.entries);
+		return false;
+	}
+	pthread_mutex_lock(&table_lock);
+	for (int i = 0; i < store->count; i++) {
+		const config_entry_t *entry = &store->entries[i];
+		if (goes(entry->section, entry->key, entry->value)) {
+			out.entries[out.count++] = *entry;
+		}
+	}
+	pthread_mutex_unlock(&table_lock);
+
+	bool ok = config_store_save(&out);
+	free(out.entries);
+	return ok;
+}
+
+bool config_store_replace(config_store_t *store, const char *path, config_goes_t goes) {
+	const size_t size = (size_t)store->capacity * sizeof(config_entry_t);
+	config_store_t in = {calloc(1, size), store->capacity, 0, "", false, "settings copy"};
+	config_entry_t *before = malloc(size);
+	bool ok = in.entries && before && config_store_init(&in, path);
+	if (ok) {
+		pthread_mutex_lock(&table_lock);
+		const int count = store->count;
+		memcpy(before, store->entries, size);
+		int kept = 0;
+		for (int i = 0; i < count; i++) {
+			if (!goes(before[i].section, before[i].key, before[i].value)) {
+				store->entries[kept++] = before[i];
+			}
+		}
+		store->count = kept;
+		for (int i = 0; ok && i < in.count; i++) {
+			const config_entry_t *entry = &in.entries[i];
+			if (goes(entry->section, entry->key, entry->value)) {
+				set_locked(store, entry->section, entry->key, entry->value);
+				ok = find(store, entry->section, entry->key) != NULL; // no room
+			}
+		}
+		store->dirty = true;
+		pthread_mutex_unlock(&table_lock);
+
+		ok = ok && config_store_save(store);
+		if (!ok) {
+			pthread_mutex_lock(&table_lock);
+			memcpy(store->entries, before, size);
+			store->count = count;
+			pthread_mutex_unlock(&table_lock);
+		}
+	}
+	free(before);
+	free(in.entries);
+	return ok;
+}
+
 bool config_save(void) { return config_store_save(&g_main); }

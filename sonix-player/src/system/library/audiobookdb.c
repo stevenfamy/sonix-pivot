@@ -126,6 +126,7 @@ bool audiobookdb_open(const char *db_path) {
 		return false;
 	}
 
+	sqlite3_busy_timeout(db, 1000); // a backup reads the file from another connection
 	sqlite3_create_collation(db, "listorder", SQLITE_UTF8, NULL, library_collate_listorder);
 
 	// Same journal choices as the music library: a slow card that may be

@@ -73,4 +73,16 @@ bool config_store_save(config_store_t *store);
 // instead of silently resetting every book it had open.
 int config_store_move_section(config_store_t *from, config_store_t *to, const char *section);
 
+// Whether an entry is one that is copied. Called with the table locked: it must
+// not ask for a setting itself.
+typedef bool (*config_goes_t)(const char *section, const char *key, const char *value);
+
+// Writes the entries `goes` lets through to a file of their own.
+bool config_store_export(config_store_t *store, const char *path, config_goes_t goes);
+
+// Takes the entries `goes` lets through from such a file and saves them. They take
+// the place of all the store has of that kind; the rest of the store stays, and so
+// does everything when this fails.
+bool config_store_replace(config_store_t *store, const char *path, config_goes_t goes);
+
 #endif /* CONFIG_H */

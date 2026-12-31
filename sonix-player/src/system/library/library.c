@@ -1538,6 +1538,8 @@ static bool db_open_file(const char *db_path) {
 		return false;
 	}
 
+	sqlite3_busy_timeout(db, 1000); // a backup reads the file from another connection
+
 	// Every ORDER BY in the schema names this collation; without it the
 	// queries fail outright rather than sorting badly.
 	sqlite3_create_collation(db, "listorder", SQLITE_UTF8, NULL, library_collate_listorder);
