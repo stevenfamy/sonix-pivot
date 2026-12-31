@@ -19,7 +19,8 @@
 #define COPY_PART ".sonix-copy.part"
 
 static atomic_bool busy;
-void filetree_set_busy(bool on) { atomic_store(&busy, on); }
+bool filetree_claim(void) { return !atomic_exchange(&busy, true); }
+void filetree_release(void) { atomic_store(&busy, false); }
 bool filetree_busy(void) { return atomic_load(&busy); }
 
 bool filetree_within(const char *inner, const char *outer) {

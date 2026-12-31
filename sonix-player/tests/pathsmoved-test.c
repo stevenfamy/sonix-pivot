@@ -295,7 +295,7 @@ static void check_foreign(void) {
 	assert(access(aside, F_OK) == 0 && access(upper, F_OK) != 0);
 	assert(count("SELECT COUNT(*) FROM FAVOURITES WHERE path='@/ghost/1.mp3'") == 1);
 	// Names that only look like it are names.
-	assert(under_root(at("..a/.b/c.."), card) && under_root(at("..."), card));
+	assert(path_spelled_out(at("..a/.b/c.."), card) && path_spelled_out(at("..."), card));
 	clean();
 }
 

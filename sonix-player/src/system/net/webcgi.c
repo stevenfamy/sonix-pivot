@@ -7,7 +7,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/un.h>
 #include <unistd.h>
 
 // The root the stock CGI programs are allowed to look at, compiled into them
@@ -15,7 +17,7 @@
 // Nothing outside /data/mnt is any of the web page's business.
 #define CGI_ROOT "/data/mnt/"
 
-#define MAX_PATH 1024
+#define MAX_PATH WEBCGI_PATH_MAX
 
 // What the player and the programs of the page share while a transfer is on.
 #ifndef SESSION_PATH
@@ -30,7 +32,7 @@
 #define COOKIE_NAME "sonix-transfer"
 #define WRONG_MAX 10
 
-// The names this binary answers to, and the program behind each; the two without
+// The names this binary answers to, and the program behind each; those without
 // one are answered here.
 static const struct {
 	const char *name;
@@ -38,6 +40,7 @@ static const struct {
 } published[] = {
 	{"sonix-list", NULL},
 	{"sonix-code", NULL},
+	{"sonix-move", NULL},
 	{"list", PROGRAM_DIR "/list.cgi"},
 	{"upload", PROGRAM_DIR "/upload.cgi"},
 	{"download", PROGRAM_DIR "/download.cgi"},
@@ -257,20 +260,22 @@ static void fail_closed(bool locked) {
 // sonix-code: the code, for a cookie
 // ---------------------------------------------------------------------------
 
-static int trade_code(void) {
+static bool posted(void) {
 	const char *method = getenv("REQUEST_METHOD");
-	if (!method || strcmp(method, "POST") != 0) {
-		fail_as("405 Method Not Allowed", "post the code");
-		return 1;
+	if (method && strcmp(method, "POST") == 0) {
+		return true;
 	}
+	fail_as("405 Method Not Allowed", "post it");
+	return false;
+}
 
-	// "code=123456" is all there is to read, and nobody is waited for.
+// What was posted, as far as it fits. Nobody is waited for.
+static void read_body(char *body, size_t size) {
 	alarm(10);
 	const char *length = getenv("CONTENT_LENGTH");
-	char body[32] = "";
 	size_t want = length ? strtoul(length, NULL, 10) : 0, have = 0;
-	if (want > sizeof(body) - 1) {
-		want = sizeof(body) - 1;
+	if (want > size - 1) {
+		want = size - 1;
 	}
 	while (have < want) {
 		ssize_t n = read(STDIN_FILENO, body + have, want - have);
@@ -279,6 +284,16 @@ static int trade_code(void) {
 		}
 		have += (size_t)n;
 	}
+	body[have] = '\0';
+	alarm(0);
+}
+
+static int trade_code(void) {
+	if (!posted()) {
+		return 1;
+	}
+	char body[32]; // "code=123456" is all there is to read
+	read_body(body, sizeof(body));
 	char given[sizeof(body)] = "";
 	query_value(body, "code", given, sizeof(given));
 
@@ -335,6 +350,7 @@ bool webcgi_should_run(int argc, char **argv) {
 }
 
 static int list_folder(void);
+static int move_on_card(void);
 
 int webcgi_main(char **argv) {
 	int what = published_as(argv[0]);
@@ -348,7 +364,9 @@ int webcgi_main(char **argv) {
 		fail_closed(known && s.wrong >= WRONG_MAX);
 		return 1;
 	}
-	if (!published[what].program) {
+	const char *program = published[what].program;
+	bool moves = strcmp(published[what].name, "sonix-move") == 0;
+	if (!program && !moves) {
 		return list_folder();
 	}
 
@@ -358,10 +376,49 @@ int webcgi_main(char **argv) {
 	if (fork() > 0) {
 		_exit(0);
 	}
-	const char *program = published[what].program;
+	if (moves) {
+		return move_on_card();
+	}
 	execl(program, strrchr(program, '/') + 1, (char *)NULL);
 	fail_as("500 Internal Error", "cannot run the program");
 	return 1;
+}
+
+// ---------------------------------------------------------------------------
+// sonix-move: the player does it
+// ---------------------------------------------------------------------------
+
+static int move_on_card(void) {
+	// A letter of a name is up to three in the body.
+	static char body[2 * 3 * MAX_PATH + 32], from[sizeof(body)], to[sizeof(body)];
+	if (!posted()) {
+		return 1;
+	}
+	read_body(body, sizeof(body));
+	if (!query_value(body, "oldPath", from, sizeof(from)) || !query_value(body, "newPath", to, sizeof(to)) ||
+		strlen(from) >= MAX_PATH || strlen(to) >= MAX_PATH) {
+		fail_as("400 Bad Request", "two paths needed");
+		return 1;
+	}
+
+	struct sockaddr_un at = {.sun_family = AF_UNIX, .sun_path = WEBMOVE_SOCKET};
+	int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+	char said = '\0';
+	if (fd < 0 || connect(fd, (struct sockaddr *)&at, sizeof(at)) != 0) {
+		fail_as("503 Service Unavailable", "the player does not answer");
+		return 1;
+	}
+	char both[2 * MAX_PATH];
+	size_t first = strlen(from) + 1, size = first + strlen(to) + 1;
+	memcpy(both, from, first);
+	memcpy(both + first, to, size - first);
+	if (write(fd, both, size) != (ssize_t)size || read(fd, &said, 1) != 1 || said != 'y') {
+		fail_as("409 Conflict", "not moved");
+		return 1;
+	}
+	printf("Cache-Control: no-store\r\n");
+	printf("Content-Type: application/json; charset=utf-8\r\n\r\n{}\n");
+	return 0;
 }
 
 static int list_folder(void) {

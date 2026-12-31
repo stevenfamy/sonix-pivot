@@ -154,8 +154,9 @@ with Microsoft or HiBy.
   total.
 - **The Wi-Fi transfer's web page** has the same look, on a phone as on a
   computer, and the way to the folder in words. It counts the files of an upload
-  and looks at the card before it says that something is done. It asks for the code on
-  the player's page before it shows anything, unless that is switched off there.
+  and looks at the card before it says that something is done. What is renamed or
+  moved there keeps its favourites and play counts, as in **files**. It asks for the
+  code on the player's page before it shows anything, unless that is switched off there.
 - **Lyrics search** lists the lyrics with the song's length first, then the others;
   tap one to read it before applying it.
 - **downloads**, in more, fetches everything that is missing at once: the lyrics of

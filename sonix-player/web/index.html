@@ -32,7 +32,6 @@
     GET  download?path=<file> -> the file, as an attachment
     POST upload               -> multipart: "path" + "files[]"
     POST create               -> urlencoded: "path"
-    POST move                 -> urlencoded: "oldPath", "newPath"
     POST delete               -> urlencoded: "path"
     GET  hostname             -> the device name, as text
 
@@ -42,9 +41,14 @@
 
     POST sonix-code           -> urlencoded: "code"
 
-  How the last three answer matters. `move` and `delete` hand their path to a
-  shell (see forShell below) and say "done" whatever the mv or rm in it said,
-  and so does `upload` about its own last step. A refusal -- a path they do not
+  Renaming and moving is the player's own, so that favourites, play counts and
+  playlists go along (src/system/net/webmove.h); it takes the paths as they are:
+
+    POST sonix-move           -> urlencoded: "oldPath", "newPath"
+
+  How `delete` and `upload` answer matters. `delete` hands its path to a shell
+  (see forShell below) and says "done" whatever the rm in it said, and so does
+  `upload` about its own last step. A refusal -- a path they do not
   like, a name that is taken, a full card -- is no answer at all: the connection
   just closes. So this page looks at the card again before it says anything.
 -->
@@ -704,37 +708,11 @@ var NETWORK = "{{js|rete}}";
 // browser to the next.
 function unanswered() { throw new Error(NETWORK); }
 
-/* `move`, `delete` and `upload` build a command line and put a backslash before
+/* `delete` and `upload` build a command line and put a backslash before
    most of what a shell would act on, but not before these. Left alone, deleting
    the folder "$NOT" deletes the folder it is in ($NOT is a variable, and empty),
    and "CD [12]" stands for "CD 1" and "CD 2". */
 function forShell(p) { return p.replace(/[$`\\\[\]?\t]/g, "\\$&"); }
-
-/* The path to move FROM cannot be helped that way: `move` looks for the file
-   under exactly the name it was given before the shell gets it. So what the
-   shell would misread is not sent, and that goes for every folder on the way:
-   brackets only matter when they fit something else beside them. Goes on with
-   go(), or says why not. */
-function readRight(entry, failed, go) {
-  var bad = entry.path.match(/[$`\\\t]/);
-  if (bad) { toast(fill(failed, bad[0])); return; }
-
-  var parts = entry.path.replace(/\/$/, "").split("/");
-  Promise.all(parts.map(function (part, i) {
-    // A pair of brackets stands for one character; which one is not looked at,
-    // since shells differ in how they read the rarer ones.
-    var plain = part.split(/\[[!^]?.[^\]]*\]/);
-    if (plain.length < 2) { return false; }
-    var pattern = new RegExp("^" + plain.map(function (p) {
-      return p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    }).join(".") + "$", "u");
-    return listing(parts.slice(0, i).join("/") + "/", true).then(function (data) {
-      return (data || []).some(function (f) { return pattern.test(f.name); });
-    });
-  })).then(function (fits) {
-    if (fits.indexOf(true) < 0) { go(); } else { toast(fill(failed, "[ ]")); }
-  }).catch(function (err) { toast(fill(failed, err.message)); });
-}
 
 /* A name a card can hold: FAT and exFAT take none of these, nor a dot or a space
    at the end, and other computers send them. */
@@ -983,8 +961,7 @@ function showMenu(anchor, entry) {
 
 /* --- the actions -------------------------------------------------------- */
 
-/* Refuses a name that is taken: `move` would put the thing inside a folder of
-   that name, and `create` calls it created. Upper and lower case are one name on
+/* Refuses a name that is taken, and says so: `create` calls it created. Upper and lower case are one name on
    a card. `self` is the one being renamed, which may keep its own. */
 function whenFree(dir, name, self, failed, go) {
   if (name.indexOf("/") >= 0) { toast(fill(failed, "/")); return; }
@@ -1019,7 +996,7 @@ function change(endpoint, fields, name, leaves, ok, failed) {
           return;
         }
         // No reason given, or unanswered by a player that is there: it refused.
-        toast(fill(failed, !why || (read && why === NETWORK) ? name : why));
+        toast(fill(failed, !why || why === "HTTP 409" || (read && why === NETWORK) ? name : why));
       });
     });
 }
@@ -1031,11 +1008,9 @@ function rename(entry) {
     var failed = "{{js|Rinomina non riuscita ({1})}}";
     var from = entry.path.replace(/\/$/, "");
     var dir = path;
-    readRight(entry, failed, function () {
-      whenFree(dir, value, entry.path, failed, function () {
-        change("move", { oldPath: from, newPath: forShell(dir + value) }, entry.name, entry.path,
-               "{{js|Rinominato}}", failed);
-      });
+    whenFree(dir, value, entry.path, failed, function () {
+      change("sonix-move", { oldPath: from, newPath: dir + value }, entry.name, entry.path,
+             "{{js|Rinominato}}", failed);
     });
   });
 }
@@ -1044,16 +1019,14 @@ function move(entry) {
   var failed = "{{js|Spostamento non riuscito ({1})}}";
   var from = entry.path.replace(/\/$/, "");
 
-  readRight(entry, failed, function () {
-    askFolder(entry.name, path, entry.dir ? entry.path : null, function (dest) {
-      if (dest === path) {
-        return; // already where it is
-      }
+  askFolder(entry.name, path, entry.dir ? entry.path : null, function (dest) {
+    if (dest === path) {
+      return; // already where it is
+    }
 
-      whenFree(dest, entry.name, null, failed, function () {
-        change("move", { oldPath: from, newPath: forShell(dest + entry.name) }, entry.name, entry.path,
-               "{{js|Spostato}}", failed);
-      });
+    whenFree(dest, entry.name, null, failed, function () {
+      change("sonix-move", { oldPath: from, newPath: dest + entry.name }, entry.name, entry.path,
+             "{{js|Spostato}}", failed);
     });
   });
 }

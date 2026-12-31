@@ -39,6 +39,22 @@
 //
 // which is the shape the firmware's list.cgi returns, so the page can fall
 // back to the stock one if this is somehow not there.
+//
+// And it renames and moves, through the player that is running, so that what is
+// kept of a song goes along (webmove.h). The firmware's `move` only has an `mv`
+// done, and is still there for HiBy's app:
+//
+//     POST sonix-move   oldPath=<path>&newPath=<path>
+//         -> 200, or 409 with nothing changed
+
+// Where the firmware's programs find the card, and so the page.
+#define WEBCGI_CARD "/data/mnt/sd_0"
+#define WEBCGI_PATH_MAX 1024
+
+// Where the player answers sonix-move: "<old>\0<new>\0", and "y" or "n" back.
+#ifndef WEBMOVE_SOCKET
+#define WEBMOVE_SOCKET "/tmp/sonix-transfer.move"
+#endif
 
 // True when this process was started by a web server rather than by the user.
 // Call it first thing in main(); everything else in the player assumes it is

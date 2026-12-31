@@ -92,7 +92,7 @@ static void job_done(void *user) {
 	}
 	if (job->kind != JOB_LOOK) {
 		busy = false;
-		filetree_set_busy(false);
+		filetree_release();
 		toast_busy_end();
 		if (job->result == BACKUP_OK) {
 			toast_success("backup_done");
@@ -156,9 +156,11 @@ static void work_start(job_kind_t kind) {
 		toast_error("backup_scanning");
 		return;
 	}
-	filetree_set_busy(true); // before the look at the card: see storage_export()
+	if (!filetree_claim()) { // before the look at the card: see storage_export()
+		return;
+	}
 	if (!gui_card_available() || !storage_sd_writable()) {
-		filetree_set_busy(false);
+		filetree_release();
 		if (gui_card_available()) {
 			toast_error("card_write_failed");
 		} else {
@@ -167,7 +169,7 @@ static void work_start(job_kind_t kind) {
 		return;
 	}
 	if (!job_start(kind)) {
-		filetree_set_busy(false);
+		filetree_release();
 		toast_error("backup_failed");
 		return;
 	}

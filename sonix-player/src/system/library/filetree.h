@@ -36,7 +36,10 @@ bool filetree_remove(const char *path);
 // Whether a job of the file manager's is running, from any thread. Meanwhile the
 // card is not handed to a computer, which would then write to it together with
 // the job, and the player neither sleeps nor switches itself off.
-void filetree_set_busy(bool on);
+//
+// One job at a time: whoever claims it first. False when another has it.
+bool filetree_claim(void);
+void filetree_release(void);
 bool filetree_busy(void);
 
 #endif /* FILETREE_H */

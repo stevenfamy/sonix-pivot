@@ -21,6 +21,7 @@
 #include "src/system/device/system.h"
 #include "src/system/device/usb.h"
 #include "src/system/net/webcgi.h"
+#include "src/system/net/webmove.h"
 #include "src/system/net/webpage.h"
 #include "src/system/net/wifi.h"
 #include "src/system/core/config.h"
@@ -68,7 +69,7 @@
 
 // Where the CGI programs look for the card. Not a choice: it is compiled into
 // all six of them, along with sd_1 and the two udisk names.
-#define CGI_CARD_ROOT "/data/mnt/sd_0"
+#define CGI_CARD_ROOT WEBCGI_CARD
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static bool g_enabled;
@@ -612,6 +613,7 @@ static const char *prepare_web_root(void) {
 			install_page(WEB_SRC);
 			link_fonts(WEB_SRC);
 			link_self_as_cgi(WEB_SRC, "sonix-list");
+			link_self_as_cgi(WEB_SRC, "sonix-move");
 			open_up_web_root(WEB_SRC);
 			return WEB_SRC;
 		}
@@ -620,6 +622,7 @@ static const char *prepare_web_root(void) {
 	install_page(WEB_DIR);
 	link_fonts(WEB_DIR);
 	link_self_as_cgi(WEB_DIR, "sonix-list");
+	link_self_as_cgi(WEB_DIR, "sonix-move");
 	open_up_web_root(WEB_DIR);
 	return WEB_DIR;
 }
@@ -627,7 +630,8 @@ static const char *prepare_web_root(void) {
 // The document root while a code is asked for. NULL when it cannot be made: then
 // nothing is served, rather than something that lets everyone in.
 static const char *prepare_code_root(void) {
-	static const char *const names[] = {"sonix-list", "sonix-code", "list", "upload", "download", "create", "move", "delete"};
+	static const char *const names[] = {"sonix-list", "sonix-code", "sonix-move", "list",  "upload",
+										"download",	  "create",		"move",		  "delete"};
 
 	mkdir(WEB_CODE_DIR, 0755);
 	bool ok = install_page(WEB_CODE_DIR);
@@ -662,7 +666,7 @@ static bool write_config(const char *web_root, int port, const char *conf_path, 
 	fprintf(f, "port=%d\n", port);
 	fprintf(f, "pidfile=%s\n", pidfile);
 	fprintf(f, "logfile=/dev/null\n");
-	fprintf(f, "cgipat=**.cgi|list|upload|download|create|move|delete|sonix-list|sonix-code\n");
+	fprintf(f, "cgipat=**.cgi|list|upload|download|create|move|delete|sonix-list|sonix-code|sonix-move\n");
 
 	// Nothing served here may be cached without asking first.
 	//
@@ -760,6 +764,7 @@ static bool start_server(void) {
 	}
 
 	bind_card();
+	webmove_start();
 
 	if (process_running("thttpd")) {
 		return true; // already up; nothing to do

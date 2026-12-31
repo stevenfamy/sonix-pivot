@@ -354,15 +354,16 @@ static lv_timer_t *op_timer; // there for as long as a job runs
 
 #define OP_POLL_MS 200
 
+static const char *const FAILED[] = {"files_could_not_move_it", "files_could_not_copy_it",
+									 "files_could_not_delete_it", "files_could_not_rename_it"};
+
 static void op_finished(bool ok) {
 	gui_modal_hide();
 	static const char *const DONE[] = {"files_moved", "files_copied", "files_deleted", NULL};
-	static const char *const FAILED[] = {"files_could_not_move_it", "files_could_not_copy_it",
-										 "files_could_not_delete_it", "files_could_not_rename_it"};
 	if (job.op == OP_MOVE || job.op == OP_RENAME) {
 		pathmove_settle(); // the song that plays and the queue go along
 	}
-	filetree_set_busy(false);
+	filetree_release();
 	if (ok) {
 		// A new name is there to be read.
 		if (DONE[job.op]) {
@@ -453,10 +454,13 @@ static void op_start(op_t op, const char *source, const char *target) {
 		return;
 	}
 
-	// In this order: see storage_export().
-	filetree_set_busy(true);
+	// In this order: see storage_export(). The transfer page may be renaming.
+	if (!filetree_claim()) {
+		gui_notify_popup(FAILED[op]);
+		return;
+	}
 	if (!gui_card_available()) {
-		filetree_set_busy(false);
+		filetree_release();
 		gui_notify_no_card();
 		return;
 	}

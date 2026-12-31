@@ -296,25 +296,6 @@ static bool listed(const char *path) {
 	return found;
 }
 
-// Whether a path is one of something on the card, spelled out: under the root
-// and not the root, with no "", "." or ".." on the way.
-static bool under_root(const char *path, const char *root) {
-	size_t n = strlen(root);
-	if (path[0] != '/' || strncmp(path, root, n) != 0 || path[n] != '/') {
-		return false;
-	}
-	for (const char *name = path + 1;; name++) {
-		size_t length = strcspn(name, "/");
-		if (length == 0 || (length <= 2 && strncmp(name, "..", length) == 0)) {
-			return false;
-		}
-		name += length;
-		if (!*name) {
-			return true;
-		}
-	}
-}
-
 void pathmove_finish(void) {
 	char from[FILETREE_PATH_MAX], to[FILETREE_PATH_MAX];
 	const char *root = library_card_root();
@@ -323,7 +304,7 @@ void pathmove_finish(void) {
 	}
 	for (long long id = 0; (id = library_move_noted(id, from, to, sizeof(from))) != 0;) {
 		// The database came with the card, and whoever wrote it.
-		if (!under_root(from, root) || !under_root(to, root)) {
+		if (!path_spelled_out(from, root) || !path_spelled_out(to, root)) {
 			fprintf(stderr, "files: a noted move is not of this card\n");
 			library_move_settled(id);
 			continue;

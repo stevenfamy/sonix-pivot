@@ -38,6 +38,25 @@ void pathmove_settle(void);
 // taken from them.
 void pathmove_finish(void);
 
+// Whether a path is one of something on the card, spelled out: under the root
+// and not the root, with no "", "." or ".." on the way.
+static inline bool path_spelled_out(const char *path, const char *root) {
+	size_t n = strlen(root);
+	if (path[0] != '/' || strncmp(path, root, n) != 0 || path[n] != '/') {
+		return false;
+	}
+	for (const char *name = path + 1;; name++) {
+		size_t length = strcspn(name, "/");
+		if (length == 0 || (length <= 2 && strncmp(name, "..", length) == 0)) {
+			return false;
+		}
+		name += length;
+		if (!*name) {
+			return true;
+		}
+	}
+}
+
 // Whether the two are one name on the card.
 bool pathmove_same_name(const char *a, const char *b);
 

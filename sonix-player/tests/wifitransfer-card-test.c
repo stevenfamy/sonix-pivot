@@ -20,6 +20,7 @@ bool usb_storage_active(void) { return with_computer; }
 const char *storage_sd_root(void) { return CARD; }
 const char *tr(const char *key) { return key; }
 void logging_child_stdio(void) {}
+void webmove_start(void) {}
 const char *lang_current(void) { return "English"; }
 bool config_get_bool(const char *section, const char *key, bool fallback) { return section && key && fallback; }
 void config_set_bool(const char *section, const char *key, bool value) { (void)section, (void)key, (void)value; }
