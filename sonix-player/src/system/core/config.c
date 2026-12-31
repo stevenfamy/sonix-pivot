@@ -187,12 +187,19 @@ static void set_locked(config_store_t *store, const char *section, const char *k
 		return;
 	}
 
-	if (store->count >= store->capacity) {
+	// Full: in the place of one emptied, which is what a bookmark taken away
+	// leaves.
+	for (int i = 0; store->count >= store->capacity && i < store->count && !entry; i++) {
+		entry = store->entries[i].value[0] ? NULL : &store->entries[i];
+	}
+	if (!entry && store->count >= store->capacity) {
 		fprintf(stderr, "%s: no room for %s/%s\n", store->name, section, key);
 		return;
 	}
 
-	entry = &store->entries[store->count++];
+	if (!entry) {
+		entry = &store->entries[store->count++];
+	}
 	snprintf(entry->section, sizeof(entry->section), "%s", section);
 	snprintf(entry->key, sizeof(entry->key), "%s", key);
 	snprintf(entry->value, sizeof(entry->value), "%s", value);

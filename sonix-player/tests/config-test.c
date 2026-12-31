@@ -76,5 +76,19 @@ int main(int argc, char **argv) {
 		snprintf(key, sizeof(key), "thread%d", i);
 		assert(config_get_int("threads", key, 0) == ROUNDS);
 	}
+
+	// A full table takes a new key in the place of one emptied, as a bookmark
+	// taken away leaves it.
+	for (int i = 0; i < EBOOK_MAX_ENTRIES; i++) {
+		char key[16];
+		snprintf(key, sizeof(key), "book%d", i);
+		config_store_set(config_ebook_store(), "ebook", key, "1");
+	}
+	config_store_set(config_ebook_store(), "ebook", "new", "7");
+	assert(!config_store_get(config_ebook_store(), "ebook", "new", NULL));
+	config_store_set(config_ebook_store(), "ebook", "book5", "");
+	config_store_set(config_ebook_store(), "ebook", "new", "7");
+	assert(strcmp(config_store_get(config_ebook_store(), "ebook", "new", ""), "7") == 0);
+	assert(!config_store_get(config_ebook_store(), "ebook", "book5", NULL));
 	puts("config: ok");
 }
