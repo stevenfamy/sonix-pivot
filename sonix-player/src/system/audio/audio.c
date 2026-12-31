@@ -423,16 +423,6 @@ static bool output_is_bluetooth(void) {
 	return strncmp(device, "bluealsa", 8) == 0;
 }
 
-// ...and over Bluetooth the wait is zero.
-//
-// bluealsa's PCM is not a sound card. The A2DP transport is acquired when the
-// stream starts and released the moment it is dropped, and snd_pcm_prepare()
-// does not take it back: writes after an unpause are accepted by the plugin and
-// go nowhere.
-//
-// So on Bluetooth the pause hands the device back immediately and the unpause
-// opens a fresh stream, which is the same path a track change takes. Nothing is
-// lost by it: there is no DAC to keep warm at that end of the link.
 // True when it goes to this device's own DAC: not over Bluetooth, and not out of
 // the USB-C port.
 static bool output_is_dac(void) {
@@ -444,6 +434,16 @@ static bool output_is_dac(void) {
 // Puts the DAC into DSD mode; see below, beside the external sources.
 static bool dop_begin(void);
 
+// ...and over Bluetooth the wait is zero.
+//
+// bluealsa's PCM is not a sound card. The A2DP transport is acquired when the
+// stream starts and released the moment it is dropped, and snd_pcm_prepare()
+// does not take it back: writes after an unpause are accepted by the plugin and
+// go nowhere.
+//
+// So on Bluetooth the pause hands the device back immediately and the unpause
+// opens a fresh stream, which is the same path a track change takes. Nothing is
+// lost by it: there is no DAC to keep warm at that end of the link.
 static long paused_device_close_ms(void) { return output_is_bluetooth() ? 0 : PAUSED_DEVICE_CLOSE_MS; }
 
 // Set while the metronome waits for the output that a paused track still holds
