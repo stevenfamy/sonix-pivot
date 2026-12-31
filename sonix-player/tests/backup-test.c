@@ -363,6 +363,15 @@ static void odd_backups(void) {
 	refused("a newer format", BACKUP_NEWER, now);
 	free(now);
 
+	// A link on the card in the place of a folder or of the file written beside.
+	run("mkdir -p '%s/elsewhere'; rm -rf '%s/.local/eq'; ln -s '%s/elsewhere' '%s/.local/eq'", player, card, player, card);
+	now = state();
+	refused("a folder that is a link", BACKUP_FAILED, now);
+	free(now);
+	run("rm '%s/.local/eq'; mkdir '%s/.local/eq'; ln -s '%s/elsewhere/x' '%s/.local/eq/Mine.ini.tmp'", card, card, player, card);
+	assert(backup_restore(card) == BACKUP_OK);
+	run("grep -q t0=15 '%s/.local/eq/Mine.ini' && test -z \"$(ls -A '%s/elsewhere')\"", card, player);
+
 	// What a newer player added is left out and the rest is taken; names that
 	// lead anywhere else do nothing; a view is not a table.
 	in_backup("CREATE TABLE NEWS(x TEXT); INSERT INTO NEWS VALUES('n');"

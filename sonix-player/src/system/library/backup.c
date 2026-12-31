@@ -2,6 +2,7 @@
 
 #include "src/system/core/config.h"
 #include "src/system/core/sha256.h"
+#include "src/system/core/utils.h"
 #include "src/system/db/sqlite3.h"
 #include "src/system/library/filetree.h"
 
@@ -455,9 +456,23 @@ static bool small_file_write(const char *path, const char *body) {
 	snprintf(dir, sizeof(dir), "%s", path);
 	*strrchr(dir, '/') = '\0';
 	mkdir(dir, 0777);
-	FILE *f = fopen(path, "w");
+	FILE *f = file_create_new(path);
 	bool ok = f && fputs(body, f) >= 0 && fflush(f) == 0 && fsync(fileno(f)) == 0;
 	return f && fclose(f) == 0 && ok;
+}
+
+// Whether a folder of the player's on the card is one, or not there yet: a link
+// in its place would lead a restore elsewhere.
+static bool card_folders_real(const char *card) {
+	char path[PATH_LEN];
+	struct stat st;
+	snprintf(path, sizeof(path), "%s/.local", card);
+	bool real = lstat(path, &st) != 0 || S_ISDIR(st.st_mode);
+	for (size_t i = 0; i < COUNT(PRESETS); i++) {
+		snprintf(path, sizeof(path), "%s/%s", card, PRESETS[i].folder);
+		real = real && (lstat(path, &st) != 0 || S_ISDIR(st.st_mode));
+	}
+	return real;
 }
 
 typedef enum { SMALL_WRITE, SMALL_TAKE, SMALL_DROP } small_step_t;
@@ -948,6 +963,12 @@ backup_result_t backup_restore(const char *card) {
 	sqlite3 *from = NULL;
 	if (list.parts[FILE_DATA].sum[0] && !(from = data_open(folder))) {
 		return BACKUP_DAMAGED;
+	}
+
+	if (!card_folders_real(card)) {
+		fprintf(stderr, "backup: a folder of the player's on the card is a link\n");
+		sqlite3_close(from);
+		return BACKUP_FAILED;
 	}
 
 	settings_t settings[] = {
