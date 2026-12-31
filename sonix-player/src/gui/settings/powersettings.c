@@ -185,7 +185,6 @@ static void charge_changed_cb(lv_event_t *e) {
 	(void)e;
 	int index = (int)lv_slider_get_value(charge_slider);
 	config_set_int("power", "charge_limit", CHARGE_LIMIT_MIN + (index * CHARGE_LIMIT_STEP));
-	config_save();
 	powersettings_apply();
 	refresh_labels();
 }
@@ -210,7 +209,6 @@ static void auto_off_changed_cb(lv_event_t *e) {
 	(void)e;
 	int index = (int)lv_slider_get_value(auto_off_slider);
 	config_set_int("power", "auto_off_minutes", AUTO_OFF[index].minutes);
-	config_save();
 	powersettings_apply();
 	refresh_labels();
 }
@@ -254,7 +252,6 @@ static void standby_after_changed_cb(lv_event_t *e) {
 	(void)e;
 	int index = (int)lv_slider_get_value(standby_slider);
 	config_set_int("power", "standby_mem_seconds", STANDBY_AFTER[index].seconds);
-	config_save();
 	powersettings_apply();
 	refresh_labels();
 }

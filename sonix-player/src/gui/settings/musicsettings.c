@@ -278,7 +278,6 @@ static void fade_slider_cb(lv_event_t *e) {
 	(void)e;
 	int seconds = FADE_MIN_SECONDS + (int)lv_slider_get_value(fade_slider);
 	config_set_int("audio", "fade_seconds", seconds);
-	config_save();
 	fade_apply_setting();
 	lv_label_set_text_fmt(fade_value, "%d s", seconds);
 }
