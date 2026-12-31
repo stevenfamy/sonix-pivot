@@ -133,29 +133,19 @@ bool device_state_play_queue_index(int index);
 // if playback should stop (end of folder in normal mode / empty queue).
 bool device_state_advance_auto(char *out_path, size_t out_size);
 
-// Whether consecutive album playback -- one record rolling into the next -- is
-// switched on, and the setting behind it.
-bool device_state_album_chaining(void);
-void device_state_set_album_chaining(bool on);
+// The song loaded, as the one a queue may go on from as a mix (mix.c). False for
+// what is no music of the player's own: a book, an episode, a station, a song a
+// phone sent.
+bool device_state_mix_song(library_mix_t *out);
 
 // Starts one record of the album list `filter`/`value` (LIBRARY_LIST_ALBUMS:
 // every record, one artist's, one genre's, one year's) picked at random, its
-// tracks in their order. With "play albums back to back" on, the record that
+// tracks in their order. With the next album set for the end of the queue
+// (playlist_queue_end()), the record that
 // follows it is another of the same list at random, and so on, for as long as
 // the queue is one of those records. The playback mode is left as it is. False
 // when the list has no record that would play.
 bool device_state_play_random_album(library_filter_t filter, const char *value);
-
-// And the same for folders: when a folder queue runs out, playback carries on
-// into the next folder on the card instead of stopping. The order is the walk
-// playlist_next_folder() describes -- an artist's albums, then that artist's
-// loose singles, then the next artist -- and it comes round to the beginning
-// rather than ending at the last folder.
-//
-// Only ever a folder queue. Starting a library list or a playlist and walking
-// off the end of it into the directory tree would be a surprise.
-bool device_state_folder_chaining(void);
-void device_state_set_folder_chaining(bool on);
 
 // User-initiated skip to the next/previous track in the folder queue. Start
 // the new track and return true (optionally copying its path into out_path);

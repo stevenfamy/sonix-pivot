@@ -173,7 +173,7 @@ static char persisted_album[256];
 // two do not happen together: the queue is written the moment it is built, and
 // the page says which record it is straight afterwards -- so a boot in the
 // middle of the first track came back without it, which is exactly the case
-// "play albums back to back" is for.
+// QUEUE_END_NEXT is for.
 static void persist_album(void) {
 	if (strcmp(persisted_album, queue_album) == 0) {
 		return;
@@ -839,6 +839,22 @@ void playlist_set_enqueue_at_end(bool at_end) {
 	config_save();
 }
 
+queue_end_t playlist_queue_end(void) {
+	long end = config_get_int("player", "queue_end", -1);
+	if (end < 0 || end >= QUEUE_END_COUNT) {
+		// The two switches this took the place of, read once.
+		bool chained = config_get_int("player", "album_chaining", 0) || config_get_int("player", "folder_chaining", 0);
+		end = chained ? QUEUE_END_NEXT : QUEUE_END_STOP;
+		playlist_set_queue_end((queue_end_t)end);
+	}
+	return (queue_end_t)end;
+}
+
+void playlist_set_queue_end(queue_end_t end) {
+	config_set_int("player", "queue_end", end);
+	config_save();
+}
+
 bool playlist_enqueue(const char *path) {
 	if (!playlist_enqueue_at_end()) {
 		return playlist_insert_next(path);
@@ -1040,6 +1056,36 @@ bool playlist_move(int from, int to) {
 	custom_queue = true;
 	revision++;
 	return true;
+}
+
+#define MIX_KEEPS 50 // the queue may be the whole library
+
+bool playlist_become_mix(const library_mix_t *mix) {
+	refresh_stale_source();
+	if (entry_count == 0 || !playlist_at_end()) {
+		return false;
+	}
+	char *kept[MIX_KEEPS], path[512];
+	int count = 0;
+	bool whole = false; // the last of them is the one playing
+	for (size_t i = entry_count > MIX_KEEPS ? entry_count - MIX_KEEPS : 0; i < entry_count; i++) {
+		whole = playlist_path_at((int)i, path, sizeof(path)) && (kept[count] = strdup(path)) != NULL;
+		count += whole;
+	}
+	if (whole) {
+		playlist_clear();
+		for (int i = 0; i < count; i++) {
+			push_path(kept[i]);
+		}
+		custom_queue = true;
+		// In the order they were played, shuffled or not.
+		order_identity(entry_count - 1);
+		playlist_set_mix(mix);
+	}
+	for (int i = 0; i < count; i++) {
+		free(kept[i]);
+	}
+	return whole;
 }
 
 bool playlist_is_custom(void) { return custom_queue; }
@@ -1482,7 +1528,7 @@ playback_mode_t playlist_cycle_mode(void) {
 // ---------------------------------------------------------------------------
 // Walking the card, folder after folder
 //
-// What "play by folder" needs when a folder's tracks run out: the folder that
+// What QUEUE_END_NEXT needs when a folder's tracks run out: the folder that
 // comes next. The order is a depth-first walk in which a folder's own files
 // come AFTER its subfolders, because that is what makes the common layout read
 // the way people expect it to:

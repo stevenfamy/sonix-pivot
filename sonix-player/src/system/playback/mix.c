@@ -49,20 +49,33 @@ static void *reader(void *arg) {
 static unsigned asked_revision;
 static int asked_index = -1;
 
-static bool wanted(void) {
+// The mix the queue is, or the one it goes on as from its last song. False when
+// neither, and while something repeats.
+static bool goes_on_as(library_mix_t *out) {
 	playback_mode_t mode = playlist_get_mode();
-	return playlist_mix() && (playlist_revision() != asked_revision || playlist_current_index() != asked_index) && (mode == PLAYBACK_MODE_NORMAL || mode == PLAYBACK_MODE_SHUFFLE) &&
-		   playlist_count() - 1 - playlist_current_index() < MIX_LEFT;
+	if (mode != PLAYBACK_MODE_NORMAL && mode != PLAYBACK_MODE_SHUFFLE) {
+		return false;
+	}
+	if (playlist_mix()) {
+		*out = *playlist_mix();
+		return true;
+	}
+	return playlist_at_end() && playlist_queue_end() == QUEUE_END_SIMILAR && device_state_mix_song(out);
 }
 
-static bool ask(void) {
+static bool wanted(library_mix_t *out) {
+	return (playlist_revision() != asked_revision || playlist_current_index() != asked_index) &&
+		   playlist_count() - 1 - playlist_current_index() < MIX_LEFT && goes_on_as(out);
+}
+
+static bool ask(const library_mix_t *mix) {
 	read_for = calloc(1, sizeof(*read_for));
 	if (!read_for) {
 		return false;
 	}
 	asked_revision = playlist_revision();
 	asked_index = playlist_current_index();
-	read_for->mix = *playlist_mix();
+	read_for->mix = *mix;
 	atomic_store(&ready, false);
 	if (pthread_create(&thread, NULL, reader, NULL) != 0) {
 		free(read_for);
@@ -136,10 +149,25 @@ static int add_songs(void) {
 	return added;
 }
 
+// Whether there is a song to go on with but the one it starts from.
+static bool found_others(void) {
+	for (int i = 0; i < read_for->count; i++) {
+		if (strcasecmp(read_for->songs[i].path, read_for->mix.value) != 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
 static bool take(void) {
 	pthread_join(thread, NULL);
-	const library_mix_t *mix = playlist_mix();
-	bool came = mix && !memcmp(mix, &read_for->mix, sizeof(*mix)) && add_songs() > 0;
+	library_mix_t mix;
+	bool came = false;
+	if (!goes_on_as(&mix) || memcmp(&mix, &read_for->mix, sizeof(mix)) != 0) {
+		asked_index = -1; // not what it was read for: to be asked again
+	} else if (playlist_mix() || (found_others() && playlist_become_mix(&mix))) {
+		came = add_songs() > 0;
+	}
 	if (came) {
 		device_state_queue_changed();
 	}
@@ -148,24 +176,26 @@ static bool take(void) {
 	return came;
 }
 
-bool mix_poll(void) {
+bool mix_poll(bool playing) {
 	if (read_for) {
 		return atomic_load(&ready) && take();
 	}
-	if (wanted()) {
-		ask();
+	library_mix_t mix;
+	if ((playing || playlist_mix()) && wanted(&mix)) {
+		ask(&mix);
 	}
 	return false;
 }
 
 void mix_fill_now(void) {
-	if (!playlist_mix() || !playlist_at_end()) {
+	library_mix_t mix;
+	if (!playlist_at_end() || !goes_on_as(&mix)) {
 		return;
 	}
 	if (read_for) {
 		take(); // perhaps of the mix before this one
 	}
-	if (wanted() && ask()) {
+	if (wanted(&mix) && ask(&mix)) {
 		take();
 	}
 }
@@ -187,6 +217,6 @@ bool mix_start(library_filter_t filter, const char *value, const char *name, boo
 	}
 	playlist_set_mix(&mix);
 	device_state_queue_changed();
-	mix_poll();
+	mix_poll(true);
 	return true;
 }

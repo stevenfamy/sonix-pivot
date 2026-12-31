@@ -150,7 +150,6 @@ static void nos_toggle_cb(lv_event_t *e) {
 // High gain: the 6 dB gain step, done as the stock player does it -- a shift
 // of the whole volume scale on the DAC's attenuation register.
 static lv_obj_t *gain_switch;
-static lv_obj_t *album_chain_switch;
 
 static void gain_toggle_cb(lv_event_t *e) {
 	(void)e;
@@ -1051,10 +1050,6 @@ static void scan_row_cb(lv_event_t *e) {
 	libraryscan_choose_folders();
 }
 
-static void album_chain_cb(lv_event_t *e) {
-	device_state_set_album_chaining(lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
-}
-
 // ---------------------------------------------------------------------------
 // Playback options
 //
@@ -1064,7 +1059,6 @@ static void album_chain_cb(lv_event_t *e) {
 // the music page among the DAC's own settings: nothing here touches the sound.
 // ---------------------------------------------------------------------------
 
-static lv_obj_t *folder_chain_switch;
 static lv_obj_t *scan_screen;
 static lv_obj_t *keep_articles_switch;
 static lv_obj_t *detect_changes_switch;
@@ -1075,10 +1069,6 @@ static lv_obj_t *album_view_switch;
 static lv_obj_t *quality_badges_switch;
 static lv_obj_t *play_counts_switch;
 static lv_obj_t *go_to_current_switch;
-
-static void folder_chain_cb(lv_event_t *e) {
-	device_state_set_folder_chaining(lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
-}
 
 // The dim paragraph under a toggle that needs one.
 static lv_obj_t *option_note(lv_obj_t *parent, const char *text) {
@@ -1601,6 +1591,47 @@ static void queue_add_pick_cb(lv_event_t *e) {
 	queue_add_refresh();
 }
 
+// What follows the last song of the queue: three choices, each with a line about
+// it, the present one in the accent colour.
+static lv_obj_t *queue_end_screen;
+static lv_obj_t *queue_end_value;
+static lv_obj_t *queue_end_rows[QUEUE_END_COUNT];
+
+static const char *const QUEUE_END_NAMES[QUEUE_END_COUNT][2] = {
+	[QUEUE_END_STOP] = {"musicsettings_queue_end_stop", "musicsettings_queue_end_stop_note"},
+	[QUEUE_END_NEXT] = {"musicsettings_queue_end_next", "musicsettings_queue_end_next_note"},
+	[QUEUE_END_SIMILAR] = {"musicsettings_queue_end_similar", "musicsettings_queue_end_similar_note"},
+};
+
+static void queue_end_refresh(void) {
+	queue_end_t end = playlist_queue_end();
+	for (int i = 0; i < QUEUE_END_COUNT; i++) {
+		lv_obj_t *name = settingsrow_name_label(queue_end_rows[i]);
+		lv_obj_remove_style(name, &theme_style_accent_text, 0);
+		if (i == (int)end) {
+			lv_obj_add_style(name, &theme_style_accent_text, 0);
+		}
+	}
+	settingsrow_set_name(queue_end_value, QUEUE_END_NAMES[end][0]);
+}
+
+static void queue_end_pick_cb(lv_event_t *e) {
+	playlist_set_queue_end((queue_end_t)(intptr_t)lv_event_get_user_data(e));
+	queue_end_refresh();
+}
+
+static void build_queue_end_page(gui_config_t *cfg) {
+	queue_end_screen = lv_obj_create(NULL);
+	lv_obj_t *container = settingsrow_page(queue_end_screen, cfg, "musicsettings_queue_end");
+	settingsrow_title_corner_slots(settingsrow_page_title(queue_end_screen), cfg, 0);
+	for (int i = 0; i < QUEUE_END_COUNT; i++) {
+		queue_end_rows[i] =
+			settingsrow_action(container, QUEUE_END_NAMES[i][0], queue_end_pick_cb, (void *)(intptr_t)i);
+		settingsrow_line(queue_end_rows[i], QUEUE_END_NAMES[i][1]);
+	}
+	switcher_attach_back_gesture(queue_end_screen);
+}
+
 static void build_playback_page(gui_config_t *cfg) {
 	playback_screen = lv_obj_create(NULL);
 	lv_obj_t *container = settingsrow_page(playback_screen, cfg, "musicsettings_playback_queue");
@@ -1637,23 +1668,9 @@ static void build_playback_page(gui_config_t *cfg) {
 	// is the one under it.
 	lv_obj_add_event_cb(playback_screen, playback_loaded_cb, LV_EVENT_REFRESH, NULL);
 
-	// One record into the next, instead of the queue simply running out.
-	settingsrow_toggle(container, "musicsettings_play_albums_back_to_back", &album_chain_switch, album_chain_cb);
-	// What "back to back" means here, since the answer is not obvious: the next
-	// record is the next one in the album list, and the repeat setting does not
-	// get to send the same one round again.
-	option_note(container, "musicsettings_album_chaining_note");
-	if (device_state_album_chaining()) {
-		lv_obj_add_state(album_chain_switch, LV_STATE_CHECKED);
-	}
-
-	// The same for a folder started from the browser. The order it walks in is
-	// worth spelling out, because it is chosen and not obvious.
-	settingsrow_toggle(container, "musicsettings_play_by_folder", &folder_chain_switch, folder_chain_cb);
-	option_note(container, "musicsettings_folder_chaining_note");
-	if (device_state_folder_chaining()) {
-		lv_obj_add_state(folder_chain_switch, LV_STATE_CHECKED);
-	}
+	build_queue_end_page(cfg);
+	settingsrow_add(container, "musicsettings_queue_end", &queue_end_value, switch_screen_cb, queue_end_screen);
+	queue_end_refresh();
 
 	// What survives the power switch: the loaded track and the volume level.
 	settingsrow_toggle(container, "musicsettings_remember_track", &remember_track_switch, remember_track_cb);

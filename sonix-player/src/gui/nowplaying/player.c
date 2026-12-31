@@ -3557,7 +3557,7 @@ static void update_progress(void) {
 	if (state.status == AUDIO_STATUS_PLAYING && !state.live) {
 		device_state_read_ahead(state.progress_current_secs, state.progress_total_secs);
 	}
-	if (!trackmenu_queue_busy() && mix_poll()) {
+	if (!trackmenu_queue_busy() && mix_poll(state.status == AUDIO_STATUS_PLAYING && !state.live)) {
 		trackmenu_notify_now_playing();
 	}
 	lyrics_request(&state);

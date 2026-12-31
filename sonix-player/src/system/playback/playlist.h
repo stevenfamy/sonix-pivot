@@ -67,6 +67,16 @@ bool playlist_enqueue(const char *path);
 bool playlist_enqueue_at_end(void);
 void playlist_set_enqueue_at_end(bool at_end);
 
+// What follows the last song of a queue, by the user's setting ([player] queue_end).
+typedef enum {
+	QUEUE_END_STOP,
+	QUEUE_END_NEXT,	   // the next album, or folder (device_state.c)
+	QUEUE_END_SIMILAR, // a mix from that song (mix.c)
+	QUEUE_END_COUNT,
+} queue_end_t;
+queue_end_t playlist_queue_end(void);
+void playlist_set_queue_end(queue_end_t end);
+
 // The same, but at a slot chosen by the caller rather than after the current
 // track. For putting a saved queue back exactly as it was left.
 //
@@ -123,8 +133,8 @@ void cue_claims_free(cue_claims_t *claims);
 void playlist_set_card_root(const char *root);
 const char *playlist_card_root(void);
 
-// The folder that follows `folder` when a folder queue runs out, for the "play
-// by folder" option. The walk is depth-first with a folder's own files coming
+// The folder that follows `folder` when a folder queue runs out, for
+// QUEUE_END_NEXT. The walk is depth-first with a folder's own files coming
 // AFTER its subfolders, so an artist's albums are followed by that artist's
 // loose singles and only then by the next artist; past the last folder it comes
 // round to the first. Only folders that hold at least one playable track are
@@ -159,6 +169,11 @@ const char *playlist_album(void);
 // step back from the first song of a mix stays on it.
 void playlist_set_mix(const library_mix_t *mix);
 const library_mix_t *playlist_mix(void);
+
+// The queue goes on as a mix, whatever it was, from the song at its end. What was
+// played stays behind it, up to fifty songs. False, and nothing has changed, when
+// that song is not the one playing or there is no memory.
+bool playlist_become_mix(const library_mix_t *mix);
 
 // Called by the boot restore once the label has been put back, so that putting
 // it back is not itself written down again.

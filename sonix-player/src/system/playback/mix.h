@@ -18,8 +18,10 @@
 bool mix_start(library_filter_t filter, const char *value, const char *name, bool playing);
 
 // Keeps songs ahead of the one that plays. From the player's poll. True when
-// some have just come.
-bool mix_poll(void);
+// some have just come. With "similar songs" for the end of the queue
+// (playlist_queue_end()), any queue becomes a mix while its last song is
+// `playing`, from that song, once there are songs for it.
+bool mix_poll(bool playing);
 
 // At the end of the queue already: waits for the songs instead.
 void mix_fill_now(void);

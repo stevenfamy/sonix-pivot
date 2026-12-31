@@ -2208,7 +2208,7 @@ int main(int argc, char **argv) {
 	// User playlists: plain .m3u files in <card>/Playlist.
 	playlists_init(gui_cfg.sd_root_path);
 
-	// And the tree "play by folder" is allowed to walk: the same card, so the
+	// And the tree a folder queue may go on in: the same card, so the
 	// walk cannot wander off it.
 	playlist_set_card_root(gui_cfg.sd_root_path);
 

@@ -955,7 +955,7 @@ static void root_button_cb(lv_event_t *e) {
 //
 // Deliberately not device_state_play_list() with the folder's files, which is
 // how the library lists do it: that builds a custom queue, and a custom queue
-// is exactly what turns "Play by folder" off -- chain_beside() in device_state
+// is exactly what the next folder does not follow -- chain_beside() in device_state
 // refuses to walk on to the next folder when the queue was handed to it. So
 // this goes the same way a tapped file goes, through the folder queue, and only
 // changes two things about it: the mode is set to shuffle first, so the queue

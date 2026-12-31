@@ -3542,7 +3542,7 @@ static void play_menu_clicked_cb(lv_event_t *e) {
 	// and only with the option that plays one record after another: without it
 	// the choice would be one record at random and then silence.
 	bool random_albums = p->kind == LIBRARY_LIST_ALBUMS && !p->from_paths && p->count >= 2 &&
-						 device_state_album_chaining();
+						 playlist_queue_end() == QUEUE_END_NEXT;
 	lv_obj_set_hidden(p->play_menu_random_album, !random_albums);
 	lv_obj_set_hidden(p->play_menu_mix, !panel_of_artist(p));
 	lv_obj_set_hidden(p->play_menu_pin, !panel_of_artist(p));

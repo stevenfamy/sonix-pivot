@@ -684,7 +684,7 @@ void device_state_restore_file(const char *filepath, double position) {
 
 // The record the restored queue is, put back where playlist_clear() wiped it.
 // Both restores go through here: without it the queue comes back and the label
-// does not, and "play albums back to back" stays dead until a record is started
+// does not, and QUEUE_END_NEXT does nothing until a record is started
 // by hand.
 static void restore_queue_album(void) {
 	char album[256];
@@ -985,7 +985,7 @@ bool device_state_play_queue_index(int index) {
 // ---------------------------------------------------------------------------
 // Consecutive album playback
 //
-// Normally a queue that runs out simply stops. With this on, the next album
+// Normally a queue that runs out simply stops. With QUEUE_END_NEXT the next album
 // starts instead: the next one alphabetically, wrapping round at Z, which is
 // the order the albums page lists them in, so what follows is where the finger
 // would have gone anyway.
@@ -994,18 +994,17 @@ bool device_state_play_queue_index(int index) {
 // queue or a hand-made list running out is not a record ending.
 // ---------------------------------------------------------------------------
 
-bool device_state_album_chaining(void) { return config_get_int("player", "album_chaining", 0) != 0; }
-
-void device_state_set_album_chaining(bool on) {
-	config_set_int("player", "album_chaining", on ? 1 : 0);
-	config_save();
-}
-
-bool device_state_folder_chaining(void) { return config_get_int("player", "folder_chaining", 0) != 0; }
-
-void device_state_set_folder_chaining(bool on) {
-	config_set_int("player", "folder_chaining", on ? 1 : 0);
-	config_save();
+bool device_state_mix_song(library_mix_t *out) {
+	char queued[512];
+	if (!current_metadata_file[0] || radio_is_active() || audiobook_is_playing() ||
+		podcastcache_is_episode(current_metadata_file) || dlna_owns_path(current_metadata_file) ||
+		!playlist_current_path(queued, sizeof(queued)) || strcmp(queued, current_metadata_file) != 0) {
+		return false;
+	}
+	*out = (library_mix_t){.filter = LIBRARY_FILTER_NONE};
+	snprintf(out->value, sizeof(out->value), "%s", current_metadata_file);
+	snprintf(out->name, sizeof(out->name), "%s", current_metadata.title);
+	return true;
 }
 
 // One pass over the records, keeping both neighbours of the current one. It
@@ -1111,7 +1110,7 @@ static bool start_album(const char *wanted, bool forward) {
 // Records in random order
 //
 // "Play albums in random order" starts one record of a list of records picked
-// at random, its tracks in their order, and when "play albums back to back"
+// at random, its tracks in their order, and when QUEUE_END_NEXT
 // takes over at its end, the next record is another one of the same list
 // picked at random rather than the one after it by name. Back from the first
 // track goes to the record played before, while there is one.
@@ -1326,9 +1325,9 @@ static bool play_folder_beside(const char *file, bool forward) {
 	return true;
 }
 
-// Either option, whichever applies: the record beside this one if the queue is
-// a record and records are chained, otherwise the folder beside it if the queue
-// is a folder and folders are chained. The one place both rules live, so that
+// With QUEUE_END_NEXT, whichever applies: the record beside this one if the queue
+// is a record, otherwise the folder beside it if the queue is a folder. A library
+// list or a playlist has neither. The one place both rules live, so that
 // the prev and next keys and a track running out all take the same step.
 //
 // Says nothing about WHEN to take it: the caller decides that, and the two
@@ -1336,19 +1335,18 @@ static bool play_folder_beside(const char *file, bool forward) {
 // instruction to stay put; a key pressed on purpose is not the end of a queue
 // and does not.
 static bool chain_beside(bool forward) {
+	if (playlist_queue_end() != QUEUE_END_NEXT) {
+		return false;
+	}
 	const char *album = playlist_album();
-	if (album && album[0] && device_state_album_chaining()) {
+	if (album && album[0]) {
 		char held[256];
 		snprintf(held, sizeof(held), "%s", album); // the queue is about to be replaced
 		if (random_albums_beside(held, forward) || play_album_beside(held, forward)) {
 			return true;
 		}
 	}
-	if (device_state_folder_chaining() && !playlist_is_custom() &&
-		play_folder_beside(current_metadata_file, forward)) {
-		return true;
-	}
-	return false;
+	return !playlist_is_custom() && play_folder_beside(current_metadata_file, forward);
 }
 
 typedef struct {
@@ -1555,11 +1553,10 @@ bool device_state_next(char *out_path, size_t out_size) {
 
 	mix_fill_now();
 
-	// The same step a track running out would take. Without this the two
-	// options only worked when the player was left alone: pressing next on the
-	// last track of a record went round to its first instead of moving on to
-	// the record after, which is the opposite of what "play albums back to
-	// back" says.
+	// The same step a track running out would take. Without this the option
+	// only worked when the player was left alone: pressing next on the last
+	// track of a record went round to its first instead of moving on to the
+	// record after.
 	if (playlist_at_end() && chain_beside(true)) {
 		if (out_path && out_size > 0) {
 			playlist_current_path(out_path, out_size);
