@@ -5,6 +5,7 @@
 #include "src/system/device/power.h"
 #include "src/system/device/sysinfo.h"
 #include "src/system/device/system.h"
+#include "src/system/device/usbchoice.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -37,19 +38,20 @@
 
 #include "src/gui/nowplaying/cover.h"
 #include "src/gui/library/browser.h"
+#include "src/gui/settings/screensaver.h"
+#include "src/gui/shell/confirm.h"
 #include "src/gui/shell/gui.h"
 #include "src/system/audio/audio.h"
 #include "src/system/playback/device_state.h"
 
 
 // The ADB init script (S440adb) builds its own gadget under this directory
-// and binds it to the device's one USB controller. That matters here: with
-// ADB enabled the mass-storage script's own gadget can never bind (the
-// controller is busy), which on the stock firmware is resolved by making the
-// two exclusive (adbon/adboff swap them). This player does better: when the
-// ADB gadget owns the controller, the mass-storage function is added into
-// *that* gadget (a composite device, the way Android phones expose adb+MTP
-// together), so the PC gets the disk and the adb session both.
+// and binds it to the device's one USB controller. That matters here: while it
+// is bound the card reader's own gadget can never bind (the controller is
+// busy), so the two take turns, as on the stock firmware (adbon/adboff swap
+// them). With ADB on, its gadget has the controller except while the card is
+// with a computer: from "file transfer" being tapped until the cable is out or
+// the computer ejects it (see usbchoice.h).
 #define ADB_GADGET "/sys/kernel/config/usb_gadget/adb_demo"
 
 // VBUS detection. The first node is what the stock binary polls; the second
@@ -89,9 +91,6 @@ static pthread_mutex_t storage_lock = PTHREAD_MUTEX_INITIALIZER;
 static unsigned owner_serial;
 
 static void owner_changed(void) { __atomic_add_fetch(&owner_serial, 1, __ATOMIC_SEQ_CST); }
-
-// Which way the gadget was exported, so the restore tears down the same one.
-static enum { EXPORT_NONE, EXPORT_OWN_GADGET, EXPORT_ADB_COMPOSITE } export_mode;
 
 // What the PC should see in its "device connected" notification: these two
 // ids, and the strings below, named after the model this player is running on.
@@ -166,6 +165,35 @@ static void popup_disconnected_cb(void *unused) {
 	browser_refresh(); // the PC may have changed the card content
 }
 
+// The question a computer raises while ADB is on. The watcher makes it due and
+// calls it off, the interface thread shows it.
+static enum { QUESTION_NONE, QUESTION_DUE, QUESTION_SHOWN } question;
+static volatile bool files_wanted;
+
+static void files_wanted_cb(void *unused) {
+	(void)unused;
+	files_wanted = true;
+}
+
+// Posted at every look at the cable while the question is due, so that one that
+// has to wait, for the screen, the lock or another question, needs no timer of
+// its own. Only "file transfer" is an answer: anything else leaves things as
+// they are, and that is ADB.
+static void question_show_cb(void *unused) {
+	(void)unused;
+	if (!power_screen_is_on() || screensaver_is_visible() || confirm_is_open() || gui_modal_visible()) {
+		return;
+	}
+	if (__sync_bool_compare_and_swap(&question, QUESTION_DUE, QUESTION_SHOWN)) {
+		confirm_choose("usb_choice_title", "usb_choice_note", "usb_choice_files", "devoptions_adb", files_wanted_cb, NULL);
+	}
+}
+
+static void question_withdraw_cb(void *unused) {
+	(void)unused;
+	confirm_withdraw(files_wanted_cb);
+}
+
 static bool vbus_present(void) {
 	for (size_t i = 0; i < sizeof(VBUS_CANDIDATES) / sizeof(VBUS_CANDIDATES[0]); i++) {
 		char *content = read_file_content(VBUS_CANDIDATES[i]);
@@ -181,11 +209,11 @@ static bool vbus_present(void) {
 	return false;
 }
 
-// True while the ADB gadget exists and is bound to the USB controller (its
-// UDC file holds the controller's name). Bound means the controller is busy
-// and the mass-storage script's own gadget could never attach.
-static bool adb_gadget_bound(void) {
-	char *content = read_file_content(ADB_GADGET "/UDC");
+// True while a gadget exists and is bound to the USB controller (its UDC file
+// holds the controller's name). Bound means the controller is busy and no other
+// gadget could attach.
+static bool gadget_bound(const char *udc_file) {
+	char *content = read_file_content(udc_file);
 	if (!content) {
 		return false;
 	}
@@ -194,6 +222,8 @@ static bool adb_gadget_bound(void) {
 	free(content);
 	return bound;
 }
+
+static bool adb_gadget_bound(void) { return gadget_bound(ADB_GADGET "/UDC"); }
 
 // Set while DAC mode owns the USB controller: nothing in this file may touch
 // the gadget then. Without it the watcher thread sees a cable, calls
@@ -483,8 +513,8 @@ static bool udc_configured(void) {
 // Written straight, not through a shell, and for the same reason as first_udc()
 // above: this pair runs on the standby and wake path, which is exactly when
 // music is playing with the screen dark. A fork here is heard.
-static bool gadget_write_udc(const char *text) {
-	FILE *f = fopen(STORAGE_GADGET "/UDC", "w");
+static bool gadget_write_udc(const char *udc_file, const char *text) {
+	FILE *f = fopen(udc_file, "w");
 	if (!f) {
 		return false;
 	}
@@ -495,7 +525,7 @@ static bool gadget_write_udc(const char *text) {
 	return ok;
 }
 
-static void gadget_unbind(void) { gadget_write_udc(""); }
+static void gadget_unbind(void) { gadget_write_udc(STORAGE_GADGET "/UDC", ""); }
 
 // Puts the gadget back on the controller. False when there is no gadget to put
 // back -- it has never been built, or something removed it -- and the caller
@@ -505,7 +535,29 @@ static bool gadget_rebind(void) {
 	if (access(STORAGE_GADGET "/UDC", W_OK) != 0 || !first_udc(udc, sizeof(udc))) {
 		return false;
 	}
-	return gadget_write_udc(udc);
+	return gadget_write_udc(STORAGE_GADGET "/UDC", udc);
+}
+
+// Puts the card reader's gadget on the controller in place of ADB's. adbd and
+// its gadget stay as they are, which is how they are found at a boot where the
+// card reader was first: adb_keep_controller() gives them the controller back.
+//
+// The two writes follow each other at once, and more than one try is made,
+// because adbd is in it too: losing the controller makes it open its endpoints
+// again and then bind its gadget by itself (/sbin/usb_adb_enable.sh on the R1),
+// which fails once the card reader is there and wins if it is quicker.
+static bool controller_from_adb(void) {
+	for (int attempt = 0; attempt < 10 && !dac_owns_usb; attempt++) {
+		if (attempt) {
+			usleep(200 * 1000);
+		}
+		gadget_write_udc(ADB_GADGET "/UDC", "");
+		if (gadget_bound(STORAGE_GADGET "/UDC") || gadget_rebind()) {
+			fprintf(stderr, "usb: the card reader has the controller, ADB waits (try %d)\n", attempt + 1);
+			return true;
+		}
+	}
+	return false;
 }
 
 // Called right before ADB's init script starts: two gadgets cannot bind at
@@ -523,12 +575,12 @@ void usb_gadget_yield_to_adb(void) {
 // Called after ADB shuts down. Its stop script also unmounts the whole
 // configfs, so the gadget is rebuilt from nothing.
 //
-// A card that was riding on ADB's gadget comes back first; the watcher then
-// hands it to the host again through the card reader, if a host is there.
+// A card handed to the host with ADB on comes back first; the watcher then
+// hands it over again, if a host is there.
 void usb_gadget_reclaim_from_adb(void) {
 	take_card_back("ADB stopped");
-	// The composite restore binds ADB's gadget again, and with adbd gone that
-	// gadget has nothing left to carry but still holds the controller.
+	// With adbd gone its gadget has nothing left to carry, and must not hold
+	// the controller.
 	if (!adb_is_running()) {
 		FILE *f = fopen(ADB_GADGET "/UDC", "w");
 		if (f) {
@@ -554,8 +606,10 @@ void usb_gadget_reclaim_from_adb(void) {
 // gadget's UDC file. adbd is looked for in /proc only when that is empty, and
 // nothing is written unless the gadget is ready to bind (its functionfs is
 // mounted, which adbd needs before it can write its descriptors).
+//
+// Not while the card is with a computer: it is there through the card reader's.
 static void adb_keep_controller(void) {
-	if (!adb_switched_on() || adb_gadget_bound() || access(ADB_GADGET "/functions/ffs.adb", F_OK) != 0) {
+	if (storage_active || !adb_switched_on() || adb_gadget_bound() || access(ADB_GADGET "/functions/ffs.adb", F_OK) != 0) {
 		return;
 	}
 	if (!adb_is_running()) {
@@ -626,47 +680,6 @@ void usb_resume_restore(void) {
 	fprintf(stderr, "usb: storage gadget rebound after resume\n");
 }
 
-// Adds the mass-storage function to the ADB gadget and rebinds it, giving the
-// host a composite adb+storage device. Shell, because this is precisely the
-// firmware's own scripting style and the sequence is standard configfs work:
-// unbind, add function, link into the config, rebind. The lun settings match
-// what the stock binary writes (ro=0 removable=1 nofua=1 cdrom=0). The adb
-// connection drops for a moment at the rebind and comes back on its own.
-static void composite_export(void) {
-	char cmd[1024];
-	snprintf(cmd, sizeof(cmd),
-			 "cd %s && "
-			 "echo '' > UDC; "
-			 "echo '" USB_MANUFACTURER "' > strings/0x409/manufacturer 2>/dev/null; "
-			 "echo '%s' > strings/0x409/product 2>/dev/null; "
-			 "mkdir -p functions/mass_storage.0 && "
-			 "echo 0 > functions/mass_storage.0/lun.0/ro; "
-			 "echo 1 > functions/mass_storage.0/lun.0/removable; "
-			 "echo 1 > functions/mass_storage.0/lun.0/nofua; "
-			 "echo 0 > functions/mass_storage.0/lun.0/cdrom; "
-			 "echo %s > functions/mass_storage.0/lun.0/file; "
-			 "[ -e configs/c.1/mass_storage.0 ] || ln -s functions/mass_storage.0 configs/c.1; "
-			 "echo $(ls /sys/class/udc/ | head -n1) > UDC",
-			 ADB_GADGET, usb_product(), sd_device);
-	fprintf(stderr, "usb: adding storage to the adb gadget\n");
-	int rc = system(cmd);
-	fprintf(stderr, "usb: composite export exit code %d\n", rc);
-}
-
-static void composite_restore(void) {
-	char cmd[1024];
-	snprintf(cmd, sizeof(cmd),
-			 "cd %s && "
-			 "echo '' > UDC; "
-			 "echo '' > functions/mass_storage.0/lun.0/file; "
-			 "rm -f configs/c.1/mass_storage.0; "
-			 "rmdir functions/mass_storage.0; "
-			 "echo $(ls /sys/class/udc/ | head -n1) > UDC",
-			 ADB_GADGET);
-	int rc = system(cmd);
-	fprintf(stderr, "usb: composite restore exit code %d\n", rc);
-}
-
 // True while something is mounted on sd_mount (paths resolved, because the
 // firmware reaches the card through symlinks and /proc/mounts lists the
 // canonical one).
@@ -711,7 +724,7 @@ static bool card_let_go(void) {
 	return true;
 }
 
-// Set by an export that found the card would not come free.
+// Set by an export that found the card, or ADB's controller, would not come free.
 static bool card_held;
 
 // True when the host has ejected the medium: on a removable lun the "safely
@@ -719,11 +732,7 @@ static bool card_held;
 // empty. That is the signal to take the card back -- otherwise the player
 // sits saying "no card" until the cable is physically pulled.
 static bool host_ejected(void) {
-	const char *lun_file = (export_mode == EXPORT_ADB_COMPOSITE)
-							   ? ADB_GADGET "/functions/mass_storage.0/lun.0/file"
-							   : STORAGE_GADGET "/functions/mass_storage.0/lun.0/file";
-
-	char *content = read_file_content(lun_file);
+	char *content = read_file_content(STORAGE_GADGET "/functions/mass_storage.0/lun.0/file");
 	if (!content) {
 		return false; // node unreadable: assume still exported, do nothing rash
 	}
@@ -769,6 +778,8 @@ static void card_files_reopen(void) {
 	logging_resume_after_usb();
 	btlog_card_attach(sd_mount);
 }
+
+static void storage_restore(void);
 
 // Hands the card to the host. Ordering is what the stock player does: stop
 // touching the filesystem, unmount, then export the raw device.
@@ -873,28 +884,33 @@ static void storage_export(void) {
 		return;
 	}
 
-	// With ADB holding the USB controller its gadget must carry the storage
-	// too -- a second gadget can never bind. Otherwise the player's own,
-	// already-bound gadget just gets the medium inserted: one write into
-	// lun.0/file.
-	if (adb_gadget_bound()) {
-		composite_export();
-		export_mode = EXPORT_ADB_COMPOSITE;
-	} else {
-		char cmd[512];
-		snprintf(cmd, sizeof(cmd), "echo %s > " STORAGE_GADGET "/functions/mass_storage.0/lun.0/file", sd_device);
-		int rc = system(cmd);
-		fprintf(stderr, "usb: medium inserted (%s), exit code %d\n", sd_device, rc);
-		export_mode = EXPORT_OWN_GADGET;
-
-		// And then the host is asked to look again. It enumerated a card reader
-		// with no card in it -- that emptiness is what tells a PC apart from a
-		// wall charger -- and a PC will poll until the medium turns up, but a
-		// phone reads the LUN once, at attach, and never comes back to it. A
-		// short soft-disconnect is a re-plug as far as the host is concerned,
-		// and this time there is a card in the slot.
-		storage_reenumerate();
+	// The player's own gadget gets the medium inserted: one write into
+	// lun.0/file. With ADB on that gadget is off the controller, if it was ever
+	// built, so it is made ready first (the bind at the end of that fails while
+	// ADB's is there) and takes the controller once the medium is in. Last of
+	// all, so that an export given up further up has not touched ADB.
+	bool from_adb = !gadget_bound(STORAGE_GADGET "/UDC");
+	if (from_adb) {
+		ensure_storage_gadget();
 	}
+	char cmd[512];
+	snprintf(cmd, sizeof(cmd), "echo %s > " STORAGE_GADGET "/functions/mass_storage.0/lun.0/file", sd_device);
+	int rc = system(cmd);
+	fprintf(stderr, "usb: medium inserted (%s), exit code %d\n", sd_device, rc);
+	if (from_adb && !controller_from_adb()) {
+		fprintf(stderr, "usb: the controller does not come free from ADB; the card stays here\n");
+		card_held = true;
+		storage_restore();
+		return;
+	}
+
+	// And then the host is asked to look again. It enumerated a card reader
+	// with no card in it -- that emptiness is what tells a PC apart from a
+	// wall charger -- and a PC will poll until the medium turns up, but a
+	// phone reads the LUN once, at attach, and never comes back to it. A
+	// short soft-disconnect is a re-plug as far as the host is concerned,
+	// and this time there is a card in the slot.
+	storage_reenumerate();
 
 	// What the controller thinks now, for the log: "CONFIGURED" means the PC
 	// accepted the device.
@@ -911,15 +927,11 @@ static void storage_export(void) {
 static void storage_restore(void) {
 	fprintf(stderr, "usb: host detached, reclaiming %s\n", sd_device);
 
-	if (export_mode == EXPORT_ADB_COMPOSITE) {
-		composite_restore();
-	} else {
-		// Take the medium out; the gadget stays bound (the PC now sees a card
-		// reader with no card, which is exactly the truth).
-		int rc = system("echo '' > " STORAGE_GADGET "/functions/mass_storage.0/lun.0/file");
-		fprintf(stderr, "usb: medium removed, exit code %d\n", rc);
-	}
-	export_mode = EXPORT_NONE;
+	// Take the medium out; the gadget stays bound (the PC now sees a card
+	// reader with no card, which is exactly the truth). With ADB on its gadget
+	// gets the controller back at the watcher's next look.
+	int rc = system("echo '' > " STORAGE_GADGET "/functions/mass_storage.0/lun.0/file");
+	fprintf(stderr, "usb: medium removed, exit code %d\n", rc);
 
 	// Whatever is mounted now is a stale view of the card and has to go.
 	//
@@ -1012,6 +1024,34 @@ static void locked_restore(void) {
 	pthread_mutex_unlock(&storage_lock);
 }
 
+// Where the watcher is with that question, and the question itself made due or
+// called off as it moves on.
+static usb_choice_t choice;
+
+static void choice_step(bool cable, bool adb) {
+	// The walk through /proc last, and only while there is still something to
+	// ask. ADB's own gadget has to be the one the computer has set up: at boot
+	// the card reader's can be there first.
+	bool host = choice == USB_CHOICE_OPEN && cable && adb && adb_gadget_bound() && udc_configured() &&
+				storage_card_attached() && adb_is_running();
+	usb_choice_t next = usb_choice_next(choice, cable, adb, host, files_wanted);
+	if (next != choice) {
+		if (next == USB_CHOICE_ASKED) {
+			files_wanted = false;
+			__atomic_store_n(&question, QUESTION_DUE, __ATOMIC_SEQ_CST);
+			fprintf(stderr, "usb: a computer, and ADB is on; asking what the cable is for\n");
+		} else if (choice == USB_CHOICE_ASKED) {
+			__atomic_store_n(&question, QUESTION_NONE, __ATOMIC_SEQ_CST);
+			gui_post(question_withdraw_cb, NULL);
+			fprintf(stderr, "usb: %s\n", next == USB_CHOICE_FILES ? "file transfer chosen" : "question called off");
+		}
+		choice = next;
+	}
+	if (__atomic_load_n(&question, __ATOMIC_SEQ_CST) == QUESTION_DUE) {
+		gui_post(question_show_cb, NULL);
+	}
+}
+
 static void *usb_thread(void *arg) {
 	(void)arg;
 	thread_be_background("usb watcher");
@@ -1044,6 +1084,7 @@ static void *usb_thread(void *arg) {
 		// this loop does ends in a write to the gadget, and every one of those
 		// writes would land on the audio gadget instead.
 		if (dac_owns_usb) {
+			choice_step(true, false);
 			sleep(1);
 			continue;
 		}
@@ -1052,6 +1093,7 @@ static void *usb_thread(void *arg) {
 		// controller is the host's then, and everything below ends in a write
 		// to a gadget that has no business existing while it is.
 		if (usbaudio_active()) {
+			choice_step(false, false);
 			sleep(1);
 			continue;
 		}
@@ -1087,6 +1129,8 @@ static void *usb_thread(void *arg) {
 		// "no cable" is how the gadget ended up being unbound from under a host
 		// that was talking to it.
 		bool vbus = vbus_present() || udc_configured();
+
+		choice_step(vbus, adb_switched_on());
 
 		if (!vbus) {
 			if (exported) {
@@ -1157,6 +1201,7 @@ static void *usb_thread(void *arg) {
 				locked_restore();
 				exported = false;
 				await_unplug = true;
+				choice = usb_choice_ejected(choice);
 			}
 			continue;
 		}
@@ -1169,8 +1214,8 @@ static void *usb_thread(void *arg) {
 		// reader. Exporting the card now unmounts it from under that shell --
 		// which is why /mnt/sd_0 came back "Read-only file system" over ADB --
 		// and the stock firmware does not do it either. Leave the card where
-		// it is.
-		if (adb_is_running()) {
+		// it is, unless "file transfer" was the answer.
+		if (choice != USB_CHOICE_FILES && adb_is_running()) {
 			if (!said_adb) {
 				fprintf(stderr, "usb: ADB is running; the card stays mounted (no mass storage)\n");
 				said_adb = true;

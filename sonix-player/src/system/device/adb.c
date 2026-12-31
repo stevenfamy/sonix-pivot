@@ -322,9 +322,9 @@ static bool adb_apply(bool enabled) {
 	}
 	usb_gadget_reclaim_from_adb();
 
-	// Switching ADB off rearranges the USB gadget, and while a mass-storage
-	// export was riding on ADB's gadget that can leave the card unmounted with
-	// nobody left to put it back. Ask the storage layer to look.
+	// Switching ADB off rearranges the USB gadget, and with the card at a
+	// computer that can leave it unmounted with nobody left to put it back.
+	// Ask the storage layer to look.
 	storage_recheck_card();
 
 	pthread_mutex_unlock(&apply_lock);

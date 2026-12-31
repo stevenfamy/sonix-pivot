@@ -908,7 +908,7 @@ void storage_card_files_recheck(void) {
 //
 // Too many things can lose the card: the hotplug path, the USB export (which
 // unmounts it on purpose and remounts on unplug), and ADB, which rearranges
-// the whole USB gadget and can pull the composite export apart underneath.
+// the whole USB gadget and can pull an export apart underneath.
 // There is always one more order of events, so rather than hardening each path,
 // a supervisor asks one question every few seconds: is the card device there,
 // and is the mount on it alive? If the answer is no and nobody is deliberately
