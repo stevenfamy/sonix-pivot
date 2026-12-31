@@ -9,6 +9,7 @@
 #include "src/gui/shell/confirm.h"
 #include "src/gui/shell/easteregg.h"
 #include "src/gui/fonts/fonts.h"
+#include "src/gui/settings/creditspage.h"
 #include "src/gui/settings/fwupdate.h"
 #include "src/gui/settings/settings.h"
 #include "src/gui/shell/settingsrow.h"
@@ -213,19 +214,32 @@ static void refresh_theme(void) { sd_refresh(); }
 static void build_sysinfo_page(gui_config_t *cfg) {
 	lv_obj_t *container = settingsrow_page(sysinfo_screen, cfg, "system_about");
 
-	// --- the firmware's name, the same in every language, and what it is based on ---
-	lv_obj_t *product = lv_label_create(container);
-	lv_obj_set_width(product, lv_pct(100));
-	lv_obj_add_style(product, &theme_style_text, 0);
-	lv_obj_set_style_text_font(product, fonts_metro(true), 0);
-	lv_label_set_text(product, "sonix pivot");
+	// --- the firmware's name, the same in every language, what it is based on, and
+	// the way to everybody whose work is in it ---
+	creditspage_init(cfg);
+	lv_obj_t *product = lv_button_create(container);
+	settingsrow_plain(product);
+	lv_obj_set_flex_flow(product, LV_FLEX_FLOW_COLUMN);
+	lv_obj_set_style_pad_ver(product, 0, 0);
+	lv_obj_set_style_margin_bottom(product, 16, 0);
+	lv_obj_add_event_cb(product, switch_screen_cb, LV_EVENT_CLICKED, creditspage_screen);
 
-	lv_obj_t *based_on = lv_label_create(container);
+	lv_obj_t *name = lv_label_create(product);
+	lv_obj_set_width(name, lv_pct(100));
+	lv_obj_set_style_text_font(name, fonts_metro(true), 0);
+	lv_label_set_text(name, "sonix pivot");
+
+	lv_obj_t *based_on = lv_label_create(product);
 	lv_obj_set_width(based_on, lv_pct(100));
 	lv_obj_add_style(based_on, &theme_style_text_dim, 0);
 	lv_obj_set_style_text_font(based_on, fonts_metro_line(), 0);
-	lv_obj_set_style_margin_bottom(based_on, 16, 0);
 	lv_label_set_text(based_on, tr("system_based_on"));
+
+	lv_obj_t *credits = lv_label_create(product);
+	lv_obj_add_style(credits, &theme_style_accent_text, 0);
+	lv_obj_set_style_text_font(credits, fonts_metro_row(), 0);
+	lv_obj_set_style_pad_top(credits, 6, 0);
+	settingsrow_set_name(credits, "credits_title");
 
 	// --- device and DAC: two read-only rows ---
 	// Both come from system-info.json, which is the one place that knows which
