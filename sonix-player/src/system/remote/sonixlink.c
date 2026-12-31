@@ -582,8 +582,10 @@ static bool client_overdue(client_t *c, uint32_t now) {
 	if (took > PHASE_MS && (!busy || c->reply_sent / (took / 1000) < REPLY_RATE_MIN)) {
 		return true;
 	}
-	uint32_t idle = now - c->opened_ms;
-	return c->persistent ? (!busy && idle > PERSISTENT_IDLE_MS) : idle > 10000;
+	// Longer for a reply: the socket says it has room again only once a third of
+	// its buffer has gone, which on a slow link is not every ten seconds.
+	uint32_t limit = busy ? PHASE_MS : c->persistent ? PERSISTENT_IDLE_MS : 10000;
+	return now - c->opened_ms > limit;
 }
 
 static const char *connection_header(const client_t *c) {
@@ -3238,8 +3240,7 @@ static void *sonixlink_worker(void *unused) {
 		}
 
 		// A connection that arrived and then said nothing holds a slot. Ten
-		// seconds is longer than any request of this protocol takes to arrive,
-		// and a reply on its way starts them again with every piece sent;
+		// seconds is longer than any request of this protocol takes to arrive;
 		// a Bluetooth link is given longer, between one request and the next.
 		for (int i = 0; i < MAX_CLIENTS; i++) {
 			if (clients[i].fd < 0) {
