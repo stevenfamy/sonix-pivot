@@ -82,9 +82,9 @@ bool playlists_remove_track(const char *name, const char *track_path);
 // Whether the playlist holds this track.
 bool playlists_has_track(const char *name, const char *track_path);
 
-// Removes the entries at those positions of the list as the page shows it (see
-// library_playlist_remove_positions). Returns how many went.
-int playlists_remove_positions(const char *name, const int *positions, int count);
+// Removes those entries (see library_playlist_remove_rows). Returns how many
+// went.
+int playlists_remove_rows(const char *name, const int *ids, const char *const *paths, int count);
 
 // How many tracks a playlist holds: a COUNT over its table, so no card is
 // touched and nothing is read. The two are the same question, and

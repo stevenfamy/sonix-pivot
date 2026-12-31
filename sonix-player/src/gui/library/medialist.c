@@ -37,6 +37,7 @@
 #include "src/system/core/lang.h"
 #include "src/system/playback/playlist.h"
 #include "src/system/device/power.h"
+#include "src/system/device/usb.h"
 #include "src/gui/shell/switcher.h"
 #include "src/gui/shell/theme.h"
 #include "src/gui/shell/confirm.h"
@@ -333,8 +334,8 @@ typedef struct {
 	lv_obj_t *search_btn;
 } panel_t;
 
-// A chosen row: where it was in the list, and what it stands for -- a track's
-// path, or the name of an album or an artist.
+// A chosen row: where it was in the list when it was chosen, which only orders
+// the choice, and what it stands for (row_key).
 struct sel_item {
 	int index;
 	char *key;
@@ -1237,17 +1238,27 @@ static bool panel_selectable(const panel_t *p) {
 		   p->kind == LIBRARY_LIST_FAVOURITES || p->kind == LIBRARY_LIST_MOST_PLAYED;
 }
 
-// What a row stands for in the selection: its position on a playlist, which
-// can hold the same track twice; the track on the other track lists; the name
-// on the rest. `buf` holds the position.
+// What a row stands for in the selection: the track on a list of tracks, the
+// name on the rest. A playlist can hold the same track twice, so there it is
+// the entry's own number and the track, "12 /path". Never its position: a scan
+// can hide an entry, or the list be changed from elsewhere, under a selection.
+// `buf` holds the text of that.
+#define ROW_KEY_MAX (512 + 16)
+
 static const char *row_key(const panel_t *p, int index, const char *name, const char *path, char *buf,
 						   size_t size) {
 	if (p->kind == LIBRARY_LIST_PLAYLIST) {
-		snprintf(buf, size, "#%d", index);
+		int id = library_index_rowid(p->ix, index);
+		if (id < 0 || !path) {
+			return NULL;
+		}
+		snprintf(buf, size, "%d %s", id, path);
 		return buf;
 	}
 	return p->is_tracks ? path : name;
 }
+
+static const char *playlist_key_path(const char *key) { return strchr(key, ' ') + 1; }
 
 static int sel_find(const panel_t *p, const char *key) {
 	if (!key) {
@@ -1262,7 +1273,7 @@ static int sel_find(const panel_t *p, const char *key) {
 }
 
 static void row_update_selection(panel_t *p, row_t *row, const char *name, const char *path) {
-	char buf[16];
+	char buf[ROW_KEY_MAX];
 	bool chosen = p->selecting && sel_find(p, row_key(p, row->index, name, path, buf, sizeof(buf))) >= 0;
 	if (chosen) {
 		lv_obj_set_style_image_recolor(row->check, theme()->accent, 0);
@@ -1410,7 +1421,7 @@ static void selection_toggle(panel_t *p, row_t *row, int index) {
 	if (!row_at(p, index, &name, &path)) {
 		return;
 	}
-	char buf[16];
+	char buf[ROW_KEY_MAX];
 	const char *key = row_key(p, index, name, path, buf, sizeof(buf));
 	if (!key || !key[0]) {
 		return;
@@ -1481,7 +1492,7 @@ static void row_long_pressed_cb(lv_event_t *e) {
 		selection_start(p);
 	}
 	const char *name = NULL, *path = NULL;
-	char buf[16];
+	char buf[ROW_KEY_MAX];
 	bool chosen = row_at(p, row->index, &name, &path) &&
 				  sel_find(p, row_key(p, row->index, name, path, buf, sizeof(buf))) >= 0;
 	if (starting || !chosen) {
@@ -1592,8 +1603,7 @@ static void sel_gather(panel_t *p, path_list_t *list) {
 
 	for (int i = 0; i < p->sel_count; i++) {
 		if (p->kind == LIBRARY_LIST_PLAYLIST) {
-			char path[512];
-			if (row_path_copy(p, p->sel[i].index, path, sizeof(path)) && !path_list_add(list, path)) {
+			if (!path_list_add(list, playlist_key_path(p->sel[i].key))) {
 				break;
 			}
 			continue;
@@ -1677,18 +1687,19 @@ static void window_update(panel_t *p);
 // Taking rows out of the list on screen. Asked first: a slip of the finger on a
 // selection of fifty is fifty tracks to find again.
 static panel_t *remove_panel;
-static int *remove_positions; // a playlist: positions in the list
-static char **remove_paths;	  // the favourites: the tracks
+static int *remove_ids; // a playlist: the entries' numbers (library_index_rowid)
+static char **remove_paths;
 static int remove_count;
+static char remove_list[NAME_MAX + 1]; // the playlist asked about
 
 static void remove_pending_free(void) {
 	for (int i = 0; remove_paths && i < remove_count; i++) {
 		free(remove_paths[i]);
 	}
 	free(remove_paths);
-	free(remove_positions);
+	free(remove_ids);
 	remove_paths = NULL;
-	remove_positions = NULL;
+	remove_ids = NULL;
 	remove_count = 0;
 	remove_panel = NULL;
 }
@@ -1701,8 +1712,8 @@ static void remove_confirmed(void *user) {
 		return;
 	}
 	int removed = 0;
-	if (remove_positions) {
-		removed = playlists_remove_positions(p->playlist, remove_positions, remove_count);
+	if (remove_ids) {
+		removed = playlists_remove_rows(remove_list, remove_ids, (const char *const *)remove_paths, remove_count);
 	} else {
 		removed = library_fav_remove_many((const char *const *)remove_paths, remove_count);
 	}
@@ -1730,21 +1741,20 @@ static void sel_remove_ask(panel_t *p) {
 	qsort(p->sel, (size_t)p->sel_count, sizeof(*p->sel), sel_by_index);
 
 	int n = p->sel_count;
-	if (p->kind == LIBRARY_LIST_PLAYLIST) {
-		remove_positions = malloc((size_t)n * sizeof(*remove_positions));
-		for (int i = 0; remove_positions && i < n; i++) {
-			remove_positions[remove_count++] = p->sel[i].index;
-		}
-	} else {
-		remove_paths = calloc((size_t)n, sizeof(*remove_paths));
-		for (int i = 0; remove_paths && i < n; i++) {
-			remove_paths[remove_count] = strdup(p->sel[i].key);
-			if (remove_paths[remove_count]) {
-				remove_count++;
+	bool playlist = p->kind == LIBRARY_LIST_PLAYLIST;
+	remove_paths = calloc((size_t)n, sizeof(*remove_paths));
+	remove_ids = playlist ? calloc((size_t)n, sizeof(*remove_ids)) : NULL;
+	for (int i = 0; remove_paths && (remove_ids || !playlist) && i < n; i++) {
+		const char *key = p->sel[i].key;
+		remove_paths[remove_count] = strdup(playlist ? playlist_key_path(key) : key);
+		if (remove_paths[remove_count]) {
+			if (playlist) {
+				remove_ids[remove_count] = atoi(key);
 			}
+			remove_count++;
 		}
 	}
-	bool playlist = p->kind == LIBRARY_LIST_PLAYLIST;
+	snprintf(remove_list, sizeof(remove_list), "%s", p->playlist);
 	selection_stop(p);
 	if (remove_count == 0) {
 		remove_pending_free();
@@ -1768,51 +1778,91 @@ static void sel_unfav_cb(lv_event_t *e) { sel_remove_ask(lv_event_get_user_data(
 
 // Deleting the chosen tracks: off the card, and out of the library with them
 // (library_forget_deleted), after asking. Kept between the question and the
-// answer, the selection being gone by then.
+// answer, the selection being gone by then. On a thread of its own: a card can
+// take seconds over a few albums.
 static path_list_t delete_pending;
 static panel_t *delete_panel;
 
-static void delete_confirmed(void *user) {
-	(void)user;
-	panel_t *p = delete_panel;
-	delete_panel = NULL;
-	int wanted = delete_pending.count;
-	if (!p || wanted == 0) {
-		path_list_free(&delete_pending);
-		return;
-	}
+typedef struct {
+	panel_t *panel;
+	path_list_t paths;
+	int deleted;
+} delete_job_t;
 
-	const char **gone = calloc((size_t)wanted, sizeof(*gone));
-	int deleted = 0;
-	for (int i = 0; gone && i < wanted; i++) {
-		const char *path = delete_pending.paths[i];
+static void delete_done_cb(void *arg) {
+	delete_job_t *job = arg;
+	toast_busy_end();
+	// The index behind the list has moved on; the list follows it.
+	window_update(job->panel);
+	if (job->deleted == job->paths.count) {
+		toast_success(job->deleted == 1 ? "medialist_track_deleted" : "medialist_tracks_deleted");
+	} else if (job->deleted > 0) {
+		toast_error("medialist_some_tracks_not_deleted");
+	} else {
+		gui_notify_popup("medialist_delete_failed");
+	}
+	path_list_free(&job->paths);
+	free(job);
+}
+
+static void delete_files(delete_job_t *job) {
+	const char **gone = calloc((size_t)job->paths.count, sizeof(*gone));
+	for (int i = 0; gone && i < job->paths.count; i++) {
+		const char *path = job->paths.paths[i];
 		// A track of a cue sheet is a stretch of a file that holds the others
 		// too: there is nothing of its own to delete.
 		if (strstr(path, "?track=")) {
 			continue;
 		}
 		if (unlink(path) == 0 || errno == ENOENT) {
-			gone[deleted++] = path;
+			gone[job->deleted++] = path;
 		} else {
 			fprintf(stderr, "medialist: cannot delete %s: %s\n", path, strerror(errno));
 		}
 	}
-	if (deleted > 0) {
-		library_forget_deleted(gone, deleted);
+	if (job->deleted > 0) {
+		library_forget_deleted(gone, job->deleted);
 	}
 	free(gone);
-	path_list_free(&delete_pending);
+	usb_card_release();
+}
 
-	// The index behind the list has moved on; the list follows it.
-	panel_refresh_stale(p);
-	window_update(p);
+static void *delete_worker(void *arg) {
+	thread_be_low_priority("trackdelete");
+	delete_files(arg);
+	while (!gui_post(delete_done_cb, arg)) {
+		usleep(100 * 1000);
+	}
+	return NULL;
+}
 
-	if (deleted == wanted) {
-		toast_success(deleted == 1 ? "medialist_track_deleted" : "medialist_tracks_deleted");
-	} else if (deleted > 0) {
-		toast_error("medialist_some_tracks_not_deleted");
+static void delete_confirmed(void *user) {
+	(void)user;
+	panel_t *p = delete_panel;
+	delete_panel = NULL;
+	delete_job_t *job = p && delete_pending.count > 0 ? calloc(1, sizeof(*job)) : NULL;
+	if (!job) {
+		path_list_free(&delete_pending);
+		return;
+	}
+	// Without its card every file would look deleted.
+	if (!usb_card_hold()) {
+		free(job);
+		path_list_free(&delete_pending);
+		gui_notify_no_card();
+		return;
+	}
+	job->panel = p;
+	job->paths = delete_pending;
+	delete_pending = (path_list_t){NULL, 0, 0};
+
+	toast_busy("deleting");
+	pthread_t thread;
+	if (pthread_create(&thread, NULL, delete_worker, job) == 0) {
+		pthread_detach(thread);
 	} else {
-		gui_notify_popup("medialist_delete_failed");
+		delete_files(job);
+		delete_done_cb(job);
 	}
 }
 
@@ -2768,6 +2818,7 @@ static void album_layout_click(lv_event_t *e) {
 // set per panel.
 static panel_t *drag_panel;
 static int drag_from = -1; // the entry being carried, by position in the list
+static int drag_rowid = -1; // and which one that is
 static int drag_to = -1;   // where it would land if the finger lifted now
 static lv_obj_t *drop_line;
 
@@ -2860,8 +2911,12 @@ static void drag_end(void) {
 		return;
 	}
 
-	if (!library_playlist_move(p->playlist, from, to)) {
+	// The list may have changed under the finger: then neither position is what
+	// it was.
+	bool same = !library_index_stale(p->ix) && library_index_rowid(p->ix, from) == drag_rowid;
+	if (!same || !library_playlist_move(p->playlist, from, to)) {
 		toast_error("medialist_reorder_failed");
+		window_update(p);
 		return;
 	}
 	p->reorder_moved = true;
@@ -2914,6 +2969,7 @@ static void grip_cb(lv_event_t *e) {
 			return;
 		}
 		drag_to = drag_from;
+		drag_rowid = library_index_rowid(p->ix, drag_from);
 		drag_mark_rows(p);
 		return;
 	}
@@ -3504,6 +3560,7 @@ static char menu_name[256];
 // stands for can take the row away with it.
 static panel_t *menu_panel;
 static int menu_index = -1;
+static int menu_rowid = -1; // in a playlist: which of its entries
 
 // The row goes now, not at the next visit. Only when the list is one whose
 // membership the action just changed: taking a track out of the favourites has
@@ -3538,7 +3595,9 @@ static void menu_playlist_remove_action(void *user) {
 	if (!menu_panel || !menu_panel->playlist[0] || !menu_path[0]) {
 		return;
 	}
-	if (playlists_remove_track(menu_panel->playlist, menu_path)) {
+	const char *const paths[] = {menu_path};
+	if (menu_rowid < 0 ? playlists_remove_track(menu_panel->playlist, menu_path)
+					   : playlists_remove_rows(menu_panel->playlist, &menu_rowid, paths, 1) == 1) {
 		toast_success("medialist_track_removed");
 		menu_drop_row_if_listed();
 	} else {
@@ -3640,6 +3699,7 @@ static void menu_btn_cb(lv_event_t *e) {
 	snprintf(menu_name, sizeof(menu_name), "%s", row_name ? row_name : "");
 	menu_panel = p;
 	menu_index = index;
+	menu_rowid = library_index_rowid(p->ix, index);
 
 	menu_album[0] = '\0';
 	if (!library_track_album_value(menu_path, menu_album, sizeof(menu_album))) {

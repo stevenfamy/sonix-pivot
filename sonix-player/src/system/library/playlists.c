@@ -350,11 +350,11 @@ bool playlists_has_track(const char *name, const char *track_path) {
 	return name_is_usable(name) && track_path && track_path[0] && library_playlist_contains(name, track_path);
 }
 
-int playlists_remove_positions(const char *name, const int *positions, int count) {
+int playlists_remove_rows(const char *name, const int *ids, const char *const *paths, int count) {
 	if (!name_is_usable(name)) {
 		return 0;
 	}
-	return library_playlist_remove_positions(name, positions, count);
+	return library_playlist_remove_rows(name, ids, paths, count);
 }
 
 bool playlists_delete(const char *name) {
@@ -369,9 +369,6 @@ bool playlists_rename(const char *name, const char *new_name) {
 	if (!name_is_usable(name) || !name_is_usable(new_name)) {
 		return false;
 	}
-	// No special case for case alone: a table name is compared exactly, so
-	// "prova" and "Prova" are two playlists -- unlike the FAT file names the
-	// backups take, where they would be one file.
 	return library_playlist_rename(name, new_name);
 }
 

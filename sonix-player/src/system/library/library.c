@@ -1116,6 +1116,21 @@ static bool exec_quiet(const char *sql) {
 	return sqlite3_exec(db, sql, NULL, NULL, NULL) == SQLITE_OK;
 }
 
+// Several statements that go in together or not at all. With db_lock held, from
+// the one to the other. A savepoint and not BEGIN: a scan has a transaction open
+// over the whole card and gives the lock back between files, so a BEGIN here
+// would fail and the COMMIT after it would end the scan's.
+static bool change_begin(void) { return exec("SAVEPOINT change"); }
+
+static bool change_end(bool keep) {
+	if (keep && exec("RELEASE change")) {
+		return true;
+	}
+	exec("ROLLBACK TO change");
+	exec("RELEASE change");
+	return false;
+}
+
 // A monotonic millisecond reading, only ever used as a difference.
 static uint32_t now_ms(void) {
 	struct timespec now;
@@ -2662,8 +2677,7 @@ int library_fav_add_many(const library_fav_row_t *rows, int count) {
 
 	pthread_mutex_lock(&db_lock);
 	int starred = 0;
-	if (db) {
-		exec("BEGIN");
+	if (db && change_begin()) {
 		sqlite3_stmt *stmt = NULL;
 		bool ok = sqlite3_prepare_v2(db,
 									 "INSERT OR IGNORE INTO FAVOURITES(path,name,artist,added_at)"
@@ -2682,8 +2696,7 @@ int library_fav_add_many(const library_fav_row_t *rows, int count) {
 			sqlite3_reset(stmt);
 		}
 		sqlite3_finalize(stmt);
-		exec(ok ? "COMMIT" : "ROLLBACK");
-		if (!ok) {
+		if (!change_end(ok)) {
 			starred = 0;
 		}
 		bump_generation(GEN_FAVOURITES);
@@ -2699,8 +2712,7 @@ int library_fav_remove_many(const char *const *paths, int count) {
 
 	pthread_mutex_lock(&db_lock);
 	int removed = 0;
-	if (db) {
-		exec("BEGIN");
+	if (db && change_begin()) {
 		sqlite3_stmt *stmt = NULL;
 		bool ok = sqlite3_prepare_v2(db, "DELETE FROM FAVOURITES WHERE path=?", -1, &stmt, NULL) == SQLITE_OK;
 		for (int i = 0; i < count && ok; i++) {
@@ -2713,8 +2725,7 @@ int library_fav_remove_many(const char *const *paths, int count) {
 			sqlite3_reset(stmt);
 		}
 		sqlite3_finalize(stmt);
-		exec(ok ? "COMMIT" : "ROLLBACK");
-		if (!ok) {
+		if (!change_end(ok)) {
 			removed = 0;
 		}
 		bump_generation(GEN_FAVOURITES);
@@ -3695,6 +3706,10 @@ library_index_t *library_index_open(library_list_t kind, library_filter_t filter
 }
 
 int library_index_count(const library_index_t *ix) { return ix ? ix->count : 0; }
+
+int library_index_rowid(const library_index_t *ix, int index) {
+	return ix && index >= 0 && index < ix->count ? ix->rows[ix->desc ? ix->count - 1 - index : index] : -1;
+}
 
 bool library_index_stale(const library_index_t *ix) {
 	if (!ix) {
@@ -6702,6 +6717,68 @@ static void row_file(const char *path, char *out, size_t size) {
 	snprintf(out, size, "%.*s", (int)(len < size ? len : size - 1), path);
 }
 
+// Whether the card says there is nothing at `path`. One that cannot be read says
+// nothing about it.
+static bool file_gone(const char *path) {
+	struct stat st;
+	return stat(path, &st) != 0 && (errno == ENOENT || errno == ENOTDIR);
+}
+
+// Whether a track's path is one of `paths`, or in it: a folder's, or a sheet's.
+static bool among_deleted(const char *path, const char *const *paths, int count) {
+	for (int i = 0; i < count; i++) {
+		size_t n = paths[i] ? strlen(paths[i]) : 0;
+		if (n && strncasecmp(path, paths[i], n) == 0 &&
+			(path[n] == '\0' || path[n] == '/' || strncmp(path + n, "?track=", 7) == 0)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// The playlists' entries for files just deleted: hidden, as a scan would, and
+// back when the file is (`present`, see library.h). With db_lock held.
+static void playlists_hide_deleted(const char *const *paths, int count) {
+	static const char *const LISTS = "SELECT name FROM sqlite_master WHERE type='table'"
+									 " AND name LIKE 'M3U\\_%' ESCAPE '\\'";
+	sqlite3_stmt *lists = NULL;
+	bool hidden = false;
+	if (sqlite3_prepare_v2(db, LISTS, -1, &lists, NULL) != SQLITE_OK) {
+		return;
+	}
+	while (sqlite3_step(lists) == SQLITE_ROW) {
+		const char *table = (const char *)sqlite3_column_text(lists, 0);
+		char quoted[PLAYLIST_TABLE_MAX], sql[PLAYLIST_TABLE_MAX + 64];
+		if (!table || !playlist_table(table + strlen(LIBRARY_PLAYLIST_PREFIX), quoted, sizeof(quoted))) {
+			continue;
+		}
+		sqlite3_stmt *rows = NULL, *hide = NULL;
+		snprintf(sql, sizeof(sql), "SELECT idx, path FROM %s WHERE present<>0", quoted);
+		sqlite3_prepare_v2(db, sql, -1, &rows, NULL);
+		snprintf(sql, sizeof(sql), "UPDATE %s SET present=0 WHERE idx=?", quoted);
+		sqlite3_prepare_v2(db, sql, -1, &hide, NULL);
+		while (rows && hide && sqlite3_step(rows) == SQLITE_ROW) {
+			const char *path = (const char *)sqlite3_column_text(rows, 1);
+			char file[600];
+			if (!path || !among_deleted(path, paths, count)) {
+				continue;
+			}
+			row_file(path, file, sizeof(file));
+			if (file_gone(file)) {
+				sqlite3_bind_int64(hide, 1, sqlite3_column_int64(rows, 0));
+				hidden |= sqlite3_step(hide) == SQLITE_DONE;
+				sqlite3_reset(hide);
+			}
+		}
+		sqlite3_finalize(rows);
+		sqlite3_finalize(hide);
+	}
+	sqlite3_finalize(lists);
+	if (hidden) {
+		bump_generation(GEN_PLAYLISTS);
+	}
+}
+
 int library_forget_deleted(const char *const *paths, int count) {
 	if (!paths || count <= 0) {
 		return 0;
@@ -6720,7 +6797,7 @@ int library_forget_deleted(const char *const *paths, int count) {
 		"SELECT rowid, path FROM MEDIA_TABLE WHERE path = ?1 OR (path >= ?1 || '?track=' AND path < ?1 || '?track>')"
 		" OR (path >= ?1 || '/' AND path < ?1 || '0')";
 	int removed = 0, unfavoured = 0;
-	bool in_transaction = exec("BEGIN");
+	bool in_transaction = change_begin();
 	sqlite3_stmt *select = NULL, *del = NULL, *fav = NULL, *plays = NULL;
 	sqlite3_prepare_v2(db, SELECT_SQL, -1, &select, NULL);
 	sqlite3_prepare_v2(db, "DELETE FROM MEDIA_TABLE WHERE rowid = ?1", -1, &del, NULL);
@@ -6736,9 +6813,8 @@ int library_forget_deleted(const char *const *paths, int count) {
 			sqlite3_int64 rowid = sqlite3_column_int64(select, 0);
 			const char *path = (const char *)sqlite3_column_text(select, 1);
 			char file[600];
-			struct stat st;
 			row_file(path ? path : "", file, sizeof(file));
-			if (!file[0] || stat(file, &st) == 0) {
+			if (!file[0] || !file_gone(file)) {
 				continue;
 			}
 			sqlite3_reset(del);
@@ -6773,8 +6849,7 @@ int library_forget_deleted(const char *const *paths, int count) {
 		"DELETE FROM CUE_STATE WHERE path = ?3 OR (path >= ?1 AND path < ?2)",
 	};
 	for (int i = 0; i < count; i++) {
-		struct stat st;
-		if (!paths[i] || !paths[i][0] || stat(paths[i], &st) == 0) {
+		if (!paths[i] || !paths[i][0] || !file_gone(paths[i])) {
 			continue;
 		}
 		for (size_t q = 0; q < sizeof(UNDER) / sizeof(UNDER[0]); q++) {
@@ -6797,8 +6872,8 @@ int library_forget_deleted(const char *const *paths, int count) {
 				 count_rows("SELECT COUNT(*) FROM MEDIA_TABLE"));
 		exec(sql);
 	}
-	if (in_transaction && !exec("COMMIT")) {
-		exec("ROLLBACK");
+	playlists_hide_deleted(paths, count);
+	if (in_transaction && !change_end(true)) {
 		removed = 0;
 		unfavoured = 0;
 	}
@@ -7717,11 +7792,13 @@ static bool playlist_table_exists_locked(const char *name) {
 	if (!db) {
 		return false;
 	}
-	// By value, not by name in the statement: this one can be bound.
+	// By value, not by name in the statement: this one can be bound. Without
+	// regard to case, which is how SQLite takes the name of a table: a second
+	// playlist called "rock" would be the one called "Rock".
 	snprintf(table, sizeof(table), LIBRARY_PLAYLIST_PREFIX "%s", name);
 	sqlite3_stmt *stmt = NULL;
 	bool found = false;
-	if (sqlite3_prepare_v2(db, "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", -1, &stmt, NULL) ==
+	if (sqlite3_prepare_v2(db, "SELECT 1 FROM sqlite_master WHERE type='table' AND name=? COLLATE NOCASE", -1, &stmt, NULL) ==
 		SQLITE_OK) {
 		sqlite3_bind_text(stmt, 1, table, -1, SQLITE_TRANSIENT);
 		found = sqlite3_step(stmt) == SQLITE_ROW;
@@ -7845,11 +7922,20 @@ bool library_playlist_rename(const char *name, const char *new_name) {
 		return true;
 	}
 	pthread_mutex_lock(&db_lock);
+	// From "rock" to "Rock" it is the same name to SQLite, which refuses it: by
+	// way of another one.
+	bool same = strcasecmp(name, new_name) == 0;
 	bool ok = false;
-	if (db && playlist_table_exists_locked(name) && !playlist_table_exists_locked(new_name)) {
+	if (db && playlist_table_exists_locked(name) && (same || !playlist_table_exists_locked(new_name)) && change_begin()) {
 		char sql[2 * PLAYLIST_TABLE_MAX + 32];
-		snprintf(sql, sizeof(sql), "ALTER TABLE %s RENAME TO %s", from, to);
-		ok = exec(sql);
+		const char *between = "\"RENAMING_PLAYLIST\"";
+		ok = true;
+		if (same) {
+			snprintf(sql, sizeof(sql), "ALTER TABLE %s RENAME TO %s", from, between);
+			ok = exec(sql);
+		}
+		snprintf(sql, sizeof(sql), "ALTER TABLE %s RENAME TO %s", same ? between : from, to);
+		ok = change_end(ok && exec(sql));
 	}
 	if (ok) {
 		pin_exec_locked("UPDATE OR REPLACE PINS SET value=?3, name=?3 WHERE kind=?1 AND value=?2", LIBRARY_PIN_PLAYLIST,
@@ -7985,51 +8071,30 @@ int library_playlist_rows(const char *name, library_playlist_row_t **rows_out) {
 // ---------------------------------------------------------------------------
 // Writing one, a row at a time
 //
-// An import resolves its entries one by one and a backup reads them back one by
-// one, so neither has any reason to hold the whole playlist -- and at two
-// kilobytes a row, holding five thousand of them is nine megabytes on a device
-// with ten. The transaction stays: one commit for the lot, because a commit
-// each would be one card write each.
+// An import resolves its entries one by one, so it has no reason to hold them
+// all as rows -- at two kilobytes each, five thousand are nine megabytes on a
+// device with ten. What it hands over is kept here end to end, at the length it
+// has, and goes into the table in one piece at the end.
 //
-// The lock is taken per row and given back between them, not held for the
-// length of the write. That is not tidiness: what a caller does between two
-// rows is work out what the next one says, and working that out means asking
-// the index for a track's name -- which takes this same lock, which is not
-// recursive. Held across the write, the first such question would be a deadlock.
-// The scan works the same way for the same reason.
-//
-// A transaction that will not start -- a scan has one open, and this connection
-// allows one at a time -- is not a failure: the rows go in one at a time
-// instead, which is slower and just as correct.
+// Not row by row under one transaction: working out the next row means asking
+// the index for a track's name, which takes db_lock, so the lock would be given
+// back in between -- and whatever else wrote meanwhile, a scan or a star, would
+// be inside that transaction, and be ended or undone with it.
 // ---------------------------------------------------------------------------
 
 struct library_playlist_writer {
-	sqlite3_stmt *stmt;
+	char quoted[PLAYLIST_TABLE_MAX];
+	char *data; // for each row: its seconds, whether it is present, its three texts
+	size_t used, room;
 	bool failed;
-	bool owns_transaction;
 };
 
 library_playlist_writer_t *library_playlist_write_begin(const char *name) {
-	char quoted[PLAYLIST_TABLE_MAX];
-	if (!playlist_table(name, quoted, sizeof(quoted))) {
-		return NULL;
-	}
 	library_playlist_writer_t *writer = calloc(1, sizeof(*writer));
-	if (!writer) {
-		return NULL;
-	}
-
-	char sql[PLAYLIST_TABLE_MAX + 160];
-	snprintf(sql, sizeof(sql), "INSERT INTO %s(path,title,artist,seconds,present) VALUES(?,?,?,?,?)", quoted);
-
-	pthread_mutex_lock(&db_lock);
-	if (!db || !playlist_create_locked(quoted) || sqlite3_prepare_v2(db, sql, -1, &writer->stmt, NULL) != SQLITE_OK) {
-		pthread_mutex_unlock(&db_lock);
+	if (writer && !playlist_table(name, writer->quoted, sizeof(writer->quoted))) {
 		free(writer);
 		return NULL;
 	}
-	writer->owns_transaction = exec_quiet("BEGIN");
-	pthread_mutex_unlock(&db_lock);
 	return writer;
 }
 
@@ -8037,39 +8102,65 @@ bool library_playlist_write_row(library_playlist_writer_t *writer, const library
 	if (!writer || !row || writer->failed) {
 		return false;
 	}
-	pthread_mutex_lock(&db_lock);
-	sqlite3_reset(writer->stmt);
-	sqlite3_bind_text(writer->stmt, 1, row->path, -1, SQLITE_TRANSIENT);
-	sqlite3_bind_text(writer->stmt, 2, row->title, -1, SQLITE_TRANSIENT);
-	sqlite3_bind_text(writer->stmt, 3, row->artist, -1, SQLITE_TRANSIENT);
-	sqlite3_bind_int64(writer->stmt, 4, row->seconds);
-	sqlite3_bind_int(writer->stmt, 5, row->present ? 1 : 0);
-	bool ok = sqlite3_step(writer->stmt) == SQLITE_DONE;
-	pthread_mutex_unlock(&db_lock);
-
-	if (!ok) {
-		writer->failed = true;
+	const char *const texts[] = {row->path, row->title, row->artist};
+	size_t need = sizeof(row->seconds) + 1;
+	for (int i = 0; i < 3; i++) {
+		need += strlen(texts[i]) + 1;
 	}
-	return ok;
+	if (writer->room - writer->used < need) {
+		size_t room = writer->room + writer->room / 2 + 8192;
+		char *data = realloc(writer->data, room);
+		if (!data) {
+			writer->failed = true;
+			return false;
+		}
+		writer->data = data;
+		writer->room = room;
+	}
+	char *at = writer->data + writer->used;
+	memcpy(at, &row->seconds, sizeof(row->seconds));
+	at += sizeof(row->seconds);
+	*at++ = row->present;
+	for (int i = 0; i < 3; i++) {
+		at = stpcpy(at, texts[i]) + 1;
+	}
+	writer->used += need;
+	return true;
 }
 
 bool library_playlist_write_end(library_playlist_writer_t *writer, bool keep) {
 	if (!writer) {
 		return false;
 	}
-	bool ok = keep && !writer->failed;
+	bool ok = false;
 	pthread_mutex_lock(&db_lock);
-	sqlite3_finalize(writer->stmt);
-	if (writer->owns_transaction) {
-		exec(ok ? "COMMIT" : "ROLLBACK");
-	} else if (!ok) {
-		// Nothing to roll back to, since every row went in on its own. The
-		// half-written playlist is dropped instead, which is what a rollback
-		// would have left behind.
-		ok = false;
+	if (keep && !writer->failed && db && change_begin()) {
+		char sql[PLAYLIST_TABLE_MAX + 160];
+		snprintf(sql, sizeof(sql), "INSERT INTO %s(path,title,artist,seconds,present) VALUES(?,?,?,?,?)",
+				 writer->quoted);
+		sqlite3_stmt *stmt = NULL;
+		ok = playlist_create_locked(writer->quoted) && sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) == SQLITE_OK;
+		for (const char *at = writer->data, *end = at + writer->used; ok && at < end;) {
+			long seconds;
+			memcpy(&seconds, at, sizeof(seconds));
+			at += sizeof(seconds);
+			sqlite3_bind_int64(stmt, 4, seconds);
+			sqlite3_bind_int(stmt, 5, *at++);
+			for (int i = 1; i <= 3; i++) {
+				sqlite3_bind_text(stmt, i, at, -1, SQLITE_STATIC);
+				at += strlen(at) + 1;
+			}
+			ok = sqlite3_step(stmt) == SQLITE_DONE;
+			sqlite3_reset(stmt);
+		}
+		sqlite3_finalize(stmt);
+		ok = change_end(ok);
+		if (ok) {
+			bump_generation(GEN_PLAYLISTS);
+		}
 	}
-	bump_generation(GEN_PLAYLISTS);
 	pthread_mutex_unlock(&db_lock);
+	free(writer->data);
 	free(writer);
 	return ok;
 }
@@ -8148,8 +8239,7 @@ bool library_playlist_move(const char *name, int from, int to) {
 	}
 	ok = keys != NULL && got == span;
 
-	if (ok) {
-		exec("BEGIN");
+	if (ok && (ok = change_begin())) {
 		sqlite3_stmt *stmt = NULL;
 		ok = sqlite3_prepare_v2(db, write_sql, -1, &stmt, NULL) == SQLITE_OK;
 
@@ -8191,7 +8281,7 @@ bool library_playlist_move(const char *name, int from, int to) {
 		}
 
 		sqlite3_finalize(stmt);
-		exec(ok ? "COMMIT" : "ROLLBACK");
+		ok = change_end(ok);
 		if (ok) {
 			bump_generation(GEN_PLAYLISTS);
 		}
@@ -8250,55 +8340,28 @@ bool library_playlist_contains(const char *name, const char *path) {
 	return found;
 }
 
-int library_playlist_remove_positions(const char *name, const int *positions, int count) {
+int library_playlist_remove_rows(const char *name, const int *ids, const char *const *paths, int count) {
 	char quoted[PLAYLIST_TABLE_MAX];
-	if (!positions || count <= 0 || !playlist_table(name, quoted, sizeof(quoted))) {
+	if (!ids || !paths || count <= 0 || !playlist_table(name, quoted, sizeof(quoted))) {
 		return 0;
 	}
-	// Positions counted as the page counts them, PLAYLIST_SHOWN (see
-	// library_playlist_move). Every idx is read before anything is deleted,
-	// since each deletion moves the positions after it.
-	char read_sql[PLAYLIST_TABLE_MAX + 160];
-	char delete_sql[PLAYLIST_TABLE_MAX + 40];
-	snprintf(read_sql, sizeof(read_sql), "SELECT p.idx FROM %s p WHERE " PLAYLIST_SHOWN " ORDER BY p.idx LIMIT 1 OFFSET ?",
-			 quoted);
-	snprintf(delete_sql, sizeof(delete_sql), "DELETE FROM %s WHERE idx=?", quoted);
-
-	int64_t *keys = calloc((size_t)count, sizeof(*keys));
-	if (!keys) {
-		return 0;
-	}
+	char sql[PLAYLIST_TABLE_MAX + 48];
+	snprintf(sql, sizeof(sql), "DELETE FROM %s WHERE idx=? AND path=?", quoted);
 
 	pthread_mutex_lock(&db_lock);
 	int removed = 0;
-	if (db && playlist_table_exists_locked(name)) {
-		int found = 0;
+	if (db && playlist_table_exists_locked(name) && change_begin()) {
 		sqlite3_stmt *stmt = NULL;
-		if (sqlite3_prepare_v2(db, read_sql, -1, &stmt, NULL) == SQLITE_OK) {
-			for (int i = 0; i < count; i++) {
-				if (positions[i] < 0) {
-					continue;
-				}
-				sqlite3_bind_int(stmt, 1, positions[i]);
-				if (sqlite3_step(stmt) == SQLITE_ROW) {
-					keys[found++] = sqlite3_column_int64(stmt, 0);
-				}
-				sqlite3_reset(stmt);
-			}
-			sqlite3_finalize(stmt);
-		}
-
-		exec("BEGIN");
-		bool ok = sqlite3_prepare_v2(db, delete_sql, -1, &stmt, NULL) == SQLITE_OK;
-		for (int i = 0; i < found && ok; i++) {
-			sqlite3_bind_int64(stmt, 1, keys[i]);
+		bool ok = sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) == SQLITE_OK;
+		for (int i = 0; i < count && ok; i++) {
+			sqlite3_bind_int(stmt, 1, ids[i]);
+			sqlite3_bind_text(stmt, 2, paths[i], -1, SQLITE_STATIC);
 			ok = sqlite3_step(stmt) == SQLITE_DONE;
 			removed += ok && sqlite3_changes(db) > 0 ? 1 : 0;
 			sqlite3_reset(stmt);
 		}
 		sqlite3_finalize(stmt);
-		exec(ok ? "COMMIT" : "ROLLBACK");
-		if (!ok) {
+		if (!change_end(ok)) {
 			removed = 0;
 		}
 		if (removed > 0) {
@@ -8306,7 +8369,6 @@ int library_playlist_remove_positions(const char *name, const int *positions, in
 		}
 	}
 	pthread_mutex_unlock(&db_lock);
-	free(keys);
 	return removed;
 }
 
@@ -8514,7 +8576,7 @@ void library_queue_save(const char *const *paths, int count, int current_index, 
 		return;
 	}
 
-	sqlite3_exec(db, "BEGIN", NULL, NULL, NULL);
+	change_begin();
 	sqlite3_exec(db, "DELETE FROM PLAYBACK_QUEUE", NULL, NULL, NULL);
 	// The two forms are exclusive: a queue written out as rows has to retire
 	// whichever query was standing, or the next boot would restore that instead
@@ -8547,7 +8609,7 @@ void library_queue_save(const char *const *paths, int count, int current_index, 
 		sqlite3_finalize(stmt);
 	}
 
-	sqlite3_exec(db, "COMMIT", NULL, NULL, NULL);
+	change_end(true);
 	pthread_mutex_unlock(&db_lock);
 }
 

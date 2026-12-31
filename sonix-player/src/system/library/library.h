@@ -467,7 +467,7 @@ int library_fav_remove_many(const char *const *paths, int count);
 // a file, a cue sheet or a folder, and of the tracks it stands for only those
 // whose file is no longer on the card -- so a delete that stopped halfway
 // leaves in what it left behind. Their favourites and play counts go with
-// them. Returns how many tracks went.
+// them, and playlists no longer show them. Returns how many tracks went.
 int library_forget_deleted(const char *const *paths, int count);
 
 // The ordering used everywhere (group by script, case/accent folded, leading
@@ -542,6 +542,10 @@ void library_index_close(library_index_t *ix);
 
 
 int library_index_count(const library_index_t *ix);
+
+// The row id of an entry; -1 past the end. Of a playlist, what the entry is
+// known by in library_playlist_remove_rows().
+int library_index_rowid(const library_index_t *ix, int index);
 
 // True once the rows the handle names may no longer be the rows it was built
 // over: a rescan, a card change, a favourite starred elsewhere. Row ids are
@@ -792,13 +796,13 @@ bool library_playlist_rename(const char *name, const char *new_name);
 // Appends a row, creating the playlist if it is not there.
 bool library_playlist_append(const char *name, const library_playlist_row_t *row);
 
-// Appending many, one at a time, under one transaction: an import writes
-// hundreds of rows and a commit each would be hundreds of card writes, while an
-// array of them all would be the megabytes described above.
+// Appending many, handed over one at a time: an import writes hundreds of rows
+// and a commit each would be hundreds of card writes, while an array of them all
+// would be the megabytes described above.
 //
-// begin() creates the playlist if it is not there. Every row() that returns
-// false has left the writer failed, and end() then rolls the whole thing back;
-// end() also rolls back when `keep` is false. The writer is freed either way.
+// Nothing is in the playlist before end(), which puts all of them in, creating
+// it if it is not there, or none: after a row() that returned false, or with
+// `keep` false. The writer is freed either way.
 typedef struct library_playlist_writer library_playlist_writer_t;
 library_playlist_writer_t *library_playlist_write_begin(const char *name);
 bool library_playlist_write_row(library_playlist_writer_t *writer, const library_playlist_row_t *row);
@@ -828,9 +832,11 @@ bool library_playlist_remove_path(const char *name, const char *path);
 // Whether any row of the playlist names this path.
 bool library_playlist_contains(const char *name, const char *path);
 
-// Removes the entries at `positions` -- counted as the page shows the list,
-// hidden entries left out -- in one transaction. Returns how many went.
-int library_playlist_remove_positions(const char *name, const int *positions, int count);
+// Removes entries by what they are and not by where they were, since the list
+// can have moved since it was read: `ids` from library_index_rowid(), and the
+// path each of them had. An entry that is no longer both stays. In one
+// transaction. Returns how many went.
+int library_playlist_remove_rows(const char *name, const int *ids, const char *const *paths, int count);
 
 // One entry moved from one position to another, the rest closing up behind it.
 // Positions are counted from the top of the list as the page shows it, not row
