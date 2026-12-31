@@ -21,7 +21,7 @@ Qobuz, iPod mode, the other themes and all visualisers but one
 > it from [its own page](https://github.com/Tartarus6/sonix-player).
 
 > [!Warning]
-> Work in progress and not released. It is tried on one real R1, its maker's.
+> It is tried on one real R1, its maker's.
 > Flash at your own risk: nobody here is responsible if it breaks your device.
 
 <table>
@@ -290,7 +290,8 @@ settings [spec](docs/superpowers/specs/2026-12-29-metro-settings-design.md).
 
 ## Install
 
-There are no Sonix Pivot releases yet: build the image yourself (see
+The [releases](https://github.com/stevenfamy/sonix-pivot/releases) are source
+only, without a finished `r1.upt`: build the image yourself (see
 [Creating the firmware image](#creating-the-firmware-image)) and install it
 from the microSD card:
 
@@ -303,7 +304,8 @@ from the microSD card:
 
 > [!Important]
 > **Via internet** looks for releases of this repository (`ota-repo` in
-> `system-info.json`). There are none yet, so for now update from the card.
+> `system-info.json`) that have an `r1.upt`. None has one yet, so for now update
+> from the card.
 
 > **Going back to the stock firmware:** flash the original firmware from
 > HiBy's website the same way.
