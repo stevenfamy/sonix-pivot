@@ -12,8 +12,7 @@
 #include "src/system/audio/audio.h"
 #include "src/system/device/clock.h"
 #include "src/system/core/config.h"
-#include "src/system/core/lang.h"
-#include "src/gui/shell/confirm.h"
+#include "src/gui/shell/gui.h"
 #include "src/gui/streaming/streamart.h"
 #include "src/system/streaming/podcastcache.h"
 #include "src/system/remote/dlna.h"
@@ -103,8 +102,10 @@ bool firmware_update_file_find(char *out, size_t out_size) {
 	return find_in_dir(root, name, out, out_size);
 }
 
-// Running out of battery while the flash is written leaves the player without a
-// system. A gauge that gives no number says nothing either way.
+// The settings page asks for 30 % before it offers an update (systempage.c); the
+// download comes in between, and the cable can go. Running out while the flash is
+// written leaves the player without a system. A gauge that gives no number says
+// nothing either way.
 #define UPDATE_MIN_PERCENT 20
 
 static bool battery_too_low(void) {
@@ -116,9 +117,7 @@ static bool battery_too_low(void) {
 		return false;
 	}
 	printf("firmware: battery at %d%%, no update without the charger\n", percent);
-	char message[200];
-	snprintf(message, sizeof(message), tr("battery_low_message"), percent);
-	confirm_notice("battery_low_title", message);
+	gui_notify_popup("system_battery_warning");
 	return true;
 }
 
