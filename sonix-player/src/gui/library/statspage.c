@@ -16,6 +16,7 @@
 #include "src/system/core/lang.h"
 #include "src/system/core/utils.h"
 #include "src/system/device/clock.h"
+#include "src/system/device/power.h"
 #include "src/system/library/library.h"
 #include "src/system/library/listeningstats.h"
 #include <pthread.h>
@@ -547,8 +548,8 @@ static void change_started(void) {
 	}
 	blank();
 }
+static lv_timer_t *tick_timer;
 static void tick(lv_timer_t *timer) {
-	(void)timer;
 	if (visible() && lv_tick_elaps(art_checked) > 1000) {
 		art_checked = lv_tick_get();
 		if (art_sync())
@@ -576,8 +577,11 @@ static void tick(lv_timer_t *timer) {
 		}
 		free(job);
 	}
-	if (!visible())
+	if (!visible()) {
+		if (!busy)
+			lv_timer_pause(timer); // until a page of it is opened again
 		return;
+	}
 	if (lv_tick_elaps(session_checked) > 1000) {
 		session_checked = lv_tick_get();
 		if (data && data->session != library_stats_session()) {
@@ -689,6 +693,7 @@ static void name_sections(void) {
 }
 static void loaded(lv_event_t *e) {
 	(void)e;
+	lv_timer_resume(tick_timer);
 	pivothead_set_heading(&heads[0], "stats"); // in the language of now
 	pivothead_set_heading(&heads[1], kind_tags[list_kind]);
 	light_words(false);
@@ -810,5 +815,6 @@ void statspage_init(gui_config_t *cfg) {
 	}
 	blank();
 	theme_register_refresh(refresh_theme);
-	lv_timer_create(tick, 75, NULL);
+	tick_timer = lv_timer_create(tick, 75, NULL);
+	power_pause_in_standby(tick_timer);
 }

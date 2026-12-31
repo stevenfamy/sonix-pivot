@@ -12,6 +12,7 @@
 #include "src/gui/shell/homepanel.h"
 #include "src/gui/shell/metrotext.h"
 #include "src/gui/shell/morepage.h"
+#include "src/gui/shell/pagetimer.h"
 #include "src/gui/shell/switcher.h"
 #include "src/gui/shell/theme.h"
 #include "src/gui/streaming/globe.h"
@@ -404,7 +405,9 @@ lv_obj_t *metrohome_build(lv_obj_t *screen, gui_config_t *cfg) {
 	metro_list = list;
 	metro_screen = screen;
 	metro_cover = cover;
-	lv_timer_create(cover_timer_cb, 500, NULL);
+	lv_timer_t *cover_timer = lv_timer_create(cover_timer_cb, 500, NULL);
+	pagetimer_bind(cover_timer, screen, NULL);
+	power_pause_in_standby(cover_timer);
 
 	homepanel_build(screen, view, cfg);
 	player_sheet_attach_drag(view, true);

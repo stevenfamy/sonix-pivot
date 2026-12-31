@@ -675,14 +675,18 @@ static void attach_drag(lv_obj_t *obj) {
 
 // The squares are made while Home stands still, so that the first pull already
 // has them, and freed some time after Home is left.
+static lv_timer_t *poll_timer;
+
 static void poll_cb(lv_timer_t *timer) {
-	(void)timer;
 	static uint32_t seen;
 	if (lv_screen_active() != home_screen || !power_screen_is_on()) {
 		show_globe(false);
 		if (shown && !drag_tracking && lv_tick_elaps(seen) > KEEP_MS) {
 			free_tiles();
 			drop_now_art();
+		}
+		if (!shown && !reading && lv_screen_active() != home_screen) {
+			lv_timer_pause(timer); // nothing left to free; Home starts it again
 		}
 		return;
 	}
@@ -714,6 +718,9 @@ static void heading_text(lv_obj_t *label, const char *tag) {
 // A change of language relabels every label in place, in the case of the file.
 void homepanel_shown(void) {
 	static char language[32];
+	if (poll_timer) {
+		lv_timer_resume(poll_timer);
+	}
 	if (strcmp(language, lang_current())) {
 		snprintf(language, sizeof(language), "%s", lang_current());
 		free_tiles(); // the names of the smart playlists that came with the player
@@ -849,5 +856,6 @@ void homepanel_build(lv_obj_t *screen, lv_obj_t *view, gui_config_t *cfg) {
 
 	attach_drag(view);
 	switcher_set_back_guard(screen, back_closes);
-	lv_timer_create(poll_cb, POLL_MS, NULL);
+	poll_timer = lv_timer_create(poll_cb, POLL_MS, NULL);
+	power_slow_in_standby(poll_timer, KEEP_MS); // it still frees the squares
 }
