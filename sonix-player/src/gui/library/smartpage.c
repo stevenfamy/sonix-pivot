@@ -4,10 +4,14 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <pthread.h>
+#include <unistd.h>
+
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/shell/azindex.h"
 #include "src/gui/shell/dialog.h"
+#include "src/gui/shell/gui.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/shell/keyboard.h"
 #include "src/gui/shell/metrolist.h"
@@ -16,6 +20,7 @@
 #include "src/gui/shell/switcher.h"
 #include "src/gui/shell/theme.h"
 #include "src/system/core/lang.h"
+#include "src/system/core/utils.h"
 
 lv_obj_t *smartpage_screen;
 lv_obj_t *smartpick_screen;
@@ -190,10 +195,56 @@ static void paint_line(int line) {
 	lv_spangroup_refresh(lines[line].text);
 }
 
+// Counting goes over the whole library, on a thread of its own: one at a time,
+// and again when the rules changed meanwhile.
+typedef struct {
+	library_smart_t rules;
+	int count;
+} count_job_t;
+
+static bool counting, count_again;
+
+static void paint_count(void);
+
+static void counted_cb(void *user) {
+	count_job_t *job = user;
+	counting = false;
+	if (count_again) {
+		paint_count();
+	} else {
+		lv_label_set_text_fmt(number, "%d", job->count);
+		lv_label_set_text(caption, tr(job->count == 1 ? "smart_match_one" : "smart_match"));
+	}
+	free(job);
+}
+
+static void *count_worker(void *user) {
+	count_job_t *job = user;
+	thread_be_low_priority("smart count");
+	job->count = library_smart_count(&job->rules);
+	while (!gui_post(counted_cb, job)) {
+		usleep(50 * 1000);
+	}
+	return NULL;
+}
+
 static void paint_count(void) {
-	int count = library_smart_count(&rules);
-	lv_label_set_text_fmt(number, "%d", count);
-	lv_label_set_text(caption, tr(count == 1 ? "smart_match_one" : "smart_match"));
+	count_again = counting;
+	if (counting) {
+		return;
+	}
+	count_job_t *job = calloc(1, sizeof(*job));
+	pthread_t thread;
+	if (!job) {
+		return;
+	}
+	job->rules = rules;
+	if (pthread_create(&thread, NULL, count_worker, job) != 0) {
+		free(job);
+		return;
+	}
+	pthread_detach(thread);
+	counting = true;
 }
 
 static int asked; // the rule the menu is open for
