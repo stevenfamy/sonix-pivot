@@ -278,6 +278,10 @@ uint8_t *png_scaled_decode(const uint8_t *data, size_t size, int min_box, int *o
 	if (s.out_w < 1 || s.out_h < 1) {
 		return NULL;
 	}
+	// size_t is 32 bits on the player: a header may ask for more than it counts.
+	if ((uint64_t)info.width * 4 > INT32_MAX || (uint64_t)s.out_w * s.out_h * 3 > INT32_MAX) {
+		return NULL;
+	}
 	s.row_bytes = (size_t)info.width * info.channels;
 
 	s.row = malloc(s.row_bytes);

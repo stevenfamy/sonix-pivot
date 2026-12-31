@@ -22,12 +22,9 @@ typedef struct {
 	bool progressive;
 } jpeg_info_t;
 
-// Fills `out` from the first few kilobytes of `path`. False when the file
+// Fills `out` from the headers of `path`. False when the file
 // cannot be opened, is not a JPEG, or ends before it says how big it is.
 bool jpeg_info_read(const char *path, jpeg_info_t *out);
-
-// The same from bytes already in hand.
-bool jpeg_info_parse(const unsigned char *data, size_t size, jpeg_info_t *out);
 
 // Whether a name ends in .jpg or .jpeg, either case. The only two extensions
 // the screensaver folder is read for.

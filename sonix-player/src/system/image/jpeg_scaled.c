@@ -136,7 +136,8 @@ uint8_t *jpeg_scaled_decode(const uint8_t *data, size_t size, int min_box, int *
 
 	io.out_w = jd.width >> scale;
 	io.out_h = jd.height >> scale;
-	if (io.out_w < 1 || io.out_h < 1) {
+	// size_t is 32 bits on the player: a header may ask for more than it counts.
+	if (io.out_w < 1 || io.out_h < 1 || (uint64_t)io.out_w * io.out_h * 3 > INT32_MAX) {
 		free(pool);
 		return NULL;
 	}

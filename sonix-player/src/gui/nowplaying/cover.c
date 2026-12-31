@@ -1948,9 +1948,10 @@ static file_identity_t thumb_db_identity;
 #define THUMB_DB_SUBPATH ".local/thumbnails"
 
 // An earlier release kept the cache as a directory at the path the database now
-// wants, so on first open it is emptied and removed. Everything inside it was
-// written by this player (16 hex-digit names), and the content is rebuilt in the
-// database on the first pass over the lists.
+// wants, so on first open it is emptied and removed; the content is rebuilt in
+// the database on the first pass over the lists. What it wrote there has a name
+// that begins with 16 hex digits. Anything else is somebody's, and is kept in
+// the folder under another name.
 static void thumb_wipe_old_dir(const char *dir) {
 	DIR *d = opendir(dir);
 	if (!d) {
@@ -1959,7 +1960,7 @@ static void thumb_wipe_old_dir(const char *dir) {
 	struct dirent *e;
 	char victim[600];
 	while ((e = readdir(d)) != NULL) {
-		if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0) {
+		if (strspn(e->d_name, "0123456789abcdefABCDEF") != 16) {
 			continue;
 		}
 		if (snprintf(victim, sizeof(victim), "%s/%s", dir, e->d_name) < (int)sizeof(victim)) {
@@ -1967,7 +1968,11 @@ static void thumb_wipe_old_dir(const char *dir) {
 		}
 	}
 	closedir(d);
-	rmdir(dir);
+	snprintf(victim, sizeof(victim), "%s.old", dir);
+	if (rmdir(dir) != 0 && (access(victim, F_OK) == 0 || rename(dir, victim) != 0)) {
+		fprintf(stderr, "cover: the old folder %s is in the way\n", dir);
+		return;
+	}
 	printf("cover: old folder cache removed (%s)\n", dir);
 }
 
@@ -2194,7 +2199,7 @@ static bool thumb_key(char *out, size_t out_size, const char *path, int box, boo
 // write, which counts as a miss: the picture is decoded again and the row
 // overwritten.
 static bool image_from_column(sqlite3_stmt *stmt, int col, int w, int h, cover_image_t *out) {
-	if (w <= 0 || h <= 0 || w > 0xFFFF || h > 0xFFFF) {
+	if (w <= 0 || h <= 0 || w > 0xFFFF || h > 0xFFFF || (uint64_t)w * h * 2 > INT32_MAX) {
 		return false;
 	}
 	size_t bytes = (size_t)w * h * 2;
