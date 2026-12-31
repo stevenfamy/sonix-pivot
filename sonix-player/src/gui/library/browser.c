@@ -10,6 +10,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include "lvgl/lvgl.h"
 
@@ -75,11 +76,6 @@
 // is decoded here, so this is just a polling rate.
 #define THUMB_TICK_PERIOD_MS 40
 
-// How many big audio files a folder's cue sheets may claim between them. One
-// sheet per album is the normal case; a handful covers a folder holding several
-// discs of one set.
-#define CUE_CLAIM_MAX 8
-
 // Upper bound on entries read from one directory. Each costs eight bytes plus
 // its name, so this can be generous; it exists only so that a pathological
 // directory cannot eat the heap.
@@ -143,7 +139,6 @@ typedef struct {
 // reader thread's stack, and a folder can hold several. One buffer is allocated
 // when the browser starts and reused for every sheet of every folder.
 static cue_sheet_t *cue_sheets;
-static char cue_claims[CUE_CLAIM_MAX][512];
 
 static listing_t shown;	  // what is on screen
 static listing_t staging; // what the reader thread is building
@@ -290,7 +285,7 @@ static void adopt_listing(void);
 static bool reader_has_result(void);
 static bool reader_busy(void);
 static void row_update_selection(row_t *row);
-static bool list_directory(const char *path, listing_t *out, cue_sheet_t *sheets, char (*claims)[512]);
+static bool list_directory(const char *path, listing_t *out, cue_sheet_t *sheets);
 
 static void row_show_glyph(row_t *row, bool is_dir) {
 	// Audio files get the note, not a generic sheet of paper -- everything a
@@ -704,7 +699,6 @@ typedef struct {
 	int cap;
 
 	cue_sheet_t *sheets;
-	char claims[CUE_CLAIM_MAX][512];
 } gather_t;
 
 static void gather_free(gather_t *g) {
@@ -751,7 +745,7 @@ static bool gather_walk(gather_t *g, const char *dir, int depth) {
 	}
 	listing_t l = {0};
 	bool more = true;
-	if (list_directory(dir, &l, g->sheets, g->claims)) {
+	if (list_directory(dir, &l, g->sheets)) {
 		for (size_t i = 0; i < l.count && more; i++) {
 			char path[PATH_BUF];
 			if (snprintf(path, sizeof(path), "%s/%s", dir, l.pool + l.entries[i].file_offset) >= (int)sizeof(path)) {
@@ -810,7 +804,9 @@ static void *gather_worker(void *arg) {
 	for (int i = 0; i < g->root_count && more; i++) {
 		more = g->root_is_dir[i] ? gather_walk(g, g->roots[i], 0) : gather_add(g, g->roots[i]);
 	}
-	gui_post(gather_done_cb, g);
+	while (!gui_post(gather_done_cb, g)) {
+		usleep(100 * 1000); // the card over the page stays until it arrives
+	}
 	return NULL;
 }
 
@@ -1133,9 +1129,9 @@ static void listing_place_tracks(const char *path, listing_t *list) {
 
 // Reads one directory into `out`, sorted: its folders and what can be played
 // in it, as the browser lists them. `sheets` is a buffer for parsing its cue
-// sheets (NULL leaves them unsplit) and `claims` room for CUE_CLAIM_MAX names.
-// False when the folder cannot be opened. Off the UI thread.
-static bool list_directory(const char *path, listing_t *out, cue_sheet_t *sheets, char (*claims)[512]) {
+// sheets (NULL leaves them unsplit). False when the folder cannot be opened.
+// Off the UI thread.
+static bool list_directory(const char *path, listing_t *out, cue_sheet_t *sheets) {
 	out->count = 0;
 	out->pool_used = 0;
 
@@ -1157,7 +1153,7 @@ static bool list_directory(const char *path, listing_t *out, cue_sheet_t *sheets
 	//
 	// The big file is claimed and not listed: it is the same audio as the rows
 	// above it, and a listing that offers both offers the same album twice.
-	size_t claim_count = 0;
+	cue_claims_t claims = {0};
 	if (sheets) {
 		while ((de = readdir(dir)) != NULL) {
 			if (de->d_name[0] == '.' || !cue_is_sheet(de->d_name)) {
@@ -1190,11 +1186,7 @@ static bool list_directory(const char *path, listing_t *out, cue_sheet_t *sheets
 
 			// Only the name: the second pass compares names, and a sheet whose
 			// audio lives in another folder claims nothing here.
-			const char *slash = strrchr(sheets->audio_path, '/');
-			if (claim_count < CUE_CLAIM_MAX) {
-				snprintf(claims[claim_count], sizeof(claims[0]), "%s", slash ? slash + 1 : sheets->audio_path);
-				claim_count++;
-			}
+			cue_claims_add(&claims, sheets->audio_path);
 		}
 		rewinddir(dir);
 		errno = 0;
@@ -1238,14 +1230,8 @@ static bool list_directory(const char *path, listing_t *out, cue_sheet_t *sheets
 			continue; // unplayable files are not listed
 		}
 
-		if (!is_dir) {
-			bool claimed = false;
-			for (size_t i = 0; i < claim_count && !claimed; i++) {
-				claimed = strcmp(claims[i], de->d_name) == 0;
-			}
-			if (claimed) {
-				continue; // a sheet above already listed this file, track by track
-			}
+		if (!is_dir && cue_claims_has(&claims, de->d_name)) {
+			continue; // a sheet above already listed this file, track by track
 		}
 
 		if (out->count >= MAX_ENTRIES) {
@@ -1268,6 +1254,7 @@ static bool list_directory(const char *path, listing_t *out, cue_sheet_t *sheets
 	}
 
 	closedir(dir);
+	cue_claims_free(&claims);
 
 	if (skipped > 0) {
 		fprintf(stderr, "browser: '%s' holds more than %d entries, %zu not shown\n", path, MAX_ENTRIES, skipped);
@@ -1284,7 +1271,7 @@ static bool list_directory(const char *path, listing_t *out, cue_sheet_t *sheets
 // released, so nothing on the UI side waits for it. `seq` identifies which
 // request this answers.
 static void read_directory(const char *path, uint32_t seq) {
-	bool ok = list_directory(path, &staging, cue_sheets, cue_claims);
+	bool ok = list_directory(path, &staging, cue_sheets);
 
 	// Whatever the previous folder's artwork left behind goes back to the
 	// kernel here rather than sitting in the arena as a high-water mark -- and

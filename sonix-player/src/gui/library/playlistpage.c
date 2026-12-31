@@ -30,6 +30,7 @@
 #include "src/system/library/library.h"
 #include "src/system/library/playlists.h"
 #include "src/system/core/utils.h"
+#include "src/system/device/usb.h"
 
 lv_obj_t *playlistpage_screen;
 
@@ -88,6 +89,14 @@ typedef struct {
 
 static pthread_mutex_t batch_lock = PTHREAD_MUTEX_INITIALIZER;
 
+// A worker's last word. The card over the page stays until it arrives, so a full
+// queue is waited out.
+static void post_done(void (*cb)(void *), void *user) {
+	while (!gui_post(cb, user)) {
+		usleep(100 * 1000);
+	}
+}
+
 static void batch_done_cb(void *arg) {
 	batch_t *b = arg;
 	toast_busy_end();
@@ -115,7 +124,7 @@ static void *batch_worker(void *arg) {
 		}
 	}
 	pthread_mutex_unlock(&batch_lock);
-	gui_post(batch_done_cb, b);
+	post_done(batch_done_cb, b);
 	return NULL;
 }
 
@@ -234,7 +243,7 @@ static void *fav_worker(void *arg) {
 	free(rows);
 	free(titles);
 	free(artists);
-	gui_post(fav_done_cb, b);
+	post_done(fav_done_cb, b);
 	return NULL;
 }
 
@@ -369,20 +378,46 @@ static void menu_rename_action(void *user) {
 	name_layer_show(menu_name);
 }
 
+static void backup_done_cb(void *ok) {
+	if (ok) {
+		toast_success("playlist_backed_up");
+	} else {
+		gui_notify_popup("playlist_cannot_write_the_backup");
+	}
+}
+
+static void *backup_worker(void *name) {
+	thread_be_low_priority("plbackup");
+	pthread_mutex_lock(&batch_lock);
+	bool ok = usb_card_hold();
+	if (ok) {
+		ok = playlists_backup(name, NULL, 0);
+		usb_card_release();
+	}
+	pthread_mutex_unlock(&batch_lock);
+	free(name);
+	post_done(backup_done_cb, ok ? (void *)1 : NULL);
+	return NULL;
+}
+
 // Backup: the playlist written out as a .m3u in the Playlist folder, which is
 // what that folder is for now. It is also the way back -- Import reads the
-// folder, so a playlist deleted by mistake returns from its backup.
+// folder, so a playlist deleted by mistake returns from its backup. On a thread
+// of its own: a long one takes the card a while.
 static void menu_backup_action(void *user) {
 	(void)user;
 	if (!menu_name[0]) {
 		return;
 	}
-	if (playlists_backup(menu_name, NULL, 0)) {
-		toast_success("playlist_backed_up");
-	} else {
-		gui_notify_popup("playlist_cannot_write_the_backup");
-	}
+	char *name = strdup(menu_name);
 	menu_name[0] = '\0';
+	pthread_t thread;
+	if (!name || pthread_create(&thread, NULL, backup_worker, name) != 0) {
+		free(name);
+		gui_notify_popup("playlist_cannot_write_the_backup");
+		return;
+	}
+	pthread_detach(thread);
 }
 
 static void menu_btn_cb(lv_event_t *e) {
@@ -607,9 +642,7 @@ static playlists_candidate_t import_candidates[IMPORT_MAX_CANDIDATES];
 static bool import_selected[IMPORT_MAX_CANDIDATES];
 static lv_obj_t *import_ticks[IMPORT_MAX_CANDIDATES];
 static int import_count;
-// Set on the interface thread, cleared there too -- except by a worker that has
-// given up handing its result back, which is why it is volatile.
-static volatile bool import_running;
+static bool import_running; // set and cleared on the interface thread
 
 // Bumped whenever the dialog is put away. A worker's result carrying an old
 // generation belongs to a dialog that is no longer up: the playlists it wrote
@@ -716,6 +749,11 @@ static void import_show_report(const import_result_t *result) {
 static void import_finished(void *user) {
 	import_result_t *result = user;
 	import_running = false;
+	if (!result) { // no memory for it
+		import_layer_hide();
+		gui_notify_popup("playlist_cannot_import_the_playlists");
+		return;
+	}
 
 	if (result->generation == import_generation && import_layer && !lv_obj_is_hidden(import_layer)) {
 		import_show_report(result);
@@ -735,17 +773,23 @@ static void *import_worker(void *arg) {
 	import_result_t *result = calloc(1, sizeof(*result));
 	if (!result) {
 		free(job);
+		post_done(import_finished, NULL);
 		return NULL;
 	}
 	result->generation = job->generation;
 
 	for (int i = 0; i < job->count; i++) {
 		import_entry_t *entry = &result->entries[result->count++];
-		// Always replacing: a file imported under a name that is taken is the
-		// new version of that playlist, every track it no longer lists gone
-		// with the old one -- also when an earlier file in this same import
-		// has just taken the name.
-		entry->imported = playlists_import(job->items[i].path, true, &entry->got);
+		// Replacing: a file imported under a name that is taken is the new
+		// version of that playlist, every track it no longer lists gone with
+		// the old one. But not one that an earlier file of this same import has
+		// just made, "Rock.m3u" in the root and another in the Playlist folder:
+		// those are two playlists, and the second takes a number.
+		bool replace = true;
+		for (int j = 0; j < i && replace; j++) {
+			replace = !result->entries[j].imported || strcasecmp(result->entries[j].got.name, job->items[i].name) != 0;
+		}
+		entry->imported = playlists_import(job->items[i].path, replace, &entry->got);
 		if (!entry->imported) {
 			memset(&entry->got, 0, sizeof(entry->got));
 			snprintf(entry->got.name, sizeof(entry->got.name), "%s", job->items[i].name);
@@ -756,16 +800,7 @@ static void *import_worker(void *arg) {
 
 	free(job);
 
-	// gui_post refuses when its queue is full, and dropping the result would
-	// leave the dialog saying "importing" over an import that has finished.
-	for (int tries = 0; tries < 50; tries++) {
-		if (gui_post(import_finished, result)) {
-			return NULL;
-		}
-		usleep(100000);
-	}
-	free(result);
-	import_running = false;
+	post_done(import_finished, result);
 	return NULL;
 }
 

@@ -1184,7 +1184,7 @@ bool playlists_backup(const char *name, char *path_out, size_t path_size) {
 		path_out[0] = '\0';
 	}
 	char target[600];
-	if (!file_for(name, target, sizeof(target)) || !ensure_dir()) {
+	if (!file_for(name, target, sizeof(target)) || !library_playlist_exists(name) || !ensure_dir()) {
 		return false;
 	}
 
@@ -1221,7 +1221,11 @@ bool playlists_backup(const char *name, char *path_out, size_t path_size) {
 		}
 	}
 
-	if (fclose(w) != 0 || rename(temp, target) != 0) {
+	// Still there at the end: with the library closed under it, by a card on its
+	// way out, the pages above come back empty, and what was written is not the
+	// playlist. And on the card before it takes the place of the last backup.
+	bool whole = library_playlist_exists(name) && fflush(w) == 0 && fsync(fileno(w)) == 0;
+	if (fclose(w) != 0 || !whole || rename(temp, target) != 0) {
 		remove(temp);
 		return false;
 	}
