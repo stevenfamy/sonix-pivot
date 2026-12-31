@@ -2139,18 +2139,15 @@ static decoder_t *decoder_open_file(const char *filepath, decode_format_t format
 			return NULL; // no libfdk on this device
 		}
 
-		// What the header says, pending the first decoded frame: callers look
-		// at duration and rate as soon as the file opens, before asking for a
-		// single sample.
-		dec->sample_rate = s->header_rate;
-		dec->channels = s->header_channels > 0 ? s->header_channels : 2;
-		dec->total_pcm_frames = (uint64_t)s->frame_total * 1024;
-
-		if (fseek(s->f, s->first_frame_at, SEEK_SET) != 0) {
+		// The first frame is decoded now and kept, as on the MP4 route below:
+		// callers look at rate, channels and duration as soon as the file
+		// opens, and in HE-AAC the header declares half the real rate.
+		if (fseek(s->f, s->first_frame_at, SEEK_SET) != 0 || !adts_fill(dec)) {
 			adts_state_free(s);
 			free(dec);
 			return NULL;
 		}
+		long read_to = ftell(s->f);
 
 		// The nominal bitrate: the stream's bytes over its duration. ADTS
 		// declares it nowhere, and this is the number a listener expects to
@@ -2164,7 +2161,7 @@ static decoder_t *decoder_open_file(const char *filepath, decode_format_t format
 				dec->bitrate_kbps = (int)(((double)(end - s->first_frame_at) * 8.0) / seconds / 1000.0);
 			}
 		}
-		if (fseek(s->f, s->first_frame_at, SEEK_SET) != 0) {
+		if (fseek(s->f, read_to, SEEK_SET) != 0) {
 			adts_state_free(s);
 			free(dec);
 			return NULL;
