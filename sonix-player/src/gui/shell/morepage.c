@@ -3,7 +3,6 @@
 #include "src/gui/audio/dacpage.h"
 #include "src/gui/audio/metronomepage.h"
 #include "src/gui/ebook/ebookpage.h"
-#include "src/gui/flappybird/flappybird.h"
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/gearboy/gearboypage.h"
 #include "src/gui/library/audiobooks.h"
@@ -50,7 +49,6 @@ static const tile_choice_t tiles[] = {
 #endif
 	{"files", {"file_explorer", NULL, NULL, filespage_open}},
 	{"downloads", {"downloads", NULL, &downloadpage_screen, NULL}},
-	{"flappybird", {"flappy_bird", NULL, NULL, flappybird_open}},
 	{"metronome", {"metronome", NULL, &metronomepage_screen, NULL}},
 	{"stopwatch", {"stopwatch", NULL, &stopwatch_screen, NULL}},
 	{"music", {"music", NULL, NULL, music_open}},

@@ -276,6 +276,7 @@ with Microsoft or HiBy.
 - iPod mode, and the Waveform and Alternative player layouts
 - The Ribbons and Pulse lines visualisers
 - CoverFlow
+- Flappy Bird
 - The Dark, Light and SimpleDark themes with their dynamic tint
 - The settings for the clock's place, the battery percentage and the status bar
   over the player, and the volume, headphone, library and SonixLink signs of the
@@ -611,7 +612,7 @@ assets/R1/
 │           │   └── GB*-Database.dat     the Game Boy ROM databases
 │           ├── fonts/               default.otf, bold.otf, then japanese, korean, thai and arabic .otf, each with a -bold;
 │           │                        ebook/ holds Bookerly for the EPUB reader
-│           └── gui/                 some of the .png assets the UI loads at runtime (Flappy Bird, the remap pictures,
+│           └── gui/                 some of the .png assets the UI loads at runtime (the remap pictures,
 │                                    the donation QR codes) - the rest are inside the binary.
 └── module_driver/                   the open-source modules and the changed load scripts
 ```
@@ -998,7 +999,6 @@ sonix-player/
 │   │   │   ├── audio/               EQ, PEQ, AutoEq, MSEB, the DAC page and the metronome
 │   │   │   ├── bluetooth/           pairing, codec, AirPods, receiver mode
 │   │   │   ├── ebook/               EPUB reader: pages, shelf, bar, bookmarks, themes
-│   │   │   ├── flappybird/          the game and its sounds
 │   │   │   ├── fonts/               the lv_font_t objects FreeType fills in at startup
 │   │   │   ├── gearboy/             game list, screen and button pad
 │   │   │   ├── library/             browser, media lists, playlists, search, audiobooks, library scan,

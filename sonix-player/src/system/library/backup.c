@@ -45,7 +45,7 @@
 // until somebody has thought about it: Wi-Fi, Bluetooth, sign-ins, the clock, the
 // cable, the logs and the developer options are not here on purpose.
 static const char *const SECTIONS[] = {
-	"audio", "audiobook", "balance", "bit_perfect_hold", "crossfeed", "eq", "flappybird", "gearboy", "home",
+	"audio", "audiobook", "balance", "bit_perfect_hold", "crossfeed", "eq", "gearboy", "home",
 	"keyboard", "keys", "library", "metronome", "more", "mseb", "music", "other", "peq", "player", "podcast",
 	"power", "quickpanel", "radio", "screen", "soundfield", "streaming", "ui", "visualiser",
 };

@@ -38,7 +38,6 @@
 #include "src/gui/wireless/sonixlink.h"
 #include "src/gui/gearboy/gearboypage.h"
 #include "src/gui/gearboy/gearboysettings.h"
-#include "src/gui/flappybird/flappybird.h"
 #include "src/gui/gearboy/gearboyplay.h"
 #include "src/gui/shell/lowbattery.h"
 #include "src/gui/shell/main_menu.h"
@@ -591,7 +590,6 @@ void gui_init(gui_config_t *cfg) {
 	imageview_screen = lv_obj_create(NULL);
 	gearboypage_screen = lv_obj_create(NULL);
 	gearboyplay_screen = lv_obj_create(NULL);
-	flappybird_screen = lv_obj_create(NULL);
 	metronomepage_screen = lv_obj_create(NULL);
 
 	// Persistent topbar that stays above every screen.
@@ -636,7 +634,6 @@ void gui_init(gui_config_t *cfg) {
 	gearboyplay_init(cfg);  // before the list: one of its rows leads here
 	gearboysettings_init(cfg); // before the page: one of its words shows these
 	gearboypage_init(cfg);
-	flappybird_init(cfg);
 	metronomepage_init(cfg);
 	// before morepage: the books tile opens the shelf, and the shelf opens the
 	// reader.

@@ -160,7 +160,6 @@ This is everything Sonix Pivot can do today, on the **HiBy R1**.
 - **Downloads** - all the missing lyrics or artist photos in one go, in the background, while you listen or with the screen off.
 - **Game Boy** (Gearboy) - plays Game Boy and Game Boy Color games, with their real names, save states, five palettes, shaders and color correction.
   > ROMs go in `Games/GB` and `Games/GBC`. The boot ROMs (optional) go in `Games/Bios`: `dmg_boot.bin` and `cgb_boot.bin`.
-- **Flappy Bird**, with sounds.
 
 ## Wireless
 
