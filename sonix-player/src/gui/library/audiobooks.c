@@ -1136,13 +1136,22 @@ static lv_timer_t *scan_poll_timer;
 
 static char scan_root[512];
 
+// Once on and once off for each scan, whichever of its two ends comes first.
+static void scan_hold_screen(bool hold) {
+	static bool held;
+	if (hold != held) {
+		held = hold;
+		power_hold_screen_on(hold);
+	}
+}
+
 static void scan_show_finished(int found) {
 	lv_label_set_text_fmt(scan_count_label, "%d", found);
 	lv_label_set_text(scan_status_label, found == 1 ? tr("audiobook_found") : tr("audiobook_found_count"));
 
 	lv_obj_set_hidden(scan_cancel_button, true);
 	lv_obj_set_hidden(scan_ok_button, false);
-	power_hold_screen_on(false);
+	scan_hold_screen(false);
 }
 
 static void scan_poll_cb(lv_timer_t *timer) {
@@ -1171,7 +1180,7 @@ static void scan_ok_cb(lv_event_t *e) {
 static void scan_cancel_cb(lv_event_t *e) {
 	(void)e;
 	audiobookdb_scan_stop(); // the timer sees when it has
-	power_hold_screen_on(false);
+	scan_hold_screen(false);
 	audiobooks_open();
 	screen_history_reset();
 }
@@ -1189,7 +1198,7 @@ static void scan_begin(void) {
 		return;
 	}
 
-	power_hold_screen_on(true);
+	scan_hold_screen(true);
 	lv_timer_reset(scan_poll_timer);
 	lv_timer_resume(scan_poll_timer);
 }
