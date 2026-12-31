@@ -249,6 +249,9 @@ void audio_set_external_release_cb(bool (*cb)(void));
 // back.
 bool audio_external_wanted(void);
 
+// The output is never shared: whoever holds it is asked for it back, for up to
+// two seconds, and the answer is false when it is not given. Only the thread
+// that began a source writes to it and ends it.
 bool audio_external_begin(int sample_rate, int channels, int bits);
 
 // The same, but stating how deep the buffer must be. `buffer_ms` of 0 means the
