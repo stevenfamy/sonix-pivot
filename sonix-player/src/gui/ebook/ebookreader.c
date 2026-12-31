@@ -2471,6 +2471,37 @@ static void build_menu(gui_config_t *cfg) {
 	lv_obj_set_pos(leave, SETTINGSROW_LEFT, BAND_BUTTON_TOP);
 }
 
+// A page of a book is looked at for minutes without a finger touching the glass,
+// which is exactly what the screen timeout is for, so the screen is held on
+// while the reader is up. But only so long: a book put down open would keep it
+// on, and the player from switching off, until the battery is empty.
+#define UNTOUCHED_MAX_MS (10u * 60u * 1000u)
+
+static lv_timer_t *hold_timer; // runs while a book is open
+static bool screen_held;
+static uint32_t let_go_at;
+
+static void hold_screen(bool hold) {
+	if (hold != screen_held) {
+		screen_held = hold;
+		power_hold_screen_on(hold);
+		let_go_at = lv_tick_get();
+	}
+}
+
+static void hold_timer_cb(lv_timer_t *timer) {
+	if (!book) {
+		lv_timer_pause(timer);
+		return;
+	}
+	uint32_t untouched = lv_display_get_inactive_time(NULL);
+	if (screen_held) {
+		hold_screen(untouched < UNTOUCHED_MAX_MS);
+	} else if (untouched + 1000u < lv_tick_elaps(let_go_at)) {
+		hold_screen(true); // touched, or woken, since: letting go counts as a touch
+	}
+}
+
 // The page of a book wants the whole panel: the clock and the battery are
 // forty-four rows of something else to look at, and the chevron sits exactly
 // where the first line of text begins. Both come back when the book is put
@@ -2513,7 +2544,8 @@ static void reader_unloaded_cb(lv_event_t *e) {
 		book = NULL;
 		ebook_log_memory(NULL, "closed");
 	}
-	power_hold_screen_on(false);
+	lv_timer_pause(hold_timer);
+	hold_screen(false);
 }
 
 // Where the next open should land, when it is not "wherever it was left". Set
@@ -2605,10 +2637,8 @@ void ebookreader_open(const char *path) {
 		load_chapter(0, 0, 0);
 	}
 
-	// A page of a book is looked at for minutes without a finger touching the
-	// glass, which is exactly what the screen timeout is for -- so it is held
-	// off while the reader is up.
-	power_hold_screen_on(true);
+	hold_screen(true);
+	lv_timer_resume(hold_timer);
 	switch_screen(ebookreader_screen);
 }
 
@@ -2655,6 +2685,10 @@ void ebookreader_init(gui_config_t *cfg) {
 	lv_obj_set_flex_flow(count_box, LV_FLEX_FLOW_COLUMN);
 	count_timer = lv_timer_create(count_timer_cb, 1, NULL);
 	lv_timer_pause(count_timer);
+
+	hold_timer = lv_timer_create(hold_timer_cb, 10000, NULL);
+	lv_timer_pause(hold_timer);
+	power_pause_in_standby(hold_timer);
 
 	ebookbar_create(&status_bar, ebookreader_screen, cfg->screen_width);
 	lv_obj_align(status_bar.root, LV_ALIGN_BOTTOM_MID, 0, -6);
