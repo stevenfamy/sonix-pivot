@@ -471,6 +471,34 @@ int library_fav_remove_many(const char *const *paths, int count);
 // them, and playlists no longer show them. Returns how many tracks went.
 int library_forget_deleted(const char *const *paths, int count);
 
+// The parts of a rename or a move that are the library's (see pathmove.h, which
+// is what to call). Any thread but the interface's.
+//
+// Everything kept by path goes from `from`, a file or a folder with all in it,
+// to `to`, in one change: false when it was not made. With the scan held.
+bool library_paths_moved(const char *from, const char *to);
+
+// Stops a scan, or keeps one from starting, for as long as the card changes
+// under it; it goes on after with what it has not read. Returns once the scan
+// thread stands still.
+void library_scan_hold(void);
+void library_scan_release(void);
+
+// Written down before the rename and settled after everything follows it, so a
+// power cut between leaves word: the ids from 1 up, 0 for none, and -1 when it
+// could not be written, which is a move better not begun.
+long long library_move_note(const char *from, const char *to);
+long long library_move_noted(long long after, char *from, char *to, size_t size);
+void library_move_settled(long long id);
+
+// From here on whoever still names `from` means `to`: the plays, times and
+// queues written down, and library_followed(). Several add up; NULL ends it.
+void library_follow(const char *from, const char *to);
+// Whether `path` is one of those; then it is where it is now. The other the same
+// of an album value.
+bool library_followed(char *path, size_t size);
+bool library_album_followed(char *value, size_t size);
+
 // The ordering used everywhere (group by script, case/accent folded, leading
 // English/Italian articles skipped: "The Beatles" files under B). Exported so
 // the audiobook database can register the identical collation.

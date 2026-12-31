@@ -27,6 +27,7 @@
 #include "src/system/decode/mp4.h"
 #include "src/system/decode/apedec.h"
 #include "src/system/library/metadata.h"
+#include "src/system/library/pathmove.h"
 #include "src/system/core/utils.h"
 
 // The schema.
@@ -194,6 +195,10 @@ static const char *const SCHEMA[] = {
 	// Local: the settings the index was last filed under (rules_signature()),
 	// one row. A database without it was filed with nothing split or joined.
 	"CREATE TABLE IF NOT EXISTS ORGANIZE_STATE(id INT PRIMARY KEY, rules TEXT)",
+
+	// Local: the renames and moves on the card begun and not written down
+	// everywhere yet (see pathmove.h). Empty but for a power cut.
+	"CREATE TABLE IF NOT EXISTS PENDING_MOVES(id INTEGER PRIMARY KEY, source TEXT, target TEXT)",
 
 	"CREATE TABLE IF NOT EXISTS VERSION_TABLE( version_id INT,PRIMARY KEY(version_id))",
 	"CREATE TABLE IF NOT EXISTS COUNT_TABLE( cn INT)",
@@ -430,6 +435,13 @@ static bool scan_incomplete;
 // database fault.
 static volatile bool scan_stop_asked;
 static volatile int scan_found;
+
+// A file or folder is being renamed or moved (library_scan_hold()): the scan
+// thread leaves the run it is in and stands still until it is over.
+static pthread_mutex_t hold_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t hold_over = PTHREAD_COND_INITIALIZER;
+static volatile bool scan_hold;
+static bool scan_held; // the thread stands still
 static char scan_root[512];
 static char scan_folder[512];
 static pthread_mutex_t scan_folder_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -1799,7 +1811,7 @@ static bool playlist_table(const char *name, char *out, size_t out_size);
 static const char *const KEPT_TABLES[] = {
 	"FAVOURITES",			"PLAYBACK_STATE",		"PLAYBACK_QUEUE", "PLAYBACK_QUEUE_STATE",
 	"PLAYBACK_QUEUE_QUERY", "PLAYBACK_QUEUE_ALBUM", "PLAYLIST_MIGRATION",   "PLAY_COUNTS",
-	"PLAY_HISTORY", "LISTENING_DAYS", "SMART_LISTS", "PINS", "PLAYBACK_QUEUE_MIX",
+	"PLAY_HISTORY", "LISTENING_DAYS", "SMART_LISTS", "PINS", "PLAYBACK_QUEUE_MIX", "PENDING_MOVES",
 };
 
 // Copies one table from the attached damaged file. A table the damage reaches
@@ -2500,12 +2512,74 @@ bool library_album_same(const char *a, const char *b) {
 	return la == lb && strncasecmp(a, b, la) == 0;
 }
 
+// ---------------------------------------------------------------------------
+// Where a path went that the player still has in memory somewhere, from the
+// rename on the card until the interface has been round (see pathmove.h).
+// ---------------------------------------------------------------------------
+
+// Its own, taken last: a queue asks for every song, also while a big change has
+// the database.
+static pthread_mutex_t follow_lock = PTHREAD_MUTEX_INITIALIZER;
+
+#define FOLLOW_MAX 8
+static struct {
+	char from[900], to[900];
+} *follows;
+static volatile int follow_count;
+
+void library_follow(const char *from, const char *to) {
+	pthread_mutex_lock(&follow_lock);
+	if (!from) {
+		follow_count = 0;
+		free(follows);
+		follows = NULL;
+	} else if ((follows || (follows = malloc(FOLLOW_MAX * sizeof(*follows)))) && follow_count < FOLLOW_MAX) {
+		snprintf(follows[follow_count].from, sizeof(follows->from), "%s", from);
+		snprintf(follows[follow_count].to, sizeof(follows->to), "%s", to);
+		follow_count++;
+	}
+	pthread_mutex_unlock(&follow_lock);
+	if (!from) {
+		pthread_mutex_lock(&db_lock);
+		if (db) {
+			exec_quiet("DELETE FROM temp.MOVED_ALBUMS"); // not there before the first move
+		}
+		pthread_mutex_unlock(&db_lock);
+	}
+}
+
+// `path`, or where it is now, in `room`.
+static const char *followed(const char *path, char room[1024]) {
+	if (follow_count == 0 || !path || snprintf(room, 1024, "%s", path) >= 1024) {
+		return path;
+	}
+	bool other = false;
+	pthread_mutex_lock(&follow_lock);
+	for (int i = 0; i < follow_count; i++) {
+		other |= path_moved(room, 1024, follows[i].from, follows[i].to);
+	}
+	pthread_mutex_unlock(&follow_lock);
+	return other ? room : path;
+}
+
+bool library_followed(char *path, size_t size) {
+	char room[1024];
+	const char *now = followed(path, room);
+	bool other = now != path && strlen(now) < size;
+	if (other) {
+		memcpy(path, now, strlen(now) + 1);
+	}
+	return other;
+}
+
 bool library_fav_contains(const char *path) {
 	if (!path || !path[0]) {
 		return false;
 	}
 
 	pthread_mutex_lock(&db_lock);
+	char room[1024];
+	path = followed(path, room);
 	bool found = false;
 	sqlite3_stmt *stmt = NULL;
 	if (db && sqlite3_prepare_v2(db, "SELECT 1 FROM FAVOURITES WHERE path=?", -1, &stmt, NULL) == SQLITE_OK) {
@@ -2525,6 +2599,8 @@ bool library_fav_toggle(const char *path, const char *name, const char *artist) 
 	bool now_favourite = !library_fav_contains(path);
 
 	pthread_mutex_lock(&db_lock);
+	char room[1024];
+	path = followed(path, room);
 	sqlite3_stmt *stmt = NULL;
 	if (db) {
 		if (now_favourite) {
@@ -2558,6 +2634,8 @@ void library_note_play(const char *path) {
 		return;
 	}
 	pthread_mutex_lock(&db_lock);
+	char room[1024];
+	path = followed(path, room);
 	sqlite3_stmt *stmt = NULL;
 	// An upsert and not INSERT OR REPLACE: the row keeps its row id, so an open
 	// list of the most played -- and a queue built on one -- is not left
@@ -2592,6 +2670,8 @@ void library_history_add(const char *path, const char *name, const char *artist,
 		return;
 	}
 	pthread_mutex_lock(&db_lock);
+	char room[1024];
+	path = followed(path, room);
 	sqlite3_stmt *stmt = NULL;
 	if (db && sqlite3_prepare_v2(db, "INSERT INTO PLAY_HISTORY(path, name, artist, played_at) VALUES(?1, ?2, ?3, ?4)", -1, &stmt, NULL) == SQLITE_OK) {
 		sqlite3_bind_text(stmt, 1, path, -1, SQLITE_TRANSIENT);
@@ -6026,6 +6106,8 @@ typedef struct {
 	bool lists_failed; // memory ran out: nothing is taken out this time
 } walk_t;
 
+static unsigned pins_revision = 1;
+
 static sqlite3_stmt *stmt_under_media;
 static sqlite3_stmt *stmt_under_folders;
 
@@ -6937,6 +7019,331 @@ int library_forget_deleted(const char *const *paths, int count) {
 	return removed;
 }
 
+// ---------------------------------------------------------------------------
+// Renamed and moved (see pathmove.h)
+// ---------------------------------------------------------------------------
+
+// Runs `sql` with the two paths. With db_lock held, inside a change.
+static bool moved_exec(const char *sql, const char *from, const char *to) {
+	sqlite3_stmt *stmt = NULL;
+	int rc = sqlite3_prepare_v2(db, sql, -1, &stmt, NULL);
+	if (rc == SQLITE_OK) {
+		sqlite3_bind_text(stmt, 1, from, -1, SQLITE_STATIC);
+		if (sqlite3_bind_parameter_count(stmt) > 1) {
+			sqlite3_bind_text(stmt, 2, to, -1, SQLITE_STATIC);
+		}
+		rc = sqlite3_step(stmt);
+	}
+	sqlite3_finalize(stmt);
+	if (rc != SQLITE_DONE && rc != SQLITE_ROW) {
+		note_damage(rc);
+		fprintf(stderr, "library: '%s' could not be followed: %s\n", from, sqlite3_errmsg(db));
+		return false;
+	}
+	return true;
+}
+
+// The rows of `table` go along, and take the place of one that is there.
+#define MOVED(table, c) \
+	"UPDATE OR REPLACE " table " SET " c "=" PATH_NEW(c) " WHERE " PATH_UNDER(c) " AND " c " COLLATE BINARY<>" PATH_NEW(c)
+
+// What counts something is added up with what the new path has already: the file
+// that was there before under that name, or the same one, counted since.
+static const char *const MOVED_STEPS[] = {
+	"UPDATE PLAY_COUNTS AS p SET plays=p.plays+q.plays, last_played=max(COALESCE(p.last_played,0),COALESCE(q.last_played,0))"
+	" FROM PLAY_COUNTS q WHERE q.path=" PATH_NEW("p.path") " AND " PATH_UNDER("p.path") " AND p.path<>q.path",
+	MOVED("PLAY_COUNTS", "path"),
+	"UPDATE LISTENING_DAYS AS p SET seconds=p.seconds+q.seconds, plays=p.plays+q.plays"
+	" FROM LISTENING_DAYS q WHERE q.path=" PATH_NEW("p.path") " AND q.day=p.day AND " PATH_UNDER("p.path")
+	" AND p.path<>q.path",
+	MOVED("LISTENING_DAYS", "path"),
+	MOVED("FAVOURITES", "path"),
+	MOVED("PLAY_HISTORY", "path"),
+	MOVED("PLAYBACK_STATE", "path"),
+	MOVED("PLAYBACK_QUEUE", "path"),
+	"UPDATE OR REPLACE PINS SET value=" PATH_NEW("value") " WHERE kind=0 AND " PATH_UNDER("value"),
+	"UPDATE PLAYBACK_QUEUE_MIX SET value=" PATH_NEW("value") " WHERE filter=0 AND " PATH_UNDER("value"),
+	MOVED("MEDIA_TABLE", "path"),
+	MOVED("FOLDER_TABLE", "path"),
+	MOVED("CUE_STATE", "path"),
+	MOVED("CUE_STATE", "audio"),
+	MOVED("ARTIST_LINK", "path"),
+	MOVED("ALBUM_ARTIST_LINK", "path"),
+	MOVED("GENRE_LINK", "path"),
+};
+
+// What the index still has at the new path is not there: nothing was.
+static const char *const MOVED_CLEAR[] = {
+	"DELETE FROM ARTIST_LINK WHERE " PATH_UNDER("path"),
+	"DELETE FROM ALBUM_ARTIST_LINK WHERE " PATH_UNDER("path"),
+	"DELETE FROM GENRE_LINK WHERE " PATH_UNDER("path"),
+	"DELETE FROM FOLDER_TABLE WHERE " PATH_UNDER("path"),
+	"DELETE FROM CUE_STATE WHERE " PATH_UNDER("path"),
+	"DELETE FROM MEDIA_TABLE WHERE " PATH_UNDER("path"), // last: its count is looked at
+};
+
+static bool moved_playlists(const char *from, const char *to) {
+	sqlite3_stmt *lists = NULL;
+	if (sqlite3_prepare_v2(db, "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'M3U\\_%' ESCAPE '\\'", -1,
+						   &lists, NULL) != SQLITE_OK) {
+		return false;
+	}
+	bool ok = true;
+	while (ok && sqlite3_step(lists) == SQLITE_ROW) {
+		const char *table = (const char *)sqlite3_column_text(lists, 0);
+		char quoted[PLAYLIST_TABLE_MAX];
+		if (!table || !playlist_table(table + strlen(LIBRARY_PLAYLIST_PREFIX), quoted, sizeof(quoted))) {
+			continue;
+		}
+		char *sql = sqlite3_mprintf("UPDATE %s SET path=" PATH_NEW("path") " WHERE " PATH_UNDER("path"), quoted);
+		ok = sql && moved_exec(sql, from, to);
+		sqlite3_free(sql);
+	}
+	sqlite3_finalize(lists);
+	return ok;
+}
+
+// The album values the last move changed, for what the interface has in memory.
+#define MOVED_ALBUMS "CREATE TEMP TABLE IF NOT EXISTS MOVED_ALBUMS(old TEXT PRIMARY KEY, new TEXT)"
+#define MOVED_ROWS "CREATE TEMP TABLE IF NOT EXISTS MOVED_ROWS(id INTEGER PRIMARY KEY, album TEXT COLLATE NOCASE, old TEXT)"
+
+// A file without an album artist is on the album of its folder, and with "Join
+// albums" any album may be: the names those files carry are filed again, and
+// what points at an album that has another key now goes along. Called when the
+// rows have moved, with db_lock held.
+static bool moved_albums_rekey(const char *to) {
+	// As the index is filed, which need not be what the settings say. A run of
+	// the scan thread that is held up has its own already.
+	pthread_mutex_lock(&hold_lock);
+	if (!scan_running) {
+		rules.join_albums = count_rows("SELECT rules LIKE '%/j1/%' FROM ORGANIZE_STATE") == 1;
+		rules.merge_albums_by_name = count_rows("SELECT rules LIKE '%/m1' FROM ORGANIZE_STATE") == 1;
+	}
+	bool joined = rules.join_albums;
+	pthread_mutex_unlock(&hold_lock);
+
+	bool ok = exec(MOVED_ROWS) && exec("DELETE FROM MOVED_ROWS") &&
+			  moved_exec(joined ? "INSERT INTO MOVED_ROWS SELECT rowid,album,album_key FROM MEDIA_TABLE WHERE album IN"
+								  " (SELECT album FROM MEDIA_TABLE WHERE album<>'' AND " PATH_UNDER("path") ")"
+								: "INSERT INTO MOVED_ROWS SELECT rowid,album,album_key FROM MEDIA_TABLE WHERE album IN"
+								  " (SELECT album FROM MEDIA_TABLE WHERE album<>'' AND album_key GLOB 'd*' AND " PATH_UNDER("path") ")",
+						 to, NULL);
+	sqlite3_stmt *names = NULL;
+	if (!ok || sqlite3_prepare_v2(db, "SELECT DISTINCT album FROM MOVED_ROWS", -1, &names, NULL) != SQLITE_OK) {
+		return false;
+	}
+	while (ok && sqlite3_step(names) == SQLITE_ROW) {
+		const char *album = (const char *)sqlite3_column_text(names, 0);
+		ok = !album || album_join_one(album) >= 0;
+	}
+	sqlite3_finalize(names);
+
+	// The song's own days, then whatever names an album nothing is on any more:
+	// that is the one most of its songs are on now.
+	return ok &&
+		   exec("UPDATE LISTENING_DAYS AS d SET album_value=m.album||char(31)||m.album_key FROM MOVED_ROWS r"
+				" JOIN MEDIA_TABLE m ON m.rowid=r.id WHERE m.album_key<>r.old AND d.path=m.path COLLATE BINARY"
+				" AND d.album_value=r.album||char(31)||r.old") &&
+		   exec("INSERT OR IGNORE INTO MOVED_ALBUMS SELECT r.album||char(31)||r.old, m.album||char(31)||m.album_key"
+				" FROM MOVED_ROWS r JOIN MEDIA_TABLE m ON m.rowid=r.id WHERE NOT EXISTS (SELECT 1 FROM MEDIA_TABLE x"
+				" WHERE x.album=r.album AND x.album_key=r.old) GROUP BY 1,2 ORDER BY COUNT(*) DESC") &&
+		   exec("UPDATE LISTENING_DAYS SET album_value=(SELECT new FROM MOVED_ALBUMS WHERE old=album_value)"
+				" WHERE album_value IN (SELECT old FROM MOVED_ALBUMS)") &&
+		   exec("UPDATE OR REPLACE PINS SET value=(SELECT new FROM MOVED_ALBUMS WHERE old=value)"
+				" WHERE kind=1 AND value IN (SELECT old FROM MOVED_ALBUMS)") &&
+		   exec("UPDATE PLAYBACK_QUEUE_ALBUM SET album=(SELECT new FROM MOVED_ALBUMS WHERE old=album)"
+				" WHERE album IN (SELECT old FROM MOVED_ALBUMS)") &&
+		   exec("UPDATE PLAYBACK_QUEUE_QUERY SET value=(SELECT new FROM MOVED_ALBUMS WHERE old=value)"
+				" WHERE filter=1 AND value IN (SELECT old FROM MOVED_ALBUMS)") &&
+		   exec("UPDATE PLAYBACK_QUEUE_MIX SET value=(SELECT new FROM MOVED_ALBUMS WHERE old=value)"
+				" WHERE filter=1 AND value IN (SELECT old FROM MOVED_ALBUMS)") &&
+		   exec("DELETE FROM MOVED_ROWS");
+}
+_Static_assert(LIBRARY_FILTER_ALBUM == 1 && LIBRARY_PIN_SONG == 0 && LIBRARY_PIN_ALBUM == 1, "in the statements above");
+
+// A smart playlist whose folder rule is the name of the folder takes the new
+// one, where the rule finds nothing else: it holds the same songs after.
+static bool moved_smart_lists(const char *from, const char *to) {
+	const char *was = strrchr(from, '/'), *is = strrchr(to, '/');
+	if (!was || !is || strcasecmp(was, is) == 0) {
+		return true;
+	}
+	char pattern[2 * 256 + 3];
+	if (!search_pattern(was + 1, pattern, sizeof(pattern))) {
+		return true;
+	}
+	char *sql = sqlite3_mprintf(
+		"UPDATE SMART_LISTS SET folder=%Q WHERE foldcase(folder)=foldcase(%Q)"
+		" AND EXISTS (SELECT 1 FROM MEDIA_TABLE WHERE path>=%Q||'/' AND path<%Q||'0')"
+		" AND NOT EXISTS (SELECT 1 FROM MEDIA_TABLE WHERE foldcase(substr(path,length(%Q)+1)) LIKE '%q/%%' ESCAPE '\\')",
+		is + 1, was + 1, to, to, card_root, pattern);
+	bool ok = sql && exec(sql);
+	sqlite3_free(sql);
+	if (ok && sqlite3_changes(db) > 0) {
+		smart_revision++;
+	}
+	return ok;
+}
+
+// The name of a file or folder at the root of the card, NULL for any other.
+static const char *name_at_root(const char *path) {
+	size_t n = strlen(card_root);
+	return n && strncmp(path, card_root, n) == 0 && path[n] == '/' && !strchr(path + n + 1, '/') ? path + n + 1 : NULL;
+}
+
+// The folders chosen for the scan are kept as such names.
+static void moved_scan_folder(const char *from, const char *to) {
+	const char *was = name_at_root(from), *is = name_at_root(to);
+	if (!was || !is) {
+		return;
+	}
+	int count = 0;
+	char **names = library_scan_folders(&count);
+	for (int i = 0; i < count; i++) {
+		char *name = strcasecmp(names[i], was) == 0 ? strdup(is) : NULL;
+		if (name) {
+			free(names[i]);
+			names[i] = name;
+			lines_write(SCAN_FOLDERS_FILE, (const char *const *)names, count);
+			pthread_mutex_lock(&hold_lock); // a run that is held up goes on with it
+			scan_folders_load();
+			pthread_mutex_unlock(&hold_lock);
+			break;
+		}
+	}
+	names_free(names, count);
+}
+
+// Whether it is a file without a title, which is listed by its name.
+static bool moved_untitled(const char *to) {
+	struct stat st;
+	song_metadata_t *tags = stat(to, &st) == 0 && S_ISREG(st.st_mode) && !cue_is_sheet(to) ? malloc(sizeof(*tags)) : NULL;
+	if (!tags) {
+		return false;
+	}
+	metadata_read(to, tags);
+	bool untitled = !tags->title[0];
+	free(tags);
+	return untitled;
+}
+
+static bool moved_title(const char *to) {
+	char title[256], character[16];
+	int group = 0;
+	snprintf(title, sizeof(title), "%s", strrchr(to, '/') + 1);
+	char *dot = strrchr(title, '.');
+	if (dot) {
+		*dot = '\0';
+	}
+	index_character(title, character, sizeof(character), &group);
+	char *sql = sqlite3_mprintf("UPDATE MEDIA_TABLE SET name=%Q, sortkey=sortkey(%Q), character=%Q WHERE path=%Q", title,
+								title, character, to);
+	bool ok = sql && exec(sql);
+	sqlite3_free(sql);
+	return ok;
+}
+
+bool library_paths_moved(const char *from, const char *to) {
+	moved_scan_folder(from, to);
+	bool untitled = moved_untitled(to);
+	uint32_t started_ms = now_ms();
+	pthread_mutex_lock(&db_lock);
+	if (!db || !exec(MOVED_ALBUMS) || !change_begin()) {
+		pthread_mutex_unlock(&db_lock);
+		return false;
+	}
+	// Room for the indexes of the tracks, which all move: given back below.
+	exec("PRAGMA cache_size=-2048");
+
+	bool ok = true;
+	int cleared = 0;
+	if (strcasecmp(from, to) != 0) {
+		for (size_t i = 0; ok && i < sizeof(MOVED_CLEAR) / sizeof(MOVED_CLEAR[0]); i++) {
+			ok = moved_exec(MOVED_CLEAR[i], to, NULL);
+			cleared = sqlite3_changes(db);
+		}
+	}
+	for (size_t i = 0; ok && i < sizeof(MOVED_STEPS) / sizeof(MOVED_STEPS[0]); i++) {
+		ok = moved_exec(MOVED_STEPS[i], from, to);
+	}
+	ok = ok && moved_playlists(from, to) && (!untitled || moved_title(to)) && moved_albums_rekey(to) && moved_smart_lists(from, to);
+	if (ok && cleared > 0) {
+		prune_names();
+		exec("DELETE FROM COUNT_TABLE");
+		ok = exec("INSERT INTO COUNT_TABLE(cn) SELECT COUNT(*) FROM MEDIA_TABLE");
+	}
+	ok = change_end(ok) && ok;
+
+	exec("PRAGMA cache_size=-256");
+	sqlite3_db_release_memory(db);
+	if (ok) {
+		bump_all_generations();
+		stats_revision++;
+		pins_revision++;
+	}
+	pthread_mutex_unlock(&db_lock);
+	printf("library: '%s' %s '%s' in %u ms\n", from, ok ? "is now" : "could not be written down as", to,
+		   now_ms() - started_ms);
+	return ok;
+}
+
+bool library_album_followed(char *value, size_t size) {
+	bool other = false;
+	pthread_mutex_lock(&db_lock);
+	sqlite3_stmt *stmt = NULL;
+	// No such table before the first move, which is no error to speak of.
+	if (db && follow_count > 0 && value[0] &&
+		sqlite3_prepare_v2(db, "SELECT new FROM MOVED_ALBUMS WHERE old=?1", -1, &stmt, NULL) == SQLITE_OK) {
+		sqlite3_bind_text(stmt, 1, value, -1, SQLITE_TRANSIENT);
+		if (sqlite3_step(stmt) == SQLITE_ROW) {
+			snprintf(value, size, "%s", (const char *)sqlite3_column_text(stmt, 0));
+			other = true;
+		}
+	}
+	sqlite3_finalize(stmt);
+	pthread_mutex_unlock(&db_lock);
+	return other;
+}
+
+long long library_move_note(const char *from, const char *to) {
+	pthread_mutex_lock(&db_lock);
+	long long id = 0;
+	if (db) {
+		bool ok = moved_exec("INSERT INTO PENDING_MOVES(source,target) VALUES(?1,?2)", from, to);
+		id = ok ? sqlite3_last_insert_rowid(db) : -1;
+	}
+	pthread_mutex_unlock(&db_lock);
+	return id;
+}
+
+long long library_move_noted(long long after, char *from, char *to, size_t size) {
+	pthread_mutex_lock(&db_lock);
+	long long id = 0;
+	sqlite3_stmt *stmt = NULL;
+	if (db && sqlite3_prepare_v2(db, "SELECT id,source,target FROM PENDING_MOVES WHERE id>?1 ORDER BY id LIMIT 1", -1,
+								 &stmt, NULL) == SQLITE_OK) {
+		sqlite3_bind_int64(stmt, 1, after);
+		if (sqlite3_step(stmt) == SQLITE_ROW) {
+			id = sqlite3_column_int64(stmt, 0);
+			snprintf(from, size, "%s", (const char *)sqlite3_column_text(stmt, 1));
+			snprintf(to, size, "%s", (const char *)sqlite3_column_text(stmt, 2));
+		}
+	}
+	sqlite3_finalize(stmt);
+	pthread_mutex_unlock(&db_lock);
+	return id;
+}
+
+void library_move_settled(long long id) {
+	char sql[80];
+	snprintf(sql, sizeof(sql), "DELETE FROM PENDING_MOVES WHERE id=%lld", id);
+	pthread_mutex_lock(&db_lock);
+	if (db && id > 0) {
+		exec(sql);
+	}
+	pthread_mutex_unlock(&db_lock);
+}
+
 // Takes out what the walk found gone. Returns how many tracks went, or -1
 // when it would not.
 //
@@ -7181,7 +7588,7 @@ static void update_run(void) {
 
 		if (walk_pending(&walk) > 0 && !scan_cancel) {
 			printf("library: %d new file(s) and %d changed one(s) to read\n", walk.found.count, walk.reread.count);
-			if (!reading && update_listener) {
+			if (!reading && update_listener && scan_mode == SCAN_UPDATE) {
 				update_listener(LIBRARY_UPDATE_ADDING, walk.found.count, 0, walk.reread.count);
 			}
 			reading = true;
@@ -7380,6 +7787,78 @@ static bool reorganize_run(void) {
 	return done;
 }
 
+static bool scan_was_held(void);
+
+// After a run: the playlists brought in step, and everything a hold cut short.
+// Whether there was one.
+static bool scan_rest(void) {
+	for (bool cut = false;; cut = true) {
+		bool finished = cut || scan_mode == SCAN_UPDATE ? update_outcome == LIBRARY_UPDATE_FINISHED : true;
+		if (finished && !scan_cancel && !scan_db_failed && !scan_incomplete) {
+			playlists_follow_library();
+		}
+		if (!scan_was_held()) {
+			return cut;
+		}
+		int added = update_added, removed = update_removed, replaced = update_replaced;
+		update_run();
+		if (cut || scan_mode == SCAN_UPDATE) {
+			update_added += added;
+			update_removed += removed;
+			update_replaced += replaced;
+		}
+	}
+}
+
+static bool reorganize_to_the_end(void) {
+	bool done;
+	do {
+		done = reorganize_run();
+	} while (!done && scan_was_held());
+	return done;
+}
+
+void library_scan_hold(void) {
+	pthread_mutex_lock(&hold_lock);
+	scan_hold = true;
+	while (scan_running && !scan_held) {
+		scan_cancel = true;
+		pthread_mutex_unlock(&hold_lock);
+		usleep(5 * 1000);
+		pthread_mutex_lock(&hold_lock);
+	}
+	pthread_mutex_unlock(&hold_lock);
+}
+
+void library_scan_release(void) {
+	pthread_mutex_lock(&hold_lock);
+	scan_hold = false;
+	pthread_cond_broadcast(&hold_over);
+	pthread_mutex_unlock(&hold_lock);
+}
+
+// Between two runs of the scan thread. Whether one was cut short by a hold,
+// which is over now, and has to be taken up again.
+static bool scan_was_held(void) {
+	pthread_mutex_lock(&hold_lock);
+	bool held = scan_hold;
+	while (scan_hold && !scan_stop_asked) {
+		scan_held = true;
+		struct timespec soon;
+		clock_gettime(CLOCK_REALTIME, &soon);
+		soon.tv_sec++; // library_scan_stop() only raises its flags
+		pthread_cond_timedwait(&hold_over, &hold_lock, &soon);
+	}
+	scan_held = false;
+	if (held && !scan_db_failed) {
+		scan_cancel = false;
+		scan_cancel = scan_stop_asked;
+	}
+	bool again = held && !scan_cancel;
+	pthread_mutex_unlock(&hold_lock);
+	return again;
+}
+
 static void *scan_thread_func(void *arg) {
 	(void)arg;
 
@@ -7393,6 +7872,8 @@ static void *scan_thread_func(void *arg) {
 		thread_be_low_priority("library update");
 	}
 
+	bool cut = false; // held up at least once
+	scan_was_held();
 	switch (scan_mode) {
 	case SCAN_FULL:
 		full_scan_run();
@@ -7404,10 +7885,13 @@ static void *scan_thread_func(void *arg) {
 			scan_id_base = 0;
 			full_scan_run();
 		}
+		// Detect changes reads what a scan cut short has not, and the filing it
+		// did not come to is done after.
+		cut = scan_rest();
+		if (cut && !scan_cancel && !scan_db_failed) {
+			reorganize_to_the_end();
+		}
 		if (!scan_cancel && !scan_db_failed) {
-			if (!scan_incomplete) {
-				playlists_follow_library();
-			}
 			if (update_listener) {
 				update_listener(LIBRARY_UPDATE_SCANNED, 0, 0, 0);
 			}
@@ -7415,10 +7899,7 @@ static void *scan_thread_func(void *arg) {
 		break;
 	case SCAN_UPDATE:
 		update_run();
-		if (update_outcome == LIBRARY_UPDATE_FINISHED && !scan_cancel && !scan_db_failed &&
-			!scan_incomplete) {
-			playlists_follow_library();
-		}
+		scan_rest();
 		break;
 	case SCAN_REORGANIZE:
 		break;
@@ -7435,6 +7916,7 @@ static void *scan_thread_func(void *arg) {
 	bool attempted = false;
 	bool done = false;
 	for (;;) {
+		scan_was_held();
 		pthread_mutex_lock(&rules_lock);
 		bool wanted = reorganize_pending || (scan_mode == SCAN_REORGANIZE && !attempted);
 		bool again = wanted && done == attempted && !scan_cancel && !scan_db_failed;
@@ -7466,7 +7948,7 @@ static void *scan_thread_func(void *arg) {
 		}
 		pthread_mutex_unlock(&rules_lock);
 		attempted = true;
-		done = reorganize_run();
+		done = reorganize_to_the_end();
 	}
 	return NULL;
 }
@@ -7483,6 +7965,7 @@ static bool scan_launch(const char *root, scan_mode_t mode) {
 	if (root && root[0]) {
 		snprintf(scan_root, sizeof(scan_root), "%s", root);
 	}
+	pthread_mutex_lock(&hold_lock); // see moved_albums_rekey()
 	scan_folders_load();
 	rules_load(&rules);
 	scan_mode = mode;
@@ -7492,6 +7975,7 @@ static bool scan_launch(const char *root, scan_mode_t mode) {
 	scan_stop_asked = false;
 	scan_db_failed = false;
 	scan_running = true;
+	pthread_mutex_unlock(&hold_lock);
 	set_scan_folder(mode == SCAN_REORGANIZE ? "" : root);
 
 	// Off by default: a line per file is a write to the card per file, which
@@ -7752,7 +8236,8 @@ void library_queue_save_query(const library_index_spec_t *spec, int position, co
 				}
 				sqlite3_reset(stmt);
 				sqlite3_bind_int(stmt, 1, i);
-				sqlite3_bind_text(stmt, 2, extra[i], -1, SQLITE_TRANSIENT);
+				char room[1024];
+				sqlite3_bind_text(stmt, 2, followed(extra[i], room), -1, SQLITE_TRANSIENT);
 				// Where it actually sits, so the restore puts it back there
 				// instead of in front of playback.
 				sqlite3_bind_int(stmt, 3, extra_slots ? extra_slots[i] : -1);
@@ -8596,6 +9081,8 @@ void library_playback_state_save(const char *path, double position) {
 		return;
 	}
 	pthread_mutex_lock(&db_lock);
+	char room[1024];
+	path = followed(path, room);
 	sqlite3_stmt *stmt = NULL;
 	if (db && sqlite3_prepare_v2(db,
 								 "INSERT OR REPLACE INTO PLAYBACK_STATE(id,path,position,updated_at)"
@@ -8658,8 +9145,9 @@ void library_queue_save(const char *const *paths, int count, int current_index, 
 			if (!paths[i] || !paths[i][0]) {
 				continue;
 			}
+			char room[1024];
 			sqlite3_bind_int(stmt, 1, i);
-			sqlite3_bind_text(stmt, 2, paths[i], -1, SQLITE_TRANSIENT);
+			sqlite3_bind_text(stmt, 2, followed(paths[i], room), -1, SQLITE_TRANSIENT);
 			sqlite3_step(stmt);
 			sqlite3_reset(stmt);
 		}
@@ -9036,6 +9524,8 @@ void library_stats_record(unsigned session, const char *path, const char *day, d
 	if (seconds == 0 && plays == 0)
 		return;
 	pthread_mutex_lock(&db_lock);
+	char room[1024];
+	path = followed(path, room);
 	sqlite3_stmt *stmt = NULL;
 	if (db && session == stats_session &&
 	    sqlite3_prepare_v2(
@@ -9248,8 +9738,6 @@ void library_stats_read(stats_period_t period, time_t now, listening_stats_t *ou
 // ---------------------------------------------------------------------------
 // Home: what is pinned to it, and the albums played last
 // ---------------------------------------------------------------------------
-
-static unsigned pins_revision = 1;
 
 static unsigned lists_revision_locked(void) {
 	return pins_revision + smart_revision + stats_session + generation[GEN_MEDIA] + generation[GEN_PLAYLISTS];
