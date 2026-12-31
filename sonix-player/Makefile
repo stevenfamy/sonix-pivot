@@ -166,6 +166,7 @@ FREETYPE_VER = 2.13.3
 FREETYPE_TARBALL = freetype-$(FREETYPE_VER).tar.xz
 FREETYPE_URL = https://download.savannah.gnu.org/releases/freetype/$(FREETYPE_TARBALL)
 FREETYPE_URL_MIRROR = https://downloads.sourceforge.net/project/freetype/freetype2/$(FREETYPE_VER)/$(FREETYPE_TARBALL)
+FREETYPE_SHA256 = 0550350666d427c74daeb85d5ac7bb353acba5f76956395995311a9c6f063289
 FREETYPE_SRC = $(CURDIR)/freetype-$(FREETYPE_VER)
 FREETYPE_PREFIX = $(CURDIR)/freetype-target
 
@@ -184,6 +185,7 @@ OGG_VER = 1.3.5
 OGG_TARBALL = libogg-$(OGG_VER).tar.gz
 OGG_URL = https://downloads.xiph.org/releases/ogg/$(OGG_TARBALL)
 OGG_URL_MIRROR = https://ftp.osuosl.org/pub/xiph/releases/ogg/$(OGG_TARBALL)
+OGG_SHA256 = 0eb4b4b9420a0f51db142ba3f9c64b333f826532dc0f48c6410ae51f4799b664
 OGG_SRC = $(CURDIR)/libogg-$(OGG_VER)
 OGG_LIB = $(AUDIO_PREFIX)/lib/libogg.a
 
@@ -191,6 +193,7 @@ OPUS_VER = 1.4
 OPUS_TARBALL = opus-$(OPUS_VER).tar.gz
 OPUS_URL = https://downloads.xiph.org/releases/opus/$(OPUS_TARBALL)
 OPUS_URL_MIRROR = https://ftp.osuosl.org/pub/xiph/releases/opus/$(OPUS_TARBALL)
+OPUS_SHA256 = c9b32b4253be5ae63d1ff16eea06b94b5f0f2951b7a02aceef58e3a3ce49c51f
 OPUS_SRC = $(CURDIR)/opus-$(OPUS_VER)
 OPUS_LIB = $(AUDIO_PREFIX)/lib/libopus.a
 
@@ -198,6 +201,7 @@ OPUSFILE_VER = 0.12
 OPUSFILE_TARBALL = opusfile-$(OPUSFILE_VER).tar.gz
 OPUSFILE_URL = https://downloads.xiph.org/releases/opus/$(OPUSFILE_TARBALL)
 OPUSFILE_URL_MIRROR = https://ftp.osuosl.org/pub/xiph/releases/opus/$(OPUSFILE_TARBALL)
+OPUSFILE_SHA256 = 118d8601c12dd6a44f52423e68ca9083cc9f2bfe72da7a8c1acb22a80ae3550b
 OPUSFILE_SRC = $(CURDIR)/opusfile-$(OPUSFILE_VER)
 OPUSFILE_LIB = $(AUDIO_PREFIX)/lib/libopusfile.a
 
@@ -205,6 +209,7 @@ WAVPACK_VER = 5.6.0
 WAVPACK_TARBALL = wavpack-$(WAVPACK_VER).tar.xz
 WAVPACK_URL = https://www.wavpack.com/$(WAVPACK_TARBALL)
 WAVPACK_URL_MIRROR = https://github.com/dbry/WavPack/releases/download/$(WAVPACK_VER)/$(WAVPACK_TARBALL)
+WAVPACK_SHA256 = af8035f457509c3d338b895875228a9b81de276c88c79bb2d3e31d9b605da9a9
 WAVPACK_SRC = $(CURDIR)/wavpack-$(WAVPACK_VER)
 WAVPACK_LIB = $(AUDIO_PREFIX)/lib/libwavpack.a
 
@@ -441,6 +446,7 @@ $(FREETYPE_PREFIX)/lib/libfreetype.a: $(CROSS_CC)
 		wget -O $(FREETYPE_TARBALL) $(FREETYPE_URL) || \
 		wget -O $(FREETYPE_TARBALL) $(FREETYPE_URL_MIRROR); \
 	fi
+	echo "$(FREETYPE_SHA256)  $(FREETYPE_TARBALL)" | sha256sum -c -
 	rm -rf $(FREETYPE_SRC) && tar xf $(FREETYPE_TARBALL)
 	cd $(FREETYPE_SRC) && PATH="$(ROCKBOX_TOOLCHAIN_DIR)/bin:$$PATH" ./configure \
 		--host=mipsel-rockbox-linux-gnu \
@@ -471,6 +477,7 @@ $(OGG_LIB): $(CROSS_CC)
 	@if [ ! -f $(OGG_TARBALL) ]; then \
 		wget -O $(OGG_TARBALL) $(OGG_URL) || wget -O $(OGG_TARBALL) $(OGG_URL_MIRROR); \
 	fi
+	echo "$(OGG_SHA256)  $(OGG_TARBALL)" | sha256sum -c -
 	rm -rf $(OGG_SRC) && tar xf $(OGG_TARBALL)
 	cd $(OGG_SRC) && $(CROSS_PATH) ./configure $(CROSS_COMMON) $(CROSS_TOOLS)
 	$(CROSS_PATH) $(MAKE) -C $(OGG_SRC)
@@ -483,6 +490,7 @@ $(OPUS_LIB): $(CROSS_CC)
 	@if [ ! -f $(OPUS_TARBALL) ]; then \
 		wget -O $(OPUS_TARBALL) $(OPUS_URL) || wget -O $(OPUS_TARBALL) $(OPUS_URL_MIRROR); \
 	fi
+	echo "$(OPUS_SHA256)  $(OPUS_TARBALL)" | sha256sum -c -
 	rm -rf $(OPUS_SRC) && tar xf $(OPUS_TARBALL)
 	cd $(OPUS_SRC) && $(CROSS_PATH) ./configure $(CROSS_COMMON) \
 		--enable-fixed-point --disable-doc --disable-extra-programs \
@@ -499,6 +507,7 @@ $(OPUSFILE_LIB): $(CROSS_CC) $(OGG_LIB) $(OPUS_LIB)
 	@if [ ! -f $(OPUSFILE_TARBALL) ]; then \
 		wget -O $(OPUSFILE_TARBALL) $(OPUSFILE_URL) || wget -O $(OPUSFILE_TARBALL) $(OPUSFILE_URL_MIRROR); \
 	fi
+	echo "$(OPUSFILE_SHA256)  $(OPUSFILE_TARBALL)" | sha256sum -c -
 	rm -rf $(OPUSFILE_SRC) && tar xf $(OPUSFILE_TARBALL)
 	cd $(OPUSFILE_SRC) && $(CROSS_PATH) ./configure $(CROSS_COMMON) \
 		--disable-http --disable-examples --disable-doc \
@@ -517,6 +526,7 @@ $(WAVPACK_LIB): $(CROSS_CC)
 	@if [ ! -f $(WAVPACK_TARBALL) ]; then \
 		wget -O $(WAVPACK_TARBALL) $(WAVPACK_URL) || wget -O $(WAVPACK_TARBALL) $(WAVPACK_URL_MIRROR) || { rm -f $(WAVPACK_TARBALL); exit 1; }; \
 	fi
+	echo "$(WAVPACK_SHA256)  $(WAVPACK_TARBALL)" | sha256sum -c -
 	rm -rf $(WAVPACK_SRC) && tar xf $(WAVPACK_TARBALL)
 	cd $(WAVPACK_SRC) && $(CROSS_PATH) ./configure $(CROSS_COMMON) \
 		--disable-apps --disable-man --disable-asm \
