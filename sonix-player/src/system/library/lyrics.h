@@ -2,6 +2,7 @@
 #define LYRICS_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 // The words of a track, for the player's lyrics view.
@@ -38,6 +39,10 @@ bool lyrics_load(const char *path, const char *title, lyrics_t *out);
 // Whether there is a file with them beside the track, 1 or 3 above, without
 // reading it.
 bool lyrics_beside(const char *path, const char *title);
+
+// "<dir>/<file name without its extension>.<ext>", the first of those files. The
+// tracks of a CUE sheet are one file, so theirs carry the track: "album - 03.lrc".
+bool lyrics_path_for(const char *path, const char *ext, char *out, size_t size);
 
 void lyrics_free(lyrics_t *lyrics);
 

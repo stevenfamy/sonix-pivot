@@ -6,6 +6,7 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "src/system/library/cue.h"
 #include "src/system/library/metadata.h"
 
 #define LYRICS_FILE_MAX (256 * 1024)
@@ -145,7 +146,7 @@ static char *read_beside(const char *path, const char *name, size_t name_len, co
 	}
 	const char *slash = strrchr(path, '/');
 	size_t dir_len = slash ? (size_t)(slash - path) : 0;
-	char candidate[1100]; // as long as lrclib_save() writes, which must not go over one unseen
+	char candidate[1100];
 	int n = snprintf(candidate, sizeof(candidate), "%.*s%s%.*s.%s", (int)dir_len, path, slash ? "/" : "", (int)name_len,
 					 name, ext);
 	if (n <= 0 || (size_t)n >= sizeof(candidate)) {
@@ -157,13 +158,26 @@ static char *read_beside(const char *path, const char *name, size_t name_len, co
 	return read_text_file(candidate);
 }
 
-static char *read_by_names(const char *path, const char *title, const char *ext, bool only_look) {
+bool lyrics_path_for(const char *path, const char *ext, char *out, size_t size) {
 	const char *slash = strrchr(path, '/');
 	const char *base = slash ? slash + 1 : path;
 	const char *dot = strrchr(base, '.');
-	size_t base_len = dot && dot != base ? (size_t)(dot - base) : strlen(base);
+	size_t stem = dot && dot != base ? (size_t)(dot - path) : strlen(path);
+	char sheet[1100], track[16] = "";
+	int number = cue_split_path(path, sheet, sizeof(sheet));
+	if (number > 0) {
+		snprintf(track, sizeof(track), " - %02d", number);
+	}
+	int n = snprintf(out, size, "%.*s%s.%s", (int)stem, path, track, ext);
+	return n > 0 && (size_t)n < size;
+}
 
-	char *text = read_beside(path, base, base_len, ext, only_look);
+static char *read_by_names(const char *path, const char *title, const char *ext, bool only_look) {
+	char own[1100]; // as long as lrclib_save() writes, which must not go over one unseen
+	char *text = NULL;
+	if (lyrics_path_for(path, ext, own, sizeof(own))) {
+		text = !only_look ? read_text_file(own) : access(own, F_OK) == 0 ? strdup("") : NULL;
+	}
 	if (!text && title && title[0]) {
 		text = read_beside(path, title, strlen(title), ext, only_look);
 	}

@@ -69,6 +69,24 @@ int main(int argc, char **argv) {
 	is(&plain, 10000, false, NULL); // nothing says when
 	lyrics_free(&plain);
 
+	// The tracks of one sheet each have their own file.
+	char third[600], fourth[600], saved[700];
+	snprintf(third, sizeof third, "%s/album.cue?track=3", argv[1]);
+	snprintf(fourth, sizeof fourth, "%s/album.cue?track=4", argv[1]);
+	assert(lyrics_path_for(third, "lrc", saved, sizeof saved));
+	assert(strcmp(strrchr(saved, '/'), "/album - 03.lrc") == 0);
+	FILE *f = fopen(saved, "w");
+	assert(f);
+	fputs("[00:01.00]Third\n", f);
+	fclose(f);
+	lyrics_t track;
+	assert(lyrics_beside(third, "") && !lyrics_beside(fourth, ""));
+	assert(lyrics_load(third, "", &track) && track.count == 1);
+	lyrics_free(&track);
+	assert(!lyrics_load(fourth, "", &track));
+	unlink(saved);
+	assert(lyrics_path_for("/a/song.x.flac", "lrc", saved, sizeof saved) && strcmp(saved, "/a/song.x.lrc") == 0);
+
 	lyrics_t none = {0};
 	is(&none, 0, false, NULL);
 	puts("lyrics ok");

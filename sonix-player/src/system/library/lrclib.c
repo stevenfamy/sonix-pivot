@@ -8,6 +8,7 @@
 
 #include "src/system/core/json.h"
 #include "src/system/device/usb.h"
+#include "src/system/library/lyrics.h"
 #include "src/system/net/http.h"
 
 #ifndef LRCLIB_API
@@ -262,21 +263,11 @@ void lrclib_free(lrclib_record_t *records, int count) {
 	free(records);
 }
 
-// "<dir>/<file name without its extension>.lrc".
-static bool lrc_path_for(const char *path, char *out, size_t size) {
-	const char *slash = strrchr(path, '/');
-	const char *base = slash ? slash + 1 : path;
-	const char *dot = strrchr(base, '.');
-	size_t stem = dot && dot != base ? (size_t)(dot - path) : strlen(path);
-	int n = snprintf(out, size, "%.*s.lrc", (int)stem, path);
-	return n > 0 && (size_t)n < size;
-}
-
 // Written to a temporary name and renamed, so a card pulled halfway leaves no
 // half file for lyrics_load() to find.
 bool lrclib_save(const char *path, const char *text) {
 	char target[1100], temp[1110];
-	if (!path || !text || !lrc_path_for(path, target, sizeof(target))) {
+	if (!path || !text || !lyrics_path_for(path, "lrc", target, sizeof(target))) {
 		return false;
 	}
 	if (!usb_card_hold()) {
