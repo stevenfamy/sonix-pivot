@@ -36,10 +36,38 @@ static uint32_t syncsafe32(const uint8_t *p) {
 		   (uint32_t)(p[3] & 0x7F);
 }
 
-// One text field out of a sub-frame: an encoding byte and then the text.
-// Encodings 1 and 2 are UTF-16 and are read as their low bytes, which is right
-// up to U+00FF and a question mark above it; anything else is copied byte for
-// byte.
+// One character as UTF-8, or 0 when there is no room for all of it.
+static size_t put_utf8(char *out, size_t room, uint32_t cp) {
+	static const uint8_t LEAD[] = {0, 0, 0xC0, 0xE0, 0xF0};
+	size_t len = cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+	if (len > room) {
+		return 0;
+	}
+	for (size_t i = len - 1; i > 0; i--) {
+		out[i] = (char)(0x80 | (cp & 0x3F));
+		cp >>= 6;
+	}
+	out[0] = (char)(LEAD[len] | cp);
+	return len;
+}
+
+// How many bytes the UTF-8 character at `p` has, 0 when it is not one.
+static uint32_t utf8_len(const uint8_t *p, uint32_t left) {
+	uint32_t len = p[0] < 0x80 ? 1 : p[0] >= 0xC2 && p[0] < 0xE0 ? 2 : (p[0] & 0xF0) == 0xE0 ? 3 : p[0] >= 0xF0 && p[0] < 0xF5 ? 4 : 0;
+	if (len > left) {
+		return 0;
+	}
+	for (uint32_t i = 1; i < len; i++) {
+		if ((p[i] & 0xC0) != 0x80) {
+			return 0;
+		}
+	}
+	return len;
+}
+
+// One text field out of a sub-frame: an encoding byte and then the text, which
+// comes out as UTF-8. Text that says it is Latin-1 and reads as UTF-8 is taken
+// for UTF-8, which is what many taggers write there.
 static void read_text(const uint8_t *data, uint32_t len, char *out, size_t out_size) {
 	out[0] = '\0';
 	if (!len) {
@@ -51,29 +79,61 @@ static void read_text(const uint8_t *data, uint32_t len, char *out, size_t out_s
 	size_t w = 0;
 
 	if (encoding == 1 || encoding == 2) {
-		// UTF-16. Skip a byte-order mark and step two bytes at a time; which of
-		// the pair is the character depends on the order.
-		bool little = encoding == 1 && text_len >= 2 && text[0] == 0xFF && text[1] == 0xFE;
+		// UTF-16. Which of a pair of bytes comes first is in the byte-order mark.
+		bool little = false;
 		if (encoding == 1 && text_len >= 2) {
-			text += 2;
-			text_len -= 2;
+			little = text[0] == 0xFF && text[1] == 0xFE;
+			if (little || (text[0] == 0xFE && text[1] == 0xFF)) {
+				text += 2;
+				text_len -= 2;
+			} else {
+				little = true; // no mark: what nearly every writer means
+			}
 		}
-		for (uint32_t i = 0; i + 1 < text_len && w + 1 < out_size; i += 2) {
-			uint8_t c = little ? text[i] : text[i + 1];
-			uint8_t hi = little ? text[i + 1] : text[i];
-			if (!c && !hi) {
+		for (uint32_t i = 0; i + 1 < text_len; i += 2) {
+			uint32_t cp = little ? text[i] | (uint32_t)text[i + 1] << 8 : (uint32_t)text[i] << 8 | text[i + 1];
+			if (!cp) {
 				break;
 			}
-			// Above U+00FF there is no single byte to write; a question mark
-			// says "a character was here" instead of writing half of one.
-			out[w++] = hi ? '?' : (char)c;
+			if (cp >= 0xD800 && cp < 0xE000) {
+				uint32_t low = 0;
+				if (cp < 0xDC00 && i + 3 < text_len) {
+					low = little ? text[i + 2] | (uint32_t)text[i + 3] << 8 : (uint32_t)text[i + 2] << 8 | text[i + 3];
+				}
+				if (low < 0xDC00 || low >= 0xE000) {
+					continue; // half of a pair
+				}
+				cp = 0x10000 + ((cp - 0xD800) << 10) + (low - 0xDC00);
+				i += 2;
+			}
+			size_t took = put_utf8(out + w, out_size - 1 - w, cp);
+			if (!took) {
+				break;
+			}
+			w += took;
 		}
 	} else {
-		for (uint32_t i = 0; i < text_len && w + 1 < out_size; i++) {
-			if (!text[i]) {
+		bool utf8 = true;
+		for (uint32_t i = 0, n; encoding == 0 && utf8 && i < text_len && text[i]; i += n) {
+			n = utf8_len(text + i, text_len - i);
+			utf8 = n > 0;
+		}
+		for (uint32_t i = 0; i < text_len && text[i];) {
+			uint32_t n = utf8 ? utf8_len(text + i, text_len - i) : 0;
+			if (n > 1) {
+				if (n > out_size - 1 - w) {
+					break;
+				}
+				memcpy(out + w, text + i, n);
+				w += n;
+				i += n;
+				continue;
+			}
+			size_t took = put_utf8(out + w, out_size - 1 - w, text[i++]);
+			if (!took) {
 				break;
 			}
-			out[w++] = (char)text[i];
+			w += took;
 		}
 	}
 	out[w] = '\0';
@@ -192,9 +252,6 @@ int id3chap_read(const char *path, id3chap_t *out, int max) {
 					read_chapter_title(tag + at, size, syncsafe_frames, out[found].title, sizeof(out[found].title));
 				}
 				found++;
-				if (!out) {
-					break; // only asked whether there are any
-				}
 			}
 		}
 		at += size;

@@ -105,7 +105,9 @@ static void load_vorbis_chapters_locked(const char *filepath) {
 	if (!found) {
 		return;
 	}
-	count = vorbischap_read(filepath, found, count);
+	int room = count;
+	count = vorbischap_read(filepath, found, room);
+	count = count < room ? count : room; // the file may have changed in between
 	chapters = count > 0 ? calloc((size_t)count, sizeof(*chapters)) : NULL;
 	if (chapters) {
 		for (int i = 0; i < count; i++) {
@@ -137,7 +139,9 @@ static void load_chapters_locked(const char *filepath) {
 		if (!found) {
 			return;
 		}
-		count = id3chap_read(filepath, found, count);
+		int room = count;
+		count = id3chap_read(filepath, found, room);
+		count = count < room ? count : room; // the file may have changed in between
 		if (count > 0) {
 			chapters = calloc((size_t)count, sizeof(*chapters));
 			if (chapters) {
