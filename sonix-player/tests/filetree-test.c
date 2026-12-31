@@ -70,6 +70,23 @@ int main(int argc, char **argv) {
 	assert(!filetree_copy("card/a/one", "card/dangling", NULL));
 	assert(!there("card/nowhere"));
 
+	// A folder that cannot all be read is not copied at all, and what is left
+	// of a copy cut short is cleared away by the next one.
+	put("card/a/shut", "?");
+	assert(chmod("card/a/shut", 0) == 0);
+	if (access("card/a/shut", R_OK) != 0) { // not as root
+		assert(!filetree_copy("card/a", "card/half", NULL));
+		assert(!there("card/half") && !there("card/.sonix-copy.part"));
+		assert(!filetree_copy("card/a/shut", "card/half", NULL));
+		assert(!there("card/half") && !there("card/.sonix-copy.part"));
+	}
+	assert(unlink("card/a/shut") == 0);
+	mkdir("card/.sonix-copy.part", 0777);
+	put("card/.sonix-copy.part/old", "left");
+	assert(filetree_copy("card/a", "card/c", NULL));
+	assert(holds("card/c/one", "12345") && !there("card/c/old") && !there("card/.sonix-copy.part"));
+	assert(chdir("card") == 0 && filetree_copy("a/one", "bare", NULL) && holds("bare", "12345") && chdir("..") == 0);
+
 	// Deleting stops at the links.
 	assert(filetree_remove("card/a"));
 	assert(!there("card/a"));

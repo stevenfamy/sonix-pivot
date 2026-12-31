@@ -25,7 +25,8 @@ uint64_t filetree_bytes(const char *path);
 // Copies a file, or a folder with all that is in it. Never writes over anything:
 // with something at `to` already it does nothing and says false. `advance` hears
 // of every piece written, on the calling thread, and may be NULL. False when
-// anything was left out; a file is then either whole or not there.
+// anything was left out, and then nothing is there: a copy gets its name once it
+// is whole.
 bool filetree_copy(const char *from, const char *to, void (*advance)(size_t bytes));
 
 // Deletes a file, or a folder with all that is in it. False when something is

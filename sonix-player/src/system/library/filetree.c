@@ -13,6 +13,11 @@
 
 #define COPY_CHUNK (64 * 1024)
 
+// What a copy is called until all of it is there, in the folder it is for. A
+// file or a folder half copied would look like the whole of it. Hidden, so
+// neither a list nor a scan takes it up.
+#define COPY_PART ".sonix-copy.part"
+
 static atomic_bool busy;
 void filetree_set_busy(bool on) { atomic_store(&busy, on); }
 bool filetree_busy(void) { return atomic_load(&busy); }
@@ -114,12 +119,7 @@ static bool copy_file(const char *from, const char *to, void (*advance)(size_t))
 	if (close(out) != 0) {
 		ok = false;
 	}
-	// A half-written copy is worse than none: it looks like a file and plays
-	// like a corrupt one.
-	if (!ok) {
-		unlink(to);
-	}
-	return ok;
+	return ok; // half of one is taken away with the rest of the copy
 }
 
 static bool copy_link(const char *from, const char *to) {
@@ -132,7 +132,7 @@ static bool copy_link(const char *from, const char *to) {
 	return symlink(target, to) == 0;
 }
 
-bool filetree_copy(const char *from, const char *to, void (*advance)(size_t bytes)) {
+static bool copy_tree(const char *from, const char *to, void (*advance)(size_t)) {
 	struct stat st;
 	if (lstat(from, &st) != 0) {
 		return false;
@@ -143,8 +143,7 @@ bool filetree_copy(const char *from, const char *to, void (*advance)(size_t byte
 	if (S_ISLNK(st.st_mode)) {
 		return copy_link(from, to);
 	}
-	// Nor into itself, which would not end.
-	if (!S_ISDIR(st.st_mode) || filetree_within(to, from) || mkdir(to, 0777) != 0) {
+	if (!S_ISDIR(st.st_mode) || mkdir(to, 0777) != 0) {
 		return false;
 	}
 
@@ -158,12 +157,45 @@ bool filetree_copy(const char *from, const char *to, void (*advance)(size_t byte
 		char child_from[FILETREE_PATH_MAX];
 		char child_to[FILETREE_PATH_MAX];
 		if (!join(from, name, child_from) || !join(to, name, child_to) ||
-			!filetree_copy(child_from, child_to, advance)) {
+			!copy_tree(child_from, child_to, advance)) {
 			ok = false;
+			break; // what there is of it goes again
 		}
 	}
 	closedir(dir);
 	return ok;
+}
+
+static bool nothing_at(const char *path) {
+	struct stat st;
+	return lstat(path, &st) != 0 && errno == ENOENT;
+}
+
+bool filetree_copy(const char *from, const char *to, void (*advance)(size_t bytes)) {
+	const char *slash = strrchr(to, '/');
+	char folder[FILETREE_PATH_MAX];
+	char part[FILETREE_PATH_MAX];
+	int wrote = snprintf(folder, sizeof(folder), "%.*s", slash ? (int)(slash - to) : 1, slash ? to : ".");
+	// Nor into itself, which would not end.
+	if (wrote < 0 || wrote >= (int)sizeof(folder) || !join(folder, COPY_PART, part) || !nothing_at(to) ||
+		filetree_within(to, from)) {
+		return false;
+	}
+	if (!nothing_at(part)) {
+		filetree_remove(part); // left by a power cut
+	}
+	// Whatever turned up at `to` meanwhile is not ours to put this in place of.
+	if (!copy_tree(from, part, advance) || !nothing_at(to) || rename(part, to) != 0) {
+		filetree_remove(part);
+		return false;
+	}
+	// The new name on the card too: a move deletes the original next.
+	int fd = open(folder, O_RDONLY | O_CLOEXEC);
+	if (fd >= 0) {
+		fsync(fd);
+		close(fd);
+	}
+	return true;
 }
 
 // Written out rather than shelling out to `rm -rf`: there is no shell on the

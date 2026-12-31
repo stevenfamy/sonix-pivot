@@ -814,6 +814,29 @@ static bool name_is_usable(const char *name) {
 	return name[0] && strcmp(name, ".") != 0 && strcmp(name, "..") != 0 && strchr(name, '/') == NULL;
 }
 
+// Whether `target` is `from` itself under other capitals, which a card takes for
+// the same name.
+static bool only_case_differs(const char *from, const char *target) {
+	struct stat a, b;
+	return strcmp(from, target) != 0 && strcasecmp(from, target) == 0 && lstat(from, &a) == 0 &&
+		   lstat(target, &b) == 0 && a.st_dev == b.st_dev && a.st_ino == b.st_ino;
+}
+
+// By way of another name: a card asked to rename a file to itself does nothing.
+// That name shows in the list, should the power go in between.
+static bool rename_case(const char *from, const char *target) {
+	char between[FULL_PATH_LEN];
+	int wrote = snprintf(between, sizeof(between), "%s~", from);
+	if (wrote < 0 || (size_t)wrote >= sizeof(between) || exists(between) || rename(from, between) != 0) {
+		return false;
+	}
+	if (rename(between, target) == 0) {
+		return true;
+	}
+	rename(between, from);
+	return false;
+}
+
 static void name_accept_cb(lv_event_t *e) {
 	(void)e;
 	if (!gui_card_available()) {
@@ -831,7 +854,10 @@ static void name_accept_cb(lv_event_t *e) {
 	// Neither a rename nor a new folder may quietly take the place of something
 	// that is already there, which for a rename would be a file deleted by
 	// typing.
-	if (exists(target)) {
+	char from[FULL_PATH_LEN];
+	bool has_from = !naming_new_folder && child_path(acting_on, from, sizeof(from));
+	bool recased = has_from && only_case_differs(from, target);
+	if (exists(target) && !recased) {
 		gui_notify_popup("files_name_taken");
 		return;
 	}
@@ -841,8 +867,7 @@ static void name_accept_cb(lv_event_t *e) {
 			gui_notify_popup("files_create_failed");
 		}
 	} else {
-		char from[FULL_PATH_LEN];
-		if (child_path(acting_on, from, sizeof(from)) && rename(from, target) == 0) {
+		if (has_from && (recased ? rename_case(from, target) : rename(from, target) == 0)) {
 			storage_card_files_recheck(); // a renamed database is a missing one
 		} else {
 			gui_notify_popup("files_could_not_rename_it");
