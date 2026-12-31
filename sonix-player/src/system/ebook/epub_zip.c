@@ -77,32 +77,21 @@ static bool find_eocd(FILE *f, long file_size, uint32_t *count, uint32_t *dir_si
 	return found;
 }
 
-bool epub_zip_open(epub_zip_t *zip, const char *path, epub_arena_t *arena) {
-	memset(zip, 0, sizeof(*zip));
-	zip->arena = arena;
-
-	zip->file = fopen(path, "rb");
-	if (!zip->file) {
+static bool read_directory(epub_zip_t *zip, FILE *file, epub_arena_t *arena) {
+	if (fseek(file, 0, SEEK_END) != 0) {
 		return false;
 	}
-	if (fseek(zip->file, 0, SEEK_END) != 0) {
-		epub_zip_close(zip);
-		return false;
-	}
-	long file_size = ftell(zip->file);
+	long file_size = ftell(file);
 	if (file_size < (long)EOCD_MIN) {
-		epub_zip_close(zip);
 		return false;
 	}
 
 	uint32_t count = 0, dir_size = 0, dir_offset = 0;
-	if (!find_eocd(zip->file, file_size, &count, &dir_size, &dir_offset)) {
-		epub_zip_close(zip);
+	if (!find_eocd(file, file_size, &count, &dir_size, &dir_offset)) {
 		return false;
 	}
 	if (count == 0 || count > ZIP_MAX_ENTRIES || dir_size > ZIP_MAX_DIRECTORY ||
 		(long)dir_offset + (long)dir_size > file_size) {
-		epub_zip_close(zip);
 		return false;
 	}
 
@@ -110,12 +99,10 @@ bool epub_zip_open(epub_zip_t *zip, const char *path, epub_arena_t *arena) {
 	// per entry would be a few hundred seeks on a microSD.
 	uint8_t *dir = malloc(dir_size);
 	if (!dir) {
-		epub_zip_close(zip);
 		return false;
 	}
-	if (!read_at(zip->file, (long)dir_offset, dir, dir_size)) {
+	if (!read_at(file, (long)dir_offset, dir, dir_size)) {
 		free(dir);
-		epub_zip_close(zip);
 		return false;
 	}
 
@@ -126,7 +113,6 @@ bool epub_zip_open(epub_zip_t *zip, const char *path, epub_arena_t *arena) {
 	zip->names = arena_alloc(arena, dir_size + 1u);
 	if (!zip->entries || !zip->names) {
 		free(dir);
-		epub_zip_close(zip);
 		return false;
 	}
 
@@ -173,19 +159,28 @@ bool epub_zip_open(epub_zip_t *zip, const char *path, epub_arena_t *arena) {
 
 	free(dir);
 	zip->count = kept;
-	if (!kept) {
-		epub_zip_close(zip);
-		return false;
+	return kept > 0;
+}
+
+bool epub_zip_open(epub_zip_t *zip, const char *path, epub_arena_t *arena) {
+	memset(zip, 0, sizeof(*zip));
+	zip->arena = arena;
+	zip->path = arena_strdup(arena, path);
+
+	FILE *file = zip->path ? fopen(path, "rb") : NULL;
+	bool ok = file && read_directory(zip, file, arena);
+	if (file) {
+		fclose(file);
 	}
-	return true;
+	if (!ok) {
+		epub_zip_close(zip);
+	}
+	return ok;
 }
 
 void epub_zip_close(epub_zip_t *zip) {
-	if (zip->file) {
-		fclose(zip->file);
-		zip->file = NULL;
-	}
-	// entries and names belong to the arena; whoever owns that frees them.
+	// All of it belongs to the arena; whoever owns that frees it.
+	zip->path = NULL;
 	zip->entries = NULL;
 	zip->names = NULL;
 	zip->count = 0;
@@ -255,13 +250,7 @@ static bool inflate_member(FILE *f, const epub_zip_entry_t *e, uint8_t *out) {
 	return status == TINFL_STATUS_DONE && written == e->uncomp_size;
 }
 
-void *epub_zip_extract(const epub_zip_t *zip, int index, epub_arena_t *arena, uint32_t limit, uint32_t *size_out) {
-	if (size_out) {
-		*size_out = 0;
-	}
-	if (index < 0 || (uint32_t)index >= zip->count || !zip->file) {
-		return NULL;
-	}
+static void *extract(const epub_zip_t *zip, FILE *file, int index, epub_arena_t *arena, uint32_t limit) {
 	const epub_zip_entry_t *e = &zip->entries[index];
 	if (e->uncomp_size > limit) {
 		return NULL; // bigger than the caller is willing to hold
@@ -272,7 +261,7 @@ void *epub_zip_extract(const epub_zip_t *zip, int index, epub_arena_t *arena, ui
 	// than in the directory, so the data does not start where the directory's
 	// lengths would say.
 	uint8_t local[LFH_MIN];
-	if (!read_at(zip->file, (long)e->local_offset, local, sizeof(local)) || read32(local) != LFH_SIGNATURE) {
+	if (!read_at(file, (long)e->local_offset, local, sizeof(local)) || read32(local) != LFH_SIGNATURE) {
 		return NULL;
 	}
 	long data_at = (long)e->local_offset + (long)LFH_MIN + read16(local + 26) + read16(local + 28);
@@ -286,16 +275,26 @@ void *epub_zip_extract(const epub_zip_t *zip, int index, epub_arena_t *arena, ui
 	}
 
 	if (e->method == 0) {
-		if (e->comp_size != e->uncomp_size || !read_at(zip->file, data_at, out, e->uncomp_size)) {
+		if (e->comp_size != e->uncomp_size || !read_at(file, data_at, out, e->uncomp_size)) {
 			return NULL;
 		}
-	} else if (fseek(zip->file, data_at, SEEK_SET) != 0 || !inflate_member(zip->file, e, out)) {
+	} else if (fseek(file, data_at, SEEK_SET) != 0 || !inflate_member(file, e, out)) {
 		return NULL;
 	}
 
 	out[e->uncomp_size] = '\0';
+	return out;
+}
+
+void *epub_zip_extract(const epub_zip_t *zip, int index, epub_arena_t *arena, uint32_t limit, uint32_t *size_out) {
+	bool there = index >= 0 && (uint32_t)index < zip->count;
+	FILE *file = there ? fopen(zip->path, "rb") : NULL;
+	void *out = file ? extract(zip, file, index, arena, limit) : NULL;
+	if (file) {
+		fclose(file);
+	}
 	if (size_out) {
-		*size_out = e->uncomp_size;
+		*size_out = out ? zip->entries[index].uncomp_size : 0;
 	}
 	return out;
 }

@@ -37,7 +37,9 @@ typedef struct {
 } epub_zip_entry_t;
 
 typedef struct {
-	FILE *file;
+	// Opened for each thing read and not kept open: a book on the screen would
+	// keep the card from going to a computer.
+	const char *path;
 	epub_zip_entry_t *entries;
 	uint32_t count;
 	char *names; // every name, NUL-separated, in one block
@@ -48,7 +50,7 @@ typedef struct {
 // not a ZIP, is damaged, or is too big to be an EPUB anyone meant to read.
 bool epub_zip_open(epub_zip_t *zip, const char *path, epub_arena_t *arena);
 
-// Closes the file. The directory dies with the arena, not here.
+// Forgets the book. What was read dies with the arena, not here.
 void epub_zip_close(epub_zip_t *zip);
 
 // The index of `name`, or -1. Names are matched exactly, and ZIP names always

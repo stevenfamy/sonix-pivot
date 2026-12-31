@@ -32,8 +32,7 @@ typedef struct {
 } epub_spine_entry_t;
 
 struct ebook {
-	// Everything in here that is a pointer points into one of the two arenas,
-	// except `zip.file`, which is a FILE* and is closed by ebook_close().
+	// Everything in here that is a pointer points into one of the two arenas.
 	epub_arena_t book_arena;
 	epub_arena_t chapter_arena;
 	epub_zip_t zip;

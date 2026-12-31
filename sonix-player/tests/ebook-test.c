@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #include "src/system/core/config.h"
 #include "src/system/ebook/bookmarks.h"
@@ -20,6 +21,19 @@ int main(int argc, char **argv) {
 	// One paragraph of 3000 words, each with an entity and a letter of two bytes,
 	// so that every way of cutting it falls somewhere.
 	assert(ebook_open_chapter(book, 0) && ebook_block_count(book) == 1);
+	// The file is closed between two chapters: an open one would keep the card
+	// from going to a computer.
+	struct stat on_card, open_here;
+	assert(stat(argv[1], &on_card) == 0);
+	for (int fd = 3; fd < 256; fd++) {
+		assert(fstat(fd, &open_here) != 0 || open_here.st_ino != on_card.st_ino);
+	}
+	// and with the card away the chapter being read stays
+	char away[600];
+	snprintf(away, sizeof(away), "%s.away", argv[1]);
+	assert(rename(argv[1], away) == 0);
+	assert(!ebook_open_chapter(book, 1) && ebook_chapter_loaded(book) && ebook_block_count(book) == 1);
+	assert(rename(away, argv[1]) == 0);
 	char *expected = malloc(100000);
 	size_t used = 0;
 	for (int i = 0; i < 3000; i++) {

@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 // The book handle itself is the one thing that cannot live in an arena: the
 // arenas live inside it. It is a few hundred bytes of malloc per open book, and
@@ -241,6 +242,11 @@ void *ebook_peek_cover(const char *path, uint32_t *size_out, char *title, size_t
 
 bool ebook_open_chapter(ebook_t *book, uint32_t spine_index) {
 	if (!book || spine_index >= book->spine_count) {
+		return false;
+	}
+
+	// The card is away, at a computer for one: what is being read stays.
+	if (access(book->path, R_OK) != 0) {
 		return false;
 	}
 
