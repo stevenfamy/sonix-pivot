@@ -304,7 +304,7 @@ static uint32_t input_idle_ms(uint32_t now) {
 	return touch_idle < btn_idle ? touch_idle : btn_idle;
 }
 
-static bool g_screen_on_hold;
+static int g_screen_on_holds; // files holding it, see power_hold_screen_on
 static bool g_screen_view_hold; // see power_hold_screen_for_view
 static bool g_screen_cassette_hold;
 
@@ -1795,7 +1795,7 @@ static void power_timer_cb(lv_timer_t *timer) {
 	uint32_t off_idle_wall = boottime_ms() - g_last_active_boot_ms;
 
 	// 4. auto screen-off after the configured input-idle timeout
-	if (g_screen_on && g_cfg.screen_off_enabled && !g_screen_on_hold && !g_screen_view_hold && !g_screen_cassette_hold &&
+	if (g_screen_on && g_cfg.screen_off_enabled && g_screen_on_holds == 0 && !g_screen_view_hold && !g_screen_cassette_hold &&
 		input_idle >= g_cfg.screen_off_timeout_ms) {
 		// Say why. A screen that goes dark on its own is indistinguishable
 		// from a crash unless the log records that it was the idle timer.
@@ -1871,8 +1871,8 @@ void power_set_brightness(long value) {
 long power_get_brightness(void) { return g_cfg.brightness; }
 long power_get_max_brightness(void) { return brightness_max(); }
 
-void power_hold_screen_on(bool hold) {
-	g_screen_on_hold = hold;
+void power_screen_hold_count(bool hold) {
+	g_screen_on_holds += hold ? 1 : -1;
 	if (!hold) {
 		// The hold was released after minutes of untouched screen (a library
 		// scan, the power menu): without resetting the idle clocks here the

@@ -561,6 +561,7 @@ static void cassette_update(uint32_t now) {
 		device_state_t state;
 		device_state_get_playback(&state);
 		cassette_live_playing = state.live && state.status == AUDIO_STATUS_PLAYING;
+		power_hold_screen_for_cassette(cassette_playing()); // stood still, it may go dark
 		const char *file = strrchr(state.current_file, '/');
 		const char *title = state.metadata.title[0] ? state.metadata.title : file ? file + 1 : state.current_file;
 		const char *artist = metadata_shown_artist(&state.metadata);
@@ -693,7 +694,6 @@ static void screen_loaded(lv_event_t *e) {
 		return;
 	}
 	lv_obj_set_hidden(cassette, false);
-	power_hold_screen_for_cassette(true);
 	lv_obj_update_layout(cassette_reels[0]);
 	cassette_make_rotor((lv_obj_get_width(cassette_reels[0]) - 1) / 2);
 	cassette_read_at = lv_tick_get() - 125;

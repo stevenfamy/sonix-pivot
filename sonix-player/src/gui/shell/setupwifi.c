@@ -42,7 +42,11 @@ static bool radio_was_on;	  // the switch before the page turned it on
 static bool joining;		  // a connect asked for from here is under way
 static uint32_t drawn_serial; // the network list the rows show
 static uint32_t last_scan;	  // lv_tick of the last scan asked for
+static bool joining_saved;	  // with the passphrase it knew
 static char pending_ssid[WIFI_SSID_MAX];
+
+// What a row's network needs, kept as its user data.
+enum { ROW_OPEN, ROW_ASK, ROW_SAVED };
 
 static const lv_image_dsc_t *glyph_for_bars(int bars) {
 	switch (bars) {
@@ -75,9 +79,10 @@ static void finish(bool joined) {
 	if (!joined && !radio_was_on) {
 		wifi_set_enabled(false);
 	}
-	// The next page holds the screen on itself: nothing is released here, or
-	// the panel could blank between the two.
+	// The next page holds the screen on itself, from before this one lets go:
+	// the panel must not blank between the two.
 	timeset_show_first_boot();
+	power_hold_screen_on(false);
 }
 
 static void skip_cb(lv_event_t *e) {
@@ -100,6 +105,9 @@ static void pw_back_cb(lv_event_t *e) {
 }
 
 static void join(const char *ssid, const char *psk) {
+	if (ssid != pending_ssid) {
+		snprintf(pending_ssid, sizeof(pending_ssid), "%s", ssid);
+	}
 	wifi_connect(ssid, psk);
 	joining = true;
 	char text[160];
@@ -114,6 +122,7 @@ static void pw_accept_cb(lv_event_t *e) {
 		return;
 	}
 	pw_close();
+	joining_saved = false;
 	join(pending_ssid, psk);
 }
 
@@ -142,10 +151,11 @@ static void row_clicked_cb(lv_event_t *e) {
 	if (!ssid || !ssid[0] || joining) {
 		return;
 	}
-	bool ask = (uintptr_t)lv_obj_get_user_data(row) != 0;
-	if (ask) {
+	uintptr_t needs = (uintptr_t)lv_obj_get_user_data(row);
+	if (needs == ROW_ASK) {
 		ask_password(ssid);
 	} else {
+		joining_saved = needs == ROW_SAVED;
 		join(ssid, NULL);
 	}
 }
@@ -159,7 +169,7 @@ static void add_row(const wifi_network_t *net) {
 	lv_obj_t *row = lv_btn_create(list);
 	settingsrow_plain(row);
 	// A passphrase to ask for: secured and not already known.
-	lv_obj_set_user_data(row, (void *)(uintptr_t)(net->secured && !net->saved));
+	lv_obj_set_user_data(row, (void *)(uintptr_t)(!net->secured ? ROW_OPEN : net->saved ? ROW_SAVED : ROW_ASK));
 	lv_obj_add_event_cb(row, row_clicked_cb, LV_EVENT_CLICKED, ssid);
 	lv_obj_add_event_cb(row, row_free_cb, LV_EVENT_DELETE, ssid);
 
@@ -213,7 +223,9 @@ static void poll_cb(lv_timer_t *t) {
 		bool wrong_key = wifi_last_failure() == WIFI_FAIL_WRONG_KEY;
 		const char *why = wrong_key ? "wifi_incorrect_password" : "wifi_connection_failed";
 		status_set(tr(why));
-		if (wrong_key && pending_ssid[0]) {
+		// The passphrase a saved network knew may be an old one: nothing says so
+		// when it fails, and there is no other page to give it a new one yet.
+		if ((wrong_key || joining_saved) && pending_ssid[0]) {
 			ask_password(pending_ssid);
 		}
 		// After the passphrase panel, so the toast is drawn over it.

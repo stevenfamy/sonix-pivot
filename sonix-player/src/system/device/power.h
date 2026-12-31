@@ -179,14 +179,26 @@ long power_get_max_brightness(void);   // -1 if unknown
 // While held, the idle timer never blanks the screen. Used by anything the
 // user is expected to look at and think about before touching again -- the
 // date picker being the obvious one.
-void power_hold_screen_on(bool hold);
+//
+// Every source file that calls it holds for itself: asking twice counts once,
+// and letting go only ever takes back its own hold, not that of a scan or an
+// update still under way behind it. Interface thread only.
+void power_screen_hold_count(bool hold); // one owner more, or one fewer
+static inline void power_hold_screen_on(bool hold) {
+	static bool held; // one for each file that includes this
+	if (held != hold) {
+		held = hold;
+		power_screen_hold_count(hold);
+	}
+}
 
 // The same, held by what is on the screen rather than by a job: the lyrics in
 // the player, for as long as they are on show. A flag of its own, so that one
 // of the two letting go does not release the other.
 void power_hold_screen_for_view(bool hold);
 
-// Hold while the cassette is visible, independently of the player sheet.
+// Hold while the cassette is on screen and turning, independently of the
+// player sheet.
 void power_hold_screen_for_cassette(bool hold);
 
 // Stops charging once the battery reaches `percent` (80..100; 100 means no
