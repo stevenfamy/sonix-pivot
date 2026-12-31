@@ -46,6 +46,7 @@ void gearboy_refresh_video_settings(void) {}
 #include "src/system/audio/audio.h"
 #include "src/system/core/config.h"
 #include "src/system/gearboy/gbdb.h"
+#include "src/system/streaming/radio.h"
 
 // APU rate. 44100 is what this DAC plays without any resampling, and what
 // Gearboy is tuned for.
@@ -399,6 +400,10 @@ static void *emu_worker(void *unused) {
 	gb_core_load_ram(core, saves);
 
 	printf("gearboy: %s (%s) -- %s\n", title, gb_core_rom_name(core), gb_core_is_color(core) ? "colour" : "DMG");
+
+	if (radio_is_playing()) {
+		radio_stop(); // it does not give way by itself
+	}
 
 	// If the PCM does not open the game still runs, silently: a mute game beats
 	// a game that will not start. Without it there is no clock either, so the
