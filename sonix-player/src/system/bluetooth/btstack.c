@@ -475,6 +475,25 @@ static void paired_note(const char *address, bool paired) {
 	pthread_mutex_unlock(&lock);
 }
 
+// Whether the device itself is among the interfaces that went: a device that
+// only disconnects loses a few of its others.
+static bool names_device_iface(dbus_reader_t *r) {
+	dbus_array_iter_t names;
+	if (!dbus_r_array_begin(r, "s", &names)) {
+		return false;
+	}
+	while (dbus_r_array_more(r, &names)) {
+		char iface[96];
+		if (!dbus_r_string(r, iface, sizeof(iface))) {
+			return false;
+		}
+		if (strcmp(iface, BLUEZ_DEVICE_IFACE) == 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
 static bool may_pair(void) {
 	pthread_mutex_lock(&lock);
 	bool open = pairing_open;
@@ -564,6 +583,8 @@ static void on_signal(dbus_conn_t *c, const dbus_msg_t *m, void *user) {
 			pcm_remove(rx_addr, &rx_count, address);
 			pthread_mutex_unlock(&lock);
 			fprintf(stderr, "btstack: %s has stopped streaming to this device\n", address);
+		} else if (address_from_path(path, address, sizeof(address)) && names_device_iface(&r)) {
+			paired_note(address, false); // forgotten
 		}
 		note_change();
 		return;
@@ -1239,11 +1260,14 @@ bool btstack_remove(const char *address) {
 		// A device bluez does not have is a device that has been forgotten,
 		// which is what the caller wanted.
 		if (strstr(err, "DoesNotExist")) {
+			paired_note(address, false);
 			return true;
 		}
 		fprintf(stderr, "btstack: RemoveDevice %s -> %s\n", address, err[0] ? err : "no reply");
+		return false;
 	}
-	return ok;
+	paired_note(address, false);
+	return true;
 }
 
 // ---------------------------------------------------------------------------

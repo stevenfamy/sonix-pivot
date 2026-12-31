@@ -108,7 +108,6 @@ typedef enum {
 	JOB_NONE = 0,
 	JOB_POWER, // arg_int: 1 on, 0 park off, -1 deliberate off
 	JOB_SCAN,
-	JOB_SCAN_STOP,
 	JOB_REFRESH,
 	JOB_PAIR,
 	JOB_CONNECT,
@@ -217,6 +216,9 @@ static int g_pending_volume = -1; // coalesces a held volume key into one write
 // carrying. Filled on the worker, read by the receiver page and by the capture
 // loop, neither of which may block on D-Bus.
 static bt_stream_t g_rx_stream;
+static char g_rx_codecs[BT_MAX_CODECS][BT_CODEC_MAX]; // what the sender offered
+static int g_rx_codec_count;
+static char g_rx_codec_selected[BT_CODEC_MAX];
 static unsigned g_rx_serial; // moves every time the worker reads the line above
 
 static void post_job(const job_t *job);
@@ -1415,7 +1417,7 @@ static void rewrite_alsa_conf(const char *mac) {
 		return; // no template on this firmware; nothing to keep in step
 	}
 
-	char after[4096];
+	char after[4096] = "";
 	size_t used = 0;
 	char *save = NULL;
 
@@ -1442,12 +1444,22 @@ static void rewrite_alsa_conf(const char *mac) {
 		used += (size_t)written;
 	}
 
-	FILE *f = fopen(BT_ALSA_CONF, "w");
+	char now[4096];
+	if (!slurp(BT_ALSA_CONF, now, sizeof(now)) || strcmp(now, after) == 0) {
+		return; // the same headphones as last time
+	}
+
+	// Whole or not at all: a file cut short by the power going leaves bluealsa
+	// without its settings.
+	FILE *f = fopen(BT_ALSA_CONF ".tmp", "w");
 	if (!f) {
 		return;
 	}
-	fwrite(after, 1, used, f);
-	fclose(f);
+	bool ok = fwrite(after, 1, used, f) == used && fflush(f) == 0 && fsync(fileno(f)) == 0;
+	ok = fclose(f) == 0 && ok;
+	if (!ok || rename(BT_ALSA_CONF ".tmp", BT_ALSA_CONF) != 0) {
+		unlink(BT_ALSA_CONF ".tmp");
+	}
 }
 
 // The bluealsa PCM object is the truth for "is there anything to write to", and
@@ -1714,6 +1726,9 @@ static void apply_renames(void) {
 #define SCAN_SECONDS 10
 
 static void do_scan(void) {
+	if (!bluetooth_scan_running()) {
+		return; // stopped while it waited its turn
+	}
 	if (!btstack_discovery(true)) {
 		// Said here as well as at the end, because this is the branch a user with
 		// no radio takes: with no line here their log carries nothing about the
@@ -1752,13 +1767,6 @@ static void do_scan(void) {
 	fprintf(stderr, "bluetooth: scan over, bluez holds %d devices, %d paired, %d in the list, %d nameless and dropped\n",
 			g_seen_count, g_paired_count, g_found_count, g_hidden_count);
 	pthread_mutex_unlock(&lock);
-}
-
-static void do_scan_stop(void) {
-	pthread_mutex_lock(&lock);
-	g_scanning = false;
-	pthread_mutex_unlock(&lock);
-	btstack_discovery(false);
 }
 
 // ---------------------------------------------------------------------------
@@ -2695,7 +2703,14 @@ static void do_read_receiver(void) {
 		btstack_forget_media();
 	}
 
+	char codecs[BT_MAX_CODECS][BT_CODEC_MAX];
+	char selected[BT_CODEC_MAX] = "";
+	int codec_count = sending ? btstack_codecs_dir(mac, true, codecs, BT_MAX_CODECS, selected, sizeof(selected)) : 0;
+
 	pthread_mutex_lock(&lock);
+	memcpy(g_rx_codecs, codecs, sizeof(codecs[0]) * (size_t)codec_count);
+	g_rx_codec_count = codec_count;
+	memcpy(g_rx_codec_selected, selected, sizeof(g_rx_codec_selected));
 	if (have) {
 		snprintf(g_rx_stream.codec, sizeof(g_rx_stream.codec), "%s", info.codec);
 		g_rx_stream.rate = info.rate;
@@ -2753,9 +2768,8 @@ bool bluetooth_receiver_stream(bt_stream_t *out) {
 }
 
 // What the phone offered on the link that is up, and which of them it is using.
-// Unlike the headphone direction this is read on the spot rather than cached:
-// the list is only ever wanted while the receiver page is open, and a poll for
-// it would be a D-Bus round trip every half second for nothing.
+// As the worker read it with the stream (do_read_receiver): the connection to
+// the bus carries one call at a time, and those are the worker's.
 int bluetooth_receiver_codecs(char out[][BT_CODEC_MAX], int max, char *selected, int selected_size) {
 	if (selected && selected_size) {
 		selected[0] = '\0';
@@ -2764,11 +2778,14 @@ int bluetooth_receiver_codecs(char out[][BT_CODEC_MAX], int max, char *selected,
 		return 0;
 	}
 
-	char mac[BT_MAC_MAX];
-	if (!btstack_audio_source(mac, sizeof(mac))) {
-		return 0;
+	pthread_mutex_lock(&lock);
+	int count = g_rx_codec_count < max ? g_rx_codec_count : max;
+	memcpy(out, g_rx_codecs, sizeof(g_rx_codecs[0]) * (size_t)count);
+	if (selected && selected_size > 0) {
+		snprintf(selected, (size_t)selected_size, "%s", g_rx_codec_selected);
 	}
-	return btstack_codecs_dir(mac, true, out, max, selected, selected_size ? (size_t)selected_size : 0);
+	pthread_mutex_unlock(&lock);
+	return count;
 }
 
 bool bluetooth_receiver_track(bt_track_t *out) {
@@ -3053,10 +3070,6 @@ static void *bluetooth_worker(void *arg) {
 
 			case JOB_SCAN:
 				do_scan();
-				break;
-
-			case JOB_SCAN_STOP:
-				do_scan_stop();
 				break;
 
 			case JOB_REFRESH:
@@ -3406,9 +3419,12 @@ void bluetooth_scan_start(void) {
 	post_job(&job);
 }
 
+// Not a job: the worker is inside the search, which looks at the flag every
+// second and ends the discovery itself.
 void bluetooth_scan_stop(void) {
-	job_t job = {.type = JOB_SCAN_STOP};
-	post_job(&job);
+	pthread_mutex_lock(&lock);
+	g_scanning = false;
+	pthread_mutex_unlock(&lock);
 }
 
 bool bluetooth_scan_running(void) {
@@ -3719,7 +3735,9 @@ void bluetooth_set_volume_sync(bool on) {
 void bluetooth_notify_volume(int percent) {
 	pthread_mutex_lock(&lock);
 	bool wanted = g_enabled && g_a2dp_connected;
-	bool already_queued = g_pending_volume >= 0;
+	// The queue and not g_pending_volume: a job dropped with the queue leaves
+	// its value behind.
+	bool already_queued = queue_has(JOB_VOLUME);
 	if (wanted) {
 		g_pending_volume = percent;
 	}

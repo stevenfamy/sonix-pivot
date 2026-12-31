@@ -270,7 +270,7 @@ typedef struct {
 } bt_track_t;
 
 // The codecs the sending device offered on the link that is up, and the one it
-// is using. Read on the spot rather than cached: only the receiver page asks.
+// is using, as last read with the stream.
 // Returns how many names landed in `out`.
 int bluetooth_receiver_codecs(char out[][BT_CODEC_MAX], int max, char *selected, int selected_size);
 
