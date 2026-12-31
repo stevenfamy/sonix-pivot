@@ -290,9 +290,10 @@ settings [spec](docs/superpowers/specs/2026-12-29-metro-settings-design.md).
 
 ## Install
 
-The [releases](https://github.com/stevenfamy/sonix-pivot/releases) are source
-only, without a finished `r1.upt`: build the image yourself (see
-[Creating the firmware image](#creating-the-firmware-image)) and install it
+Download `r1.upt` from the
+[latest release](https://github.com/stevenfamy/sonix-pivot/releases/latest), or
+build it yourself (see
+[Creating the firmware image](#creating-the-firmware-image)), and install it
 from the microSD card:
 
 1. Charge the player **above 30%**.
@@ -302,10 +303,8 @@ from the microSD card:
    firmware's own update from the card).
 4. It says "Upgrading...", then "Succeeded", and reboots by itself.
 
-> [!Important]
-> **Via internet** looks for releases of this repository (`ota-repo` in
-> `system-info.json`) that have an `r1.upt`. None has one yet, so for now update
-> from the card.
+Once Sonix Pivot is on the player, **Via internet** on the same page finds later
+releases of this repository by itself (`ota-repo` in `system-info.json`).
 
 > **Going back to the stock firmware:** flash the original firmware from
 > HiBy's website the same way.
