@@ -256,6 +256,8 @@ static pthread_mutex_t writer_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t writer_wake = PTHREAD_COND_INITIALIZER;
 static bool writer_started;
 static bool writer_has;
+static bool writer_writing; // taken from the slot, not on the card yet
+static pthread_cond_t writer_done = PTHREAD_COND_INITIALIZER;
 static char writer_key[600];
 static podcaststate_t writer_record;
 
@@ -271,13 +273,42 @@ static void *writer_main(void *arg) {
 		podcaststate_t record = writer_record;
 		snprintf(key, sizeof(key), "%s", writer_key);
 		writer_has = false;
+		writer_writing = true;
 		pthread_mutex_unlock(&writer_lock);
 		write_now(key, &record);
+		pthread_mutex_lock(&writer_lock);
+		writer_writing = false;
+		pthread_cond_broadcast(&writer_done);
+		pthread_mutex_unlock(&writer_lock);
 	}
 	return NULL;
 }
 
+// Whatever is waiting, written on this thread, after the one being written: an
+// older note must not land on a newer one.
+static void writer_drain(void) {
+	pthread_mutex_lock(&writer_lock);
+	while (writer_writing) {
+		pthread_cond_wait(&writer_done, &writer_lock);
+	}
+	bool has = writer_has;
+	char key[sizeof(writer_key)];
+	podcaststate_t record = writer_record;
+	snprintf(key, sizeof(key), "%s", writer_key);
+	writer_has = false;
+	pthread_mutex_unlock(&writer_lock);
+	if (has) {
+		write_now(key, &record);
+	}
+}
+
 static void writer_post(const char *key, const podcaststate_t *s) {
+	pthread_mutex_lock(&writer_lock);
+	bool another = writer_has && strcmp(writer_key, key) != 0;
+	pthread_mutex_unlock(&writer_lock);
+	if (another) {
+		writer_drain();
+	}
 	pthread_mutex_lock(&writer_lock);
 	if (!writer_started) {
 		pthread_t thread;
@@ -296,20 +327,6 @@ static void writer_post(const char *key, const podcaststate_t *s) {
 	writer_has = true;
 	pthread_cond_signal(&writer_wake);
 	pthread_mutex_unlock(&writer_lock);
-}
-
-// Whatever is waiting, written on this thread.
-static void writer_drain(void) {
-	pthread_mutex_lock(&writer_lock);
-	bool has = writer_has;
-	char key[sizeof(writer_key)];
-	podcaststate_t record = writer_record;
-	snprintf(key, sizeof(key), "%s", writer_key);
-	writer_has = false;
-	pthread_mutex_unlock(&writer_lock);
-	if (has) {
-		write_now(key, &record);
-	}
 }
 
 // ---------------------------------------------------------------------------
