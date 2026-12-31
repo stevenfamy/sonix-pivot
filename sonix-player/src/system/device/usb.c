@@ -576,10 +576,13 @@ void usb_gadget_yield_to_adb(void) {
 // Called after ADB shuts down. Its stop script also unmounts the whole
 // configfs, so the gadget is rebuilt from nothing.
 //
-// A card handed to the host with ADB on comes back first; the watcher then
-// hands it over again, if a host is there.
+// A card the host has through the card reader stays there: ADB's end does not
+// touch that gadget. Without the gadget the card comes back first; the watcher
+// then hands it over again, if a host is there.
 void usb_gadget_reclaim_from_adb(void) {
-	take_card_back("ADB stopped");
+	if (!gadget_bound(STORAGE_GADGET "/UDC")) {
+		take_card_back("ADB stopped");
+	}
 	// With adbd gone its gadget has nothing left to carry, and must not hold
 	// the controller.
 	if (!adb_is_running()) {
@@ -781,7 +784,7 @@ static void card_files_reopen(void) {
 	btlog_card_attach(sd_mount);
 }
 
-static void storage_restore(void);
+static void storage_restore(bool handed_over);
 
 // Hands the card to the host. Ordering is what the stock player does: stop
 // touching the filesystem, unmount, then export the raw device.
@@ -902,7 +905,7 @@ static void storage_export(void) {
 	if (from_adb && !controller_from_adb()) {
 		fprintf(stderr, "usb: the controller does not come free from ADB; the card stays here\n");
 		card_held = true;
-		storage_restore();
+		storage_restore(false);
 		return;
 	}
 
@@ -925,8 +928,9 @@ static void storage_export(void) {
 }
 
 // Takes the card back from the host and puts everything the export tore down
-// back in place.
-static void storage_restore(void) {
+// back in place. Not `handed_over`: it never got there, so nothing on it has
+// changed and there is nothing to tell.
+static void storage_restore(bool handed_over) {
 	fprintf(stderr, "usb: host detached, reclaiming %s\n", sd_device);
 
 	// Take the medium out; the gadget stays bound (the PC now sees a card
@@ -934,6 +938,18 @@ static void storage_restore(void) {
 	// gets the controller back at the watcher's next look.
 	int rc = system("echo '' > " STORAGE_GADGET "/functions/mass_storage.0/lun.0/file");
 	fprintf(stderr, "usb: medium removed, exit code %d\n", rc);
+	// A host may lock the medium while it uses it, and the kernel then refuses
+	// to take it out. Mounted here all the same, both would write to the card:
+	// the cable is let go of, which ends the lock, and it is taken out then.
+	if (!host_ejected() && access(STORAGE_GADGET "/UDC", W_OK) == 0) {
+		gadget_unbind();
+		usleep(200 * 1000);
+		rc = system("echo '' > " STORAGE_GADGET "/functions/mass_storage.0/lun.0/file");
+		fprintf(stderr, "usb: the host had it locked; medium removed off the cable, exit code %d\n", rc);
+		if (!dac_owns_usb) {
+			gadget_rebind();
+		}
+	}
 
 	// Whatever is mounted now is a stale view of the card and has to go.
 	//
@@ -994,9 +1010,11 @@ static void storage_restore(void) {
 	// What the computer changed is looked for now, in the background.
 	if (mount_still_up()) {
 		cover_set_cache_dir(sd_mount);
-		library_card_returned(sd_mount);
+		if (handed_over) {
+			library_card_returned(sd_mount);
+		}
 	}
-	if (!suppress_popups) {
+	if (handed_over && !suppress_popups) {
 		gui_post(popup_disconnected_cb, NULL);
 	}
 }
@@ -1006,7 +1024,7 @@ static void take_card_back(const char *why) {
 	pthread_mutex_lock(&storage_lock);
 	if (storage_active) {
 		fprintf(stderr, "usb: %s; taking the card back from the host\n", why);
-		storage_restore();
+		storage_restore(true);
 	}
 	pthread_mutex_unlock(&storage_lock);
 }
@@ -1021,7 +1039,7 @@ static void locked_export(void) {
 static void locked_restore(void) {
 	pthread_mutex_lock(&storage_lock);
 	if (storage_active) {
-		storage_restore();
+		storage_restore(true);
 	}
 	pthread_mutex_unlock(&storage_lock);
 }
