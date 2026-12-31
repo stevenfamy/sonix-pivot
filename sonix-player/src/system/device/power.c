@@ -64,6 +64,9 @@
 // How often the power state machine polls. Kept short so a power-button press
 // feels responsive; the work done per tick is trivial.
 #define POWER_TICK_MS 250
+// With the screen dark. A press of the power button does not wait for the tick
+// (see power_button_now), and nothing else it looks after is in a hurry then.
+#define POWER_TICK_DARK_MS 1000
 
 // How long ago a marker was stamped, from the tick the caller is working with.
 //
@@ -635,10 +638,29 @@ static bool streaming_playback_active(void) {
 	return podcastcache_owns(path);
 }
 
-// Whether the network is the point rather than an idle drain: an AirPlay
-// receiver waiting to be found, a DLNA server, a browser halfway through an
-// upload, a station streaming, a podcast fetch or a Last.fm request
-// in flight.
+// AirPlay or DLNA with a phone sending: sound arriving, or a track being
+// fetched or played. The switch alone says nothing: it stays on for days.
+static bool receiver_session(void) {
+	airplay_state_t airplay;
+	airplay_get_state(&airplay);
+	return airplay.playing || dlna_fetching() ||
+		   (dlna_owns_playback() && audio_get_status() == AUDIO_STATUS_PLAYING);
+}
+
+// A receiver switched on is waiting to be found, and the phone may take a while
+// to get to it, or to go on after a pause. Not for ever, though: after this long
+// with the screen dark and nothing sent, the radio and the player may sleep.
+#define RECEIVER_WAIT_MS (10 * 60 * 1000)
+static uint32_t g_receiver_used_ms; // last tick with the screen on or a session
+
+static bool receiver_waiting(void) {
+	return wifi_get_enabled() && (airplay_get_enabled() || dlna_get_enabled()) &&
+		   since(g_receiver_used_ms, lv_tick_get()) < RECEIVER_WAIT_MS;
+}
+
+// Whether the network is the point rather than an idle drain: an AirPlay or
+// DLNA receiver in use or lately so, a browser halfway through an upload, a
+// station streaming, a podcast fetch or a Last.fm request in flight.
 //
 // The *_network_wanted() halves matter as much as the downloading ones: between
 // the end of one track and the first bytes of the next there is an HTTPS request
@@ -648,8 +670,8 @@ static bool wifi_in_use(void) {
 	// A scan or a connect in flight counts as use: parking the radio out from
 	// under wpa_supplicant mid-association leaves the driver to sort out a
 	// teardown it did not expect.
-	return wifi_busy() || wifi_scan_running() || streaming_playback_active() || airplay_get_enabled() ||
-		   dlna_get_enabled() || sonixlink_get_enabled() ||
+	return wifi_busy() || wifi_scan_running() || streaming_playback_active() || receiver_session() ||
+		   receiver_waiting() || sonixlink_get_enabled() ||
 		   wifitransfer_get_enabled() || podcastcache_downloading_id() > 0 || podcastcache_network_wanted() || podcastdl_busy() ||
 		   lastfm_network_wanted() || ota_busy() || fetchall_busy();
 }
@@ -691,23 +713,22 @@ static bool bluetooth_in_use(void) {
 //
 // A pair of headphones merely connected is not on it: a silent link is exactly
 // the state the shutdown timer exists for. Nor is an AirPlay or DLNA server
-// switched on but idle -- those hold the Wi-Fi radio (see wifi_in_use) without
-// holding the device awake, and counting them here would let one forgotten
-// toggle disable the automatic shutdown for good.
+// switched on but idle: counting those would let one forgotten toggle disable
+// the automatic shutdown for good.
 //
 // A key pressed with the screen dark counts. Skipping tracks in a pocket is the
 // user doing something, and switching off under their fingers is not what a
 // shutdown timer is for.
 static bool player_is_busy(bool playing, uint32_t input_idle) {
 	return playing ||							   // a track or a station
-		   input_idle < POWER_TICK_MS * 4 ||	   // a key just pressed
+		   input_idle < POWER_TICK_DARK_MS * 2 ||  // a key just pressed
 		   usbdac_is_active() ||				   // a computer feeding the DAC
 		   usb_storage_active() ||				   // the card exported over USB
 		   gearboy_running() ||					   // the emulator
 		   library_scan_running() ||			   // a scan, which is also writing to the card
-		   audiobookdb_scan_running() || wifitransfer_running() || dlna_running() || airplay_running() ||
+		   audiobookdb_scan_running() || wifitransfer_running() || receiver_session() ||
 		   sonixlink_is_connected() || // a phone driving the player, not a switch left on
-		   podcastcache_downloading_id() > 0 ||
+		   podcastcache_downloading_id() > 0 || podcastdl_busy() ||
 		   filetree_busy() || // the file manager, copying, moving or deleting
 		   fetchall_busy() || // all missing lyrics or photos being fetched
 		   ota_busy(); // a firmware update being fetched
@@ -732,7 +753,7 @@ static void park_bluetooth_now(void) {
 //
 // It asks about the LINK and not about sound going over it. With the screen
 // already dark and the album finishing, "playing" goes false the instant the
-// last track ends, and the very next pass -- 250 ms later -- would otherwise
+// last track ends, and the very next pass -- a second later -- would otherwise
 // park the Wi-Fi radio out from under a live pair of headphones. The cost is
 // the Wi-Fi radio staying associated while headphones are connected and quiet;
 // the alternative is dropping the link the user is wearing.
@@ -770,7 +791,7 @@ static void park_radios_if_idle(uint32_t now) {
 	// and the flag this file reads flips before that job has run -- so parking
 	// both in the same tick means writing to the SDIO chip while its neighbour's
 	// teardown is still in flight, which wedges the suspend path. The next pass
-	// is 250 ms away; the second radio can wait for it.
+	// is a second away; the second radio can wait for it.
 	if (!g_bt_parked && bluetooth_get_enabled() && since(g_bt_idle_since, now) >= g_radio_park_after_ms) {
 		fprintf(stderr, "power: parking Bluetooth after %u ms unused\n", since(g_bt_idle_since, now));
 		park_bluetooth_now();
@@ -890,8 +911,8 @@ static void log_suspend_stats(void) {
 
 static void mem_defer_after_radio_change(void) { g_mem_last_attempt_ms = lv_tick_get(); }
 
-// One log line per skipped suspend, but only one per reason: on a 250 ms tick
-// the same reason would otherwise be logged four times a second for hours.
+// One log line per skipped suspend, but only one per reason: the same reason
+// would otherwise be logged at every attempt for hours.
 static void mem_skip(const char *why) {
 	if (strncmp(g_mem_skip_logged, why, sizeof(g_mem_skip_logged) - 1) != 0) {
 		snprintf(g_mem_skip_logged, sizeof(g_mem_skip_logged), "%s", why);
@@ -1009,10 +1030,9 @@ static void rtc_alarm_arm(void) {
 	}
 	bool battery_first = battery_s > 0 && (auto_off_s == 0 || battery_s < auto_off_s);
 	long remaining_s = battery_first ? battery_s : auto_off_s;
-	// The absolute time in epoch seconds, which is how the RTC keeps it.
+	// Counted from the RTC's own time: the system clock may not agree with it.
 	char buf[32];
-	time_t at = time(NULL) + remaining_s;
-	snprintf(buf, sizeof(buf), "%lld", (long long)at);
+	snprintf(buf, sizeof(buf), "+%ld", remaining_s);
 	if (!rtc_wakealarm_write(buf)) {
 		return;
 	}
@@ -1297,6 +1317,10 @@ static void suspend_if_idle(uint32_t now, bool playing) {
 		mem_skip("the file manager is still at work");
 		return;
 	}
+	if (library_scan_running() || audiobookdb_scan_running()) {
+		mem_skip("the card is being scanned");
+		return;
+	}
 	// Pause counts as a stopped state: the PCM is already released after five
 	// seconds ("DAC powered down" in the log) and resuming always reopens the
 	// device from scratch, route included, which is the path every unpause
@@ -1399,7 +1423,7 @@ static void suspend_if_idle(uint32_t now, bool playing) {
 // A page registers its timer here once and then forgets about it; power.c
 // never looks at what the timer does.
 // ---------------------------------------------------------------------------
-#define STANDBY_TIMERS_MAX 16
+#define STANDBY_TIMERS_MAX 24
 static lv_timer_t *g_standby_timers[STANDBY_TIMERS_MAX];
 // 0 = paused outright while the panel is dark. Anything else = kept running,
 // at that period instead of its own. A timer that only paints can be stopped;
@@ -1559,6 +1583,10 @@ void power_screen_off(void) {
 		lv_timer_pause(anim_timer);
 	}
 
+	if (g_power_timer) {
+		lv_timer_set_period(g_power_timer, POWER_TICK_DARK_MS);
+	}
+
 	led_set_standby(true); // the LED standby option keys off this
 
 	// The screen going dark is the natural moment to write the time down: a
@@ -1598,6 +1626,9 @@ void power_screen_on(void) {
 		return;
 	}
 	g_screen_on = true;
+	if (g_power_timer) {
+		lv_timer_set_period(g_power_timer, POWER_TICK_MS);
+	}
 
 	// And disarms the automatic-shutdown RTC alarm: there is a user. The
 	// shutdown timer goes back to zero here and stays there until the screen is
@@ -1774,11 +1805,14 @@ static void power_timer_cb(lv_timer_t *timer) {
 	// cannot fall in the middle of a track change.
 	bool usb_now = usb_vbus_present();
 	bool usb_changed = g_usb_present_known && usb_now != g_usb_present_last;
-	if (playing || input_idle < POWER_TICK_MS * 2 || usb_changed) {
+	if (playing || input_idle < POWER_TICK_DARK_MS * 2 || usb_changed) {
 		g_mem_active_ms = now;
 	}
 	g_usb_present_last = usb_now;
 	g_usb_present_known = true;
+	if (g_screen_on || receiver_session()) {
+		g_receiver_used_ms = now;
+	}
 
 	// The automatic shutdown is a shutdown timer, and behaves like one: it is
 	// held at zero for as long as the screen is on or the player is doing

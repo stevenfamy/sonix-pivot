@@ -2,6 +2,7 @@
 
 #include "src/system/core/config.h"
 #include "src/system/device/sysinfo.h"
+#include "src/system/device/usb.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -67,7 +68,8 @@ bool axpcharge_reg_write(uint8_t reg, uint8_t value) {
 #define AXP_VOLTAGE_CAP 3u
 #define AXP_VOLTAGE_STOCK 5u
 
-// How often the tick re-asserts the switches, and retries after a failure.
+// How often the tick re-asserts the switches with the cable in, and retries
+// after a failure.
 #define REASSERT_MS 5000
 
 // The charge current found before the cap first lowered it, kept in the
@@ -221,7 +223,17 @@ void axpcharge_set(bool limit_voltage, bool limit_current) {
 }
 
 void axpcharge_tick(void) {
-	if (!configured || now_ms() < next_ms) {
+	if (!configured) {
+		return;
+	}
+	// Without the cable nothing charges, and the bus is left alone. The switches
+	// are asserted again as soon as it is back.
+	if (!usb_vbus_present()) {
+		holding = false;
+		next_ms = 0;
+		return;
+	}
+	if (now_ms() < next_ms) {
 		return;
 	}
 	next_ms = now_ms() + REASSERT_MS;
