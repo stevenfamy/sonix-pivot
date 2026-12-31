@@ -69,6 +69,10 @@ const char *storage_sd_root(void);
 // this rather than discovering it as a silent failure.
 bool storage_sd_writable(void);
 
+// Where the databases go: `root`, or /tmp while the card in it cannot be
+// written to.
+const char *storage_db_root(const char *root);
+
 // The SD block device the storage layer settled on (e.g. /dev/mmcblk0p1),
 // or NULL when no card was found. Used by the USB mass-storage export.
 const char *storage_sd_device(void);

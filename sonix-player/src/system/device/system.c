@@ -387,7 +387,8 @@ static bool is_mounted(const char *mount_point) {
 static bool mount_is_alive(const char *mount_point) {
 	DIR *dir = opendir(mount_point);
 	if (!dir) {
-		return false;
+		// Out of descriptors or memory says something about the player, not the card.
+		return errno == EMFILE || errno == ENFILE || errno == ENOMEM;
 	}
 	errno = 0;
 	readdir(dir); // "." on a live mount; NULL with EIO on a dead one
@@ -550,7 +551,7 @@ static bool mount_is_writable(const char *mount_point) {
 	// writable superblock and still refuse -- so a file is actually created.
 	char probe[600];
 	snprintf(probe, sizeof(probe), "%s/.sonix-write-test", mount_point);
-	int fd = open(probe, O_WRONLY | O_CREAT | O_EXCL, 0644);
+	int fd = open(probe, O_WRONLY | O_CREAT | O_TRUNC, 0644); // one may be left from a power cut
 	if (fd < 0) {
 		return false;
 	}
@@ -663,6 +664,14 @@ static int mount_settled(const char *mount_point) {
 }
 
 bool storage_sd_writable(void) { return sd_writable; }
+
+const char *storage_db_root(const char *root) {
+	if (sd_writable) {
+		return root;
+	}
+	mkdir("/tmp/.local", 0755);
+	return "/tmp";
+}
 
 static int mount_sd(storage_config_t *storage_cfg, const system_runtime_t *runtime) {
 	(void)runtime;
@@ -849,9 +858,10 @@ static void card_databases_attach(const char *root) {
 	// long to hold both is rejected rather than silently cut in half and opened
 	// somewhere else.
 	const int room = (int)sizeof(path) - 32;
-	snprintf(path, sizeof(path), "%.*s/.local/library.db", room, root);
+	const char *db_root = storage_db_root(root);
+	snprintf(path, sizeof(path), "%.*s/.local/library.db", room, db_root);
 	library_open(path);
-	snprintf(path, sizeof(path), "%.*s/.local/audiobooks.db", room, root);
+	snprintf(path, sizeof(path), "%.*s/.local/audiobooks.db", room, db_root);
 	audiobookdb_open(path);
 	radio_store_open(root);
 
@@ -1546,6 +1556,19 @@ static bool key_seeks_held(int code, bool headset) {
 
 static void run_mapped_action(keymap_button_t button);
 
+static void scrub_commit_cb(void *unused) {
+	(void)unused;
+	device_state_scrub_commit();
+}
+
+// On the interface thread, like the other keys: a seek in a track that has
+// ended loads it again.
+static void scrub_commit(void) {
+	if (!gui_post(scrub_commit_cb, NULL)) {
+		device_state_scrub_commit();
+	}
+}
+
 static void repeat_held(int code, bool headset) {
 	if (headset) {
 		apply_volume_step(code);
@@ -1852,7 +1875,7 @@ static void *input_thread_func(void *arg) {
 			// another key went down first and took `held` with it -- is closed
 			// here rather than left to freeze the position for good.
 			if (seeked) {
-				device_state_scrub_commit();
+				scrub_commit();
 			}
 
 			// A first click waiting: this press is its second click, or it
@@ -1945,7 +1968,7 @@ static void *input_thread_func(void *arg) {
 				// And one that did become a seek: this is where the music moves
 				// to where the thumb ran to, in a single seek.
 				if (seeked) {
-					device_state_scrub_commit();
+					scrub_commit();
 				}
 				held = -1;
 				long_press_done = false;

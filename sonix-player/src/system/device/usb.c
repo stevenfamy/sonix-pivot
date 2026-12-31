@@ -7,6 +7,8 @@
 #include "src/system/device/system.h"
 
 #include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <pthread.h>
 #include <stdbool.h>
@@ -66,6 +68,8 @@ static const char *const VBUS_CANDIDATES[] = {
 #define POLL_SECONDS 1
 #define POLL_SECONDS_STANDBY 4
 #define SETTLE_POLLS 4
+#define HELD_POLLS 15
+#define HELD_EXPORTS_MAX 3
 
 static char sd_device[128];
 static char sd_mount[256];
@@ -691,6 +695,25 @@ static bool mount_still_up(void) {
 	return found;
 }
 
+// Whether nothing here has the card any more. The mount list alone does not say
+// so: a mount taken off its folder while a file is open lives on without a name,
+// and so does the card's second name. The kernel answers for all of them: it
+// refuses an exclusive open of a device that is still mounted anywhere.
+static bool card_let_go(void) {
+	if (mount_still_up()) {
+		return false;
+	}
+	int fd = open(sd_device, O_RDONLY | O_EXCL | O_CLOEXEC);
+	if (fd < 0) {
+		return errno != EBUSY;
+	}
+	close(fd);
+	return true;
+}
+
+// Set by an export that found the card would not come free.
+static bool card_held;
+
 // True when the host has ejected the medium: on a removable lun the "safely
 // remove" on the PC closes the gadget's backing file, so lun.0/file reads
 // empty. That is the signal to take the card back -- otherwise the player
@@ -734,9 +757,10 @@ static bool streams_let_go(void) {
 // Opens again what the export closed on the card.
 static void card_files_reopen(void) {
 	char db_path[512];
-	snprintf(db_path, sizeof(db_path), "%s/.local/library.db", sd_mount);
+	const char *db_root = storage_db_root(sd_mount);
+	snprintf(db_path, sizeof(db_path), "%s/.local/library.db", db_root);
 	library_open(db_path);
-	snprintf(db_path, sizeof(db_path), "%s/.local/audiobooks.db", sd_mount);
+	snprintf(db_path, sizeof(db_path), "%s/.local/audiobooks.db", db_root);
 	audiobookdb_open(db_path);
 	if (mount_still_up()) {
 		radio_store_open(sd_mount);
@@ -815,22 +839,28 @@ static void storage_export(void) {
 
 	// Handing the raw device to a PC while the card is still mounted here would
 	// corrupt the filesystem. If the first unmount did not take (a straggler
-	// still holding a file), escalate: plain, forced, then lazy.
+	// still holding a file), it is asked again but not forced: a lazy unmount
+	// takes the name away and leaves the straggler writing.
 	//
 	// The loop also gives up if DAC mode takes the controller meanwhile:
 	// carrying on would insert the medium into what is by then the audio
 	// gadget, and the card would appear on the PC in DAC mode.
-	for (int attempt = 0; attempt < 3 && mount_still_up() && !dac_owns_usb; attempt++) {
-		const char *flags = (attempt == 0) ? "" : (attempt == 1) ? "-f " : "-l ";
-		char cmd[512];
-		snprintf(cmd, sizeof(cmd), "umount %s%s", flags, sd_mount);
-		fprintf(stderr, "usb: card still mounted, retrying: %s\n", cmd);
-		int urc = system(cmd);
-		(void)urc;
+	bool let_go = card_let_go();
+	for (int attempt = 0; attempt < 4 && !let_go && !dac_owns_usb; attempt++) {
+		fprintf(stderr, "usb: the card is still held; asking again\n");
+		if (mount_still_up()) {
+			char cmd[512];
+			snprintf(cmd, sizeof(cmd), "umount %s", sd_mount);
+			int urc = system(cmd);
+			(void)urc;
+		}
 		sleep(1);
+		let_go = card_let_go();
 	}
-	if (dac_owns_usb) {
-		fprintf(stderr, "usb: DAC mode took the controller; export abandoned\n");
+	if (dac_owns_usb || !let_go) {
+		fprintf(stderr, "usb: %s; export abandoned\n",
+				dac_owns_usb ? "DAC mode took the controller" : "something here still has the card");
+		card_held = !let_go;
 		// Never unmounted, so the supervisor will see nothing to put back.
 		if (mount_still_up()) {
 			card_files_reopen();
@@ -838,9 +868,6 @@ static void storage_export(void) {
 		}
 		storage_active = false; // the supervisor is wanted again
 		return;
-	}
-	if (mount_still_up()) {
-		fprintf(stderr, "usb: could not unmount %s; exporting anyway (read-mostly card)\n", sd_mount);
 	}
 
 	// With ADB holding the USB controller its gadget must carry the storage
@@ -1002,6 +1029,10 @@ static void *usb_thread(void *arg) {
 	// How many more looks must find the card free before it goes to the host.
 	int settle = 0;
 
+	// Exports in a row that found the card held. Each one stops the music, so
+	// after a few the cable has to be plugged in again.
+	int held_exports = 0;
+
 	unsigned seen_owner = __atomic_load_n(&owner_serial, __ATOMIC_SEQ_CST);
 
 	for (;;) {
@@ -1061,6 +1092,7 @@ static void *usb_thread(void *arg) {
 			}
 			await_unplug = false;
 			settle = 0;
+			held_exports = 0;
 
 			// No cable, panel dark: take the gadget off the controller. A
 			// bound gadget keeps the USB PHY and the OTG block clocked --
@@ -1165,8 +1197,16 @@ static void *usb_thread(void *arg) {
 			continue;
 		}
 
+		card_held = false;
 		locked_export();
 		exported = storage_active;
+		if (card_held) {
+			if (held_exports == 0 && !suppress_popups) {
+				gui_post(popup_waiting_cb, NULL);
+			}
+			settle = HELD_POLLS;
+			await_unplug = ++held_exports >= HELD_EXPORTS_MAX;
+		}
 	}
 
 	return NULL;
