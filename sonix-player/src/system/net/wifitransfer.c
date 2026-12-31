@@ -758,9 +758,11 @@ static bool start_server(void) {
 	return up;
 }
 
-static void apply(bool on) {
+// What the switch says now, not what it said when the thread was started: two
+// of them started close together may get here in either order.
+static void apply(void) {
 	pthread_mutex_lock(&lock);
-	if (on) {
+	if (g_enabled) {
 		start_server();
 	} else {
 		stop_server();
@@ -769,7 +771,8 @@ static void apply(bool on) {
 }
 
 static void *apply_thread(void *arg) {
-	apply(arg != NULL);
+	(void)arg;
+	apply();
 	return NULL;
 }
 
@@ -792,8 +795,8 @@ void wifitransfer_set_enabled(bool on) {
 	}
 
 	pthread_t thread;
-	if (pthread_create(&thread, NULL, apply_thread, on ? (void *)1 : NULL) != 0) {
-		apply(on); // no thread to be had: do it here rather than not at all
+	if (pthread_create(&thread, NULL, apply_thread, NULL) != 0) {
+		apply(); // no thread to be had: do it here rather than not at all
 		return;
 	}
 	pthread_detach(thread);

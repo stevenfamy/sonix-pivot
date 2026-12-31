@@ -90,6 +90,12 @@ int main(void) {
 	assert(!start_server());
 	assert(!g_card_bound);
 
+	// a start that arrives after the switch has gone off again starts nothing
+	with_computer = false;
+	g_enabled = false;
+	apply_thread((void *)1);
+	assert(!g_card_bound);
+
 	puts("wifitransfer card test passed");
 	return 0;
 }

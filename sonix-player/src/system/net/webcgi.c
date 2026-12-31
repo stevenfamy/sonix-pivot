@@ -156,13 +156,14 @@ int webcgi_main(void) {
 	// Same rule as the programs this stands in for: below /data/mnt, and no
 	// climbing out of it. This runs as root (thttpd's user= says so), so without
 	// the check the transfer page could ask for a listing of /etc.
-	if (strncmp(path, CGI_ROOT, strlen(CGI_ROOT)) != 0 || strstr(path, "/../") != NULL) {
+	size_t len = strlen(path);
+	bool climbs = strstr(path, "/../") != NULL || (len >= 3 && strcmp(path + len - 3, "/..") == 0);
+	if (strncmp(path, CGI_ROOT, strlen(CGI_ROOT)) != 0 || climbs) {
 		fail("path not allowed");
 		return 1;
 	}
 
 	// One trailing slash, however many arrived.
-	size_t len = strlen(path);
 	while (len > 1 && path[len - 1] == '/') {
 		path[--len] = '\0';
 	}
