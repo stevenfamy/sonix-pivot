@@ -198,6 +198,13 @@ static void publish_format(const char *device, const bt_stream_t *info) {
 // the capture loop
 // ---------------------------------------------------------------------------
 
+// The sample size asked of bluealsa's PCM: 16 or 32, the two the capture and the
+// output both know. aptX-HD and LDAC are 24 bit; ALSA's plug, which the
+// "bluealsa:" name goes through, hands those over as 32-bit words. 24 must never
+// be passed on: the two ends would disagree on how long a sample is, and the
+// music would come out as noise at full level.
+static unsigned capture_bits(unsigned source_bits) { return source_bits > 16 ? 32 : 16; }
+
 static snd_pcm_t *open_capture(const char *mac, unsigned rate, unsigned channels, unsigned bits) {
 	char device[96];
 	snprintf(device, sizeof(device), "bluealsa:DEV=%s,PROFILE=a2dp", mac);
@@ -267,10 +274,14 @@ static session_t capture_session(const char *mac, const char *name, bool may_gue
 	}
 	unsigned rate = info.rate ? info.rate : FALLBACK_RATE;
 	unsigned channels = info.channels ? info.channels : FALLBACK_CHANNELS;
-	unsigned in_bits = info.bits ? info.bits : FALLBACK_BITS;
+	unsigned in_bits = capture_bits(info.bits ? info.bits : FALLBACK_BITS);
 	publish_format(name, &info);
 
 	snd_pcm_t *pcm = open_capture(mac, rate, channels, in_bits);
+	if (!pcm && in_bits == 32) {
+		in_bits = 16;
+		pcm = open_capture(mac, rate, channels, in_bits);
+	}
 	if (!pcm) {
 		return SESSION_NO_PCM;
 	}
@@ -344,7 +355,7 @@ static session_t capture_session(const char *mac, const char *name, bool may_gue
 			bluetooth_refresh_receiver();
 			unsigned answered = bluetooth_receiver_stream_serial();
 			if (answered != info_serial && bluetooth_receiver_stream(&now) && now.rate > 0 &&
-				(now.rate != rate || now.channels != channels || now.bits != in_bits ||
+				(now.rate != rate || now.channels != channels || now.bits != info.bits ||
 				 strcmp(now.codec, info.codec) != 0)) {
 				fprintf(stderr, "btreceiver: the sender moved to %s %u Hz %u bit; opening it again\n",
 						now.codec[0] ? now.codec : "?", now.rate, now.bits);
