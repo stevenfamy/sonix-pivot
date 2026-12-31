@@ -558,9 +558,12 @@ static uint32_t chars_that_fit(lv_obj_t *parent, const ebook_block_t *b, uint32_
 			// The character at the cut, inside this span. A line may also end
 			// after any kana or kanji, which have no spaces between them -- and
 			// never inside a character's bytes.
+			// Not looked for before the place the page starts at: text without
+			// spaces may have none on the whole page.
 			uint32_t within = from + low - seen;
+			uint32_t first = from > seen ? from - seen : 0;
 			const unsigned char *t = (const unsigned char *)pool + sp->offset;
-			for (uint32_t k = within; k > 0; k--) {
+			for (uint32_t k = within; k > first; k--) {
 				if (t[k - 1] == ' ' || t[k - 1] == '\n') {
 					return low - (within - k);
 				}
