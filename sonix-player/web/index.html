@@ -36,6 +36,12 @@
     POST delete               -> urlencoded: "path"
     GET  hostname             -> the device name, as text
 
+  When the player asks for a code, all of them but the last answer 401 until the
+  browser has the cookie that the player's own program gives for it, and 423 once
+  there have been too many wrong ones (src/system/net/webcgi.h):
+
+    POST sonix-code           -> urlencoded: "code"
+
   How the last three answer matters. `move` and `delete` hand their path to a
   shell (see forShell below) and say "done" whatever the mv or rm in it said,
   and so does `upload` about its own last step. A refusal -- a path they do not
@@ -100,7 +106,7 @@ button { -webkit-appearance: none; appearance: none; border: 0; margin: 0; paddi
 :focus:not(:focus-visible) { outline: 0; }
 
 /* The firmware's own words are lowercase; names off the card keep their case. */
-.brand, .label, .count, .colhead, .btn, .popover button, .card h2 { text-transform: lowercase; }
+.brand, .say, .gate p, .label, .count, .colhead, .btn, .popover button, .card h2 { text-transform: lowercase; }
 
 .svgicon { width: 24px; height: 24px; flex: 0 0 auto; display: block; fill: none; stroke: currentColor;
            stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
@@ -199,6 +205,21 @@ button { -webkit-appearance: none; appearance: none; border: 0; margin: 0; paddi
 .toast.ok { background: var(--accent); }
 .toast .svgicon { margin-right: 14px; }
 
+/* --- the code the player asks for: a page of its own, before the other --- */
+.waiting .shell { visibility: hidden; }
+.asking .shell { display: none; }
+.gate { display: none; max-width: 1080px; margin: 0 auto; padding: 0 var(--edge) 60px; }
+.asking .gate { display: block; }
+.gate .say { display: block; margin: 28px 0 10px; color: var(--text-dim); font-size: 22px; }
+.gate input { display: block; width: 100%; max-width: 420px; border: 2px solid #fff; border-radius: 0; background: #000; color: #fff;
+              -webkit-appearance: none; appearance: none; font: inherit; font-size: 44px; line-height: 1.2; letter-spacing: 6px; padding: 8px 14px; }
+.gate input:focus { border-color: var(--accent); outline: 0; }
+.gate input::selection { background: var(--accent); color: #fff; }
+.gate .btn { width: 100%; max-width: 420px; margin-top: 18px; padding: 13px 14px; background: var(--accent); font-size: 22px; text-align: center; }
+.gate .btn:hover { background: var(--accent-pressed); }
+.gate .btn:disabled { opacity: .5; cursor: default; }
+.gate p { max-width: 420px; margin: 16px 0 0; font-size: 20px; min-height: 27px; }
+
 .spin { animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
@@ -236,12 +257,20 @@ button { -webkit-appearance: none; appearance: none; border: 0; margin: 0; paddi
 @media (min-width: 1164px) { .brand { font-size: 128px; } }
 </style>
 </head>
-<body>
+<body class="waiting">
 
 <!-- Lucide, one <symbol> each, inlined from web/icons/ by tools/web_to_c.py. -->
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
 <!--ICONS-->
 </svg>
+
+<form class="gate" id="gate">
+  <div class="brand">sonix<br>{{Trasferimento}}</div>
+  <label class="say" for="code">{{wifitransfer_code_type}}</label>
+  <input id="code" type="text" inputmode="numeric" autocomplete="off" maxlength="7" aria-describedby="gate-note">
+  <button class="btn" id="gate-ok">{{Apri}}</button>
+  <p id="gate-note" role="alert"></p>
+</form>
 
 <div class="shell">
 
@@ -463,6 +492,7 @@ function icon(name, cls) {
 /* --- toasts -------------------------------------------------------------- */
 
 function toast(message, kind) {
+  if (asking) { return; } // the page they are about is not on screen
   var el = document.createElement("div");
   el.className = "toast " + (kind || "error");
   el.innerHTML = icon(kind === "ok" ? "check" : "alert") + "<span></span>";
@@ -616,6 +646,56 @@ document.addEventListener("keydown", function (e) {
   $("picker-veil").hidden = true;
 });
 
+/* --- the code ------------------------------------------------------------- */
+
+var asking = false; // for the code: nothing else can be done until it is right
+
+/* Every answer passes here. Without the cookie, or with the one of a transfer that
+   has ended since, the page gives way to the question, wherever it was. */
+function admitted(status) {
+  document.body.classList.remove("waiting");
+  if (status !== 401 && status !== 423) { return true; }
+  if (!asking) {
+    asking = true;
+    madeDirs = {}; // what was not let in made none
+    ["prompt", "confirm", "picker"].forEach(function (name) { $(name + "-veil").hidden = true; });
+    document.body.classList.add("asking");
+    $("code").value = "";
+    $("code").focus();
+  }
+  $("gate-note").textContent = status === 423 ? "{{js|wifitransfer_code_locked}}" : "";
+  return false;
+}
+
+$("gate").onsubmit = function (e) {
+  e.preventDefault();
+  var code = $("code").value.replace(/\D/g, "");
+  if (code.length !== 6) { $("code").focus(); return; }
+
+  $("gate-ok").disabled = true;
+  $("gate-note").textContent = "";
+  fetch("sonix-code", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: "code=" + code
+  }).then(function (res) {
+    if (res.ok) {
+      asking = false;
+      document.body.classList.remove("asking");
+      if (queue.length) { pump(); } else { load(path); } // what was on its way when the question came
+    } else if (res.status === 403) {
+      $("gate-note").textContent = "{{js|wifitransfer_code_wrong}}";
+    } else {
+      admitted(res.status);
+    }
+  }, function () {
+    $("gate-note").textContent = "{{js|wifi_connection_failed}}";
+  }).then(function () {
+    $("gate-ok").disabled = false;
+    if (asking) { $("code").focus(); $("code").select(); }
+  });
+};
+
 /* --- talking to the CGIs ------------------------------------------------- */
 
 var NETWORK = "{{js|rete}}";
@@ -670,6 +750,7 @@ function post(endpoint, fields) {
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: body
   }).catch(unanswered).then(function (res) {
+    admitted(res.status);
     if (!res.ok) { throw new Error("HTTP " + res.status); }
     return res;
   });
@@ -685,9 +766,11 @@ function listing(target, all) {
 
   return fetch(url, { cache: "no-store" }).catch(unanswered).then(function (res) {
     if (res.ok) {
+      admitted(res.status);
       listerWorks = listerWorks || lister === "sonix-list";
       return res.json();
     }
+    if (!admitted(res.status)) { throw new Error("HTTP " + res.status); }
     if (lister === "sonix-list" && !listerWorks) {
       lister = "list";
       updateHiddenButton();
@@ -732,6 +815,7 @@ function load(target) {
       return true;
     })
     .catch(function (err) {
+      admitted(0);
       if (path !== mine) { return false; }
       entries = [];
       $("count").textContent = "";
@@ -1114,7 +1198,7 @@ function checkLanded(sent) {
 }
 
 function pump() {
-  if (uploading) { return; }
+  if (uploading || asking) { return; }
   var job = queue.shift();
   if (!job) {
     var sent = landed;
@@ -1167,6 +1251,11 @@ function send(job, card) {
   var finish = function (ok, why) {
     card.remove();
     uploading = false;
+    if (asking && !ok && why !== "abort") { // it goes again once the code is there
+      queue.unshift(job);
+      turn--;
+      return;
+    }
     if (ok) {
       (landed[dir] = landed[dir] || []).push(job.file);
       toast(fill("{{js|{1} caricato}}", job.file.name), "ok");
@@ -1176,6 +1265,7 @@ function send(job, card) {
       listing(dir, true).then(function () {
         toast(fill("{{js|Caricamento di {1} non riuscito}}", job.file.name));
       }, function (err) {
+        if (asking) { queue.unshift(job); turn--; return; }
         toast(fill("{{js|Caricamento di {1} non riuscito ({2})}}", job.file.name, err.message));
       }).then(pump);
       return;
@@ -1185,7 +1275,7 @@ function send(job, card) {
     pump();
   };
 
-  xhr.onload = function () { finish(xhr.status >= 200 && xhr.status < 300, "HTTP " + xhr.status); };
+  xhr.onload = function () { admitted(xhr.status); finish(xhr.status >= 200 && xhr.status < 300, "HTTP " + xhr.status); };
   xhr.onerror = function () { finish(false, NETWORK); };
   xhr.onabort = function () { finish(false, "abort"); };
 

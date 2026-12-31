@@ -1936,11 +1936,11 @@ static void limit_realtime_share(void) {
 int main(int argc, char **argv) {
 	// Before anything at all -- before the signal guards, before the allocator
 	// is tuned, before a display is opened. thttpd runs this same binary as the
-	// transfer page's directory listing (see src/system/webcgi.h), and in that
-	// role it is a small program that prints JSON and exits. None of the player
+	// transfer page's programs (see src/system/net/webcgi.h), and in that role
+	// it is a small program that answers and exits. None of the player
 	// belongs on that path.
 	if (webcgi_should_run(argc, argv)) {
-		return webcgi_main();
+		return webcgi_main(argv);
 	}
 
 	// On this device dying means rebooting (see above).

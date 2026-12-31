@@ -10,6 +10,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "src/system/net/webcgi.c"
 #include "src/system/net/wifitransfer.c"
 
 #define CARD "/mnt/sd_0"
@@ -20,6 +21,9 @@ const char *storage_sd_root(void) { return CARD; }
 const char *tr(const char *key) { return key; }
 void logging_child_stdio(void) {}
 const char *lang_current(void) { return "English"; }
+bool config_get_bool(const char *section, const char *key, bool fallback) { return section && key && fallback; }
+void config_set_bool(const char *section, const char *key, bool value) { (void)section, (void)key, (void)value; }
+bool config_save(void) { return true; }
 bool mdns_start(const char *name, uint16_t port) { return name && port; }
 void mdns_stop(void) {}
 bool mdns_running(void) { return false; }
@@ -66,6 +70,7 @@ int main(void) {
 
 	// the card has two names, and letting go takes the server's away
 	signal(SIGCHLD, SIG_IGN); // the server here has nobody else to collect it
+	g_served_code = 0;
 	start_program("/t/thttpd", "60");
 	start_program("/t/upload", "60"); // cgic_disable does not know this name
 	start_program("/t/upload.cgi", "60");
@@ -95,6 +100,34 @@ int main(void) {
 	g_enabled = false;
 	apply_thread((void *)1);
 	assert(!g_card_bound);
+
+	// a server that was started without a code does not stay up for one with it,
+	// and what is served then has nothing of the firmware's in it
+	signal(SIGCHLD, SIG_IGN);
+	g_served_code = 0;
+	start_program("/t/thttpd", "60");
+	g_ask_code = true;
+	assert(!start_server()); // there is no thttpd to start here
+	assert(!process_running("thttpd"));
+	signal(SIGCHLD, SIG_DFL);
+	assert(same_directory(WEB_CODE_DIR "/upload", "/proc/self/exe"));
+	assert(access(WEB_CODE_DIR "/index.html", R_OK) == 0 && access(WEB_CODE_DIR "/cgi-bin", F_OK) != 0);
+	stop_server();
+	assert(access(WEB_CODE_DIR "/index.html", F_OK) != 0);
+
+	// a new code every time it is switched on, the same one until it goes off
+	char code[7], again[7];
+	bool locked;
+	assert(!wifitransfer_code(code, &locked));
+	wifitransfer_set_enabled(true);
+	assert(wifitransfer_code(code, &locked) && !locked);
+	wifitransfer_set_enabled(true); // the watchdog
+	assert(wifitransfer_code(again, &locked) && strcmp(code, again) == 0);
+	wifitransfer_set_enabled(false);
+	assert(!wifitransfer_code(again, &locked));
+	wifitransfer_set_enabled(true);
+	assert(wifitransfer_code(again, &locked) && strcmp(code, again) != 0); // one in a million
+	wifitransfer_set_enabled(false);
 
 	puts("wifitransfer card test passed");
 	return 0;

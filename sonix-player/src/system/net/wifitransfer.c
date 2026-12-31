@@ -20,8 +20,10 @@
 #include "src/system/net/mdns.h"
 #include "src/system/device/system.h"
 #include "src/system/device/usb.h"
+#include "src/system/net/webcgi.h"
 #include "src/system/net/webpage.h"
 #include "src/system/net/wifi.h"
+#include "src/system/core/config.h"
 #include "src/system/core/lang.h"
 #include "src/system/core/logging.h"
 
@@ -46,6 +48,11 @@
 #define WEB_PARENT "/usr/data/share"   // where the stock script puts its copy
 #define WEB_DIR WEB_PARENT "/web"
 
+// What is served while a code is asked for: made afresh on every start, with
+// nothing in it but the page, its typeface and links to this binary. The copy
+// above has the firmware's programs in it, which let everyone in.
+#define WEB_CODE_DIR "/tmp/sonix-transfer"
+
 // The two colour literals the template carries, and what a replacement must
 // look like. Kept next to each other because they are one contract with
 // web/index.html: seven characters, one occurrence each.
@@ -66,6 +73,11 @@
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static bool g_enabled;
 static bool g_card_bound;
+static bool g_ask_code; // of the transfer that is on
+
+// What the server that is running was started for: 1 with a code, 0 without, -1
+// when it is not ours.
+static int g_served_code = -1;
 
 // ---------------------------------------------------------------------------
 // running things
@@ -266,17 +278,20 @@ static void unbind_card(void) {
 //
 // Symlinked, so it is always the running build, and named distinctly so it
 // never shadows the firmware's own.
-static void link_self_as_cgi(const char *web_root) {
+//
+// While a code is asked for it goes under their names as well, in a document
+// root of its own: see prepare_code_root().
+static bool link_self_as_cgi(const char *web_root, const char *name) {
 	char exe[PATH_MAX];
 	ssize_t len = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
 	if (len <= 0) {
 		printf("wifitransfer: cannot find my own path; the listing falls back to the firmware's\n");
-		return;
+		return false;
 	}
 	exe[len] = '\0';
 
 	char to[PATH_MAX];
-	snprintf(to, sizeof(to), "%s/sonix-list", web_root);
+	snprintf(to, sizeof(to), "%s/%s", web_root, name);
 
 	// Always point it at this build, never at a link left behind by another.
 	unlink(to);
@@ -293,16 +308,17 @@ static void link_self_as_cgi(const char *web_root) {
 	// Usually they are not, so the symlink is the normal case and the config
 	// line is what makes it work.
 	if (link(exe, to) == 0) {
-		printf("wifitransfer: %s == %s (directory listing)\n", to, exe);
-		return;
+		printf("wifitransfer: %s == %s\n", to, exe);
+		return true;
 	}
 
 	if (symlink(exe, to) != 0) {
 		printf("wifitransfer: cannot link %s -> %s: %s\n", to, exe, strerror(errno));
-		return;
+		return false;
 	}
 
-	printf("wifitransfer: %s -> %s (directory listing)\n", to, exe);
+	printf("wifitransfer: %s -> %s\n", to, exe);
+	return true;
 }
 
 static void link_fonts(const char *web_root) {
@@ -595,7 +611,7 @@ static const char *prepare_web_root(void) {
 			printf("wifitransfer: could not copy the web tree (cp -> %d); serving %s\n", rc, WEB_SRC);
 			install_page(WEB_SRC);
 			link_fonts(WEB_SRC);
-			link_self_as_cgi(WEB_SRC);
+			link_self_as_cgi(WEB_SRC, "sonix-list");
 			open_up_web_root(WEB_SRC);
 			return WEB_SRC;
 		}
@@ -603,9 +619,30 @@ static const char *prepare_web_root(void) {
 
 	install_page(WEB_DIR);
 	link_fonts(WEB_DIR);
-	link_self_as_cgi(WEB_DIR);
+	link_self_as_cgi(WEB_DIR, "sonix-list");
 	open_up_web_root(WEB_DIR);
 	return WEB_DIR;
+}
+
+// The document root while a code is asked for. NULL when it cannot be made: then
+// nothing is served, rather than something that lets everyone in.
+static const char *prepare_code_root(void) {
+	static const char *const names[] = {"sonix-list", "sonix-code", "list", "upload", "download", "create", "move", "delete"};
+
+	mkdir(WEB_CODE_DIR, 0755);
+	bool ok = install_page(WEB_CODE_DIR);
+	for (unsigned i = 0; ok && i < sizeof(names) / sizeof(names[0]); i++) {
+		ok = link_self_as_cgi(WEB_CODE_DIR, names[i]);
+	}
+	if (!ok) {
+		return NULL;
+	}
+	link_fonts(WEB_CODE_DIR);
+	if (symlink(WEB_SRC "/hostname", WEB_CODE_DIR "/hostname") != 0 && errno != EEXIST) {
+		perror("wifitransfer: hostname");
+	}
+	open_up_web_root(WEB_CODE_DIR);
+	return WEB_CODE_DIR;
 }
 
 // Everything /etc/thttpd.conf says, plus a cgipat that also matches the six
@@ -625,7 +662,7 @@ static bool write_config(const char *web_root, int port, const char *conf_path, 
 	fprintf(f, "port=%d\n", port);
 	fprintf(f, "pidfile=%s\n", pidfile);
 	fprintf(f, "logfile=/dev/null\n");
-	fprintf(f, "cgipat=**.cgi|list|upload|download|create|move|delete|sonix-list\n");
+	fprintf(f, "cgipat=**.cgi|list|upload|download|create|move|delete|sonix-list|sonix-code\n");
 
 	// Nothing served here may be cached without asking first.
 	//
@@ -648,10 +685,9 @@ static bool write_config(const char *web_root, int port, const char *conf_path, 
 	// lives nowhere near /usr/data/share/web. The check normally defaults to
 	// on, because the stock config leaves `nosymlink` commented out.
 	//
-	// Nothing is given away by switching it off here that the server does not
-	// already give away: it runs as root, without chroot, without a password,
-	// and its own CGIs hand request paths to system(). It also only exists
-	// while the transfer page is open.
+	// Nothing is given away by switching it off: the document root holds no link
+	// that leads out of it but the ones made here. It also only exists while the
+	// transfer page is open.
 	fprintf(f, "nosymlinkcheck\n");
 
 	fclose(f);
@@ -697,6 +733,7 @@ static void stop_server(void) {
 	// cgic_disable knows them by their .cgi names only. Just these two: the others
 	// have an `mv` or `rm` do the work, which would go on without them and unseen.
 	signal_processes((const char *const[]){"upload", "download", NULL}, SIGTERM);
+	unlink(WEB_CODE_DIR "/index.html"); // the one thing in there with a size
 
 	// After the programs that were reading through it, not before: they were only
 	// asked to end, and one in the middle of a write takes a moment.
@@ -713,18 +750,33 @@ static bool start_server(void) {
 		return false;
 	}
 
+	// One that was started for the other setting would let everyone in, or nobody.
+	const bool ask = g_ask_code;
+	if (process_running("thttpd") && g_served_code != ask) {
+		stop_server();
+		if (signal_processes((const char *const[]){"thttpd", NULL}, SIGKILL)) { // it was asked, and did not go
+			usleep(100 * 1000);
+		}
+	}
+
 	bind_card();
 
 	if (process_running("thttpd")) {
 		return true; // already up; nothing to do
 	}
 
-	const char *web_root = prepare_web_root();
+	const char *web_root = ask ? prepare_code_root() : prepare_web_root();
+	if (!web_root) {
+		printf("wifitransfer: no document root; nothing is served\n");
+		return false;
+	}
+	g_served_code = ask;
 
 	// The beacon first, the way cgic_enable orders them. It daemonises itself,
 	// so this returns straight away. Not fatal if it is missing: it is only
-	// how HiBy's app finds the player, and a typed address does not need it.
-	if (exists(UDP_SERVER_BIN)) {
+	// how HiBy's app finds the player, and a typed address does not need it. Nor
+	// does anyone need it with a code, which that app cannot be given.
+	if (!ask && exists(UDP_SERVER_BIN)) {
 		char port[16];
 		snprintf(port, sizeof(port), "%d", WT_PORT);
 		char *const argv[] = {(char *)"udp_server", (char *)"-p", port, NULL};
@@ -786,7 +838,33 @@ bool wifitransfer_available(void) { return exists(THTTPD_BIN) && (exists(WEB_DIR
 // rather than outliving the toggle by up to a second.
 static uint32_t running_cache_generation;
 
+bool wifitransfer_asks_code(void) { return config_get_bool("wifi_transfer", "ask_code", true); }
+
+static void begin_session(void) {
+	g_ask_code = wifitransfer_asks_code();
+	if (!webcgi_session_begin(g_ask_code)) {
+		printf("wifitransfer: no code could be made; nobody gets in\n");
+	}
+}
+
+void wifitransfer_set_asks_code(bool on) {
+	config_set_bool("wifi_transfer", "ask_code", on);
+	config_save();
+	if (g_enabled) {
+		begin_session();
+		wifitransfer_set_enabled(true); // another server, see start_server()
+	}
+}
+
+bool wifitransfer_code(char *out, bool *locked) { return webcgi_session_code(out, locked); }
+
 void wifitransfer_set_enabled(bool on) {
+	// The watchdog says "on" to one that is on already, and the code stays.
+	if (!on) {
+		webcgi_session_end(); // from here on nobody gets in, however long the server takes to go
+	} else if (!g_enabled) {
+		begin_session();
+	}
 	g_enabled = on;
 	running_cache_generation++;
 

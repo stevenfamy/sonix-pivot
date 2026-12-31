@@ -56,6 +56,17 @@ void wifitransfer_set_enabled(bool on);
 // What was last asked for.
 bool wifitransfer_get_enabled(void);
 
+// Whether the browser has to give a code before the page does anything. Kept in
+// the settings. Changed while the transfer is on, the server starts again with a
+// new code, or with none. Off for HiBy's phone app, which has no way to give one.
+bool wifitransfer_asks_code(void);
+void wifitransfer_set_asks_code(bool on);
+
+// The six digits of the transfer that is on, into out[7]: new each time it is
+// switched on. False when none is asked for. `locked` after ten wrong ones in a
+// row, when it works no longer.
+bool wifitransfer_code(char *out, bool *locked);
+
 // Whether the server is actually there right now (thttpd in /proc). This is
 // what the page should believe, not the flag above.
 bool wifitransfer_running(void);

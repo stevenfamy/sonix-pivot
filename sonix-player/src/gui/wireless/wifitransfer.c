@@ -52,6 +52,11 @@ static lv_obj_t *toggle;
 static lv_obj_t *status_label;
 static lv_obj_t *url_label;
 static lv_obj_t *addr_label;
+static lv_obj_t *code_note;
+static lv_obj_t *code_label;
+static lv_obj_t *ask_row;
+static lv_obj_t *ask_toggle;
+static lv_obj_t *ask_note;
 static lv_obj_t *warn1_label;
 static lv_obj_t *warn2_label;
 static lv_obj_t *wifi_row;
@@ -141,16 +146,50 @@ static void set_text(lv_obj_t *label, const char *text) {
 	lv_label_set_text(label, text);
 }
 
+// What there is to read while the server is up: the address, the code and the
+// two warnings.
+static void hide_details(void) {
+	hide(url_label);
+	hide(addr_label);
+	hide(code_note);
+	hide(code_label);
+	hide(warn1_label);
+	hide(warn2_label);
+}
+
+// The code under the address, in two groups of three, or why there is none.
+static void refresh_code(void) {
+	char code[7], shown[8];
+	bool locked;
+	if (!wifitransfer_code(code, &locked)) {
+		hide(code_note);
+		hide(code_label);
+		return;
+	}
+	snprintf(shown, sizeof(shown), "%.3s %.3s", code, code + 3);
+	set_text(code_label, shown);
+	set_text(code_note, tr(locked ? "wifitransfer_code_locked" : "wifitransfer_code_note"));
+	lv_obj_set_hidden(code_label, locked);
+	show(code_note);
+}
+
+// On, what the code is like takes the place of the word "on".
+static void refresh_ask(void) {
+	bool on = lv_obj_has_state(ask_toggle, LV_STATE_CHECKED);
+	lv_obj_set_hidden(lv_obj_get_child(ask_row, -2), on);
+	lv_obj_set_hidden(ask_note, !on);
+}
+
 // Everything below the switch, from the state the page is actually in. Cheap
 // enough to run on every tick: it is four labels and a row.
 static void refresh(void) {
+	refresh_ask();
+
 	if (!wifitransfer_available()) {
 		set_text(status_label, tr("wifitransfer_unavailable"));
 		lv_obj_add_state(toggle, LV_STATE_DISABLED);
-		hide(url_label);
-		hide(addr_label);
-		hide(warn1_label);
-		hide(warn2_label);
+		hide_details();
+		hide(ask_row);
 		hide(wifi_row);
 		return;
 	}
@@ -161,10 +200,7 @@ static void refresh(void) {
 		// dialog to dismiss. Same wording as every other network-backed page.
 		set_text(status_label, tr("enable_wi_fi_first"));
 		lv_obj_add_state(toggle, LV_STATE_DISABLED);
-		hide(url_label);
-		hide(addr_label);
-		hide(warn1_label);
-		hide(warn2_label);
+		hide_details();
 		show(wifi_row);
 		return;
 	}
@@ -174,10 +210,7 @@ static void refresh(void) {
 
 	if (!switch_is_on()) {
 		set_text(status_label, tr("wifitransfer_off_note"));
-		hide(url_label);
-		hide(addr_label);
-		hide(warn1_label);
-		hide(warn2_label);
+		hide_details();
 		return;
 	}
 
@@ -186,10 +219,7 @@ static void refresh(void) {
 	// actually listening there is no point printing an address for it.
 	if (!wifitransfer_running()) {
 		set_text(status_label, tr(usb_storage_active() ? "usb_storage_shared" : "turning_on"));
-		hide(url_label);
-		hide(addr_label);
-		hide(warn1_label);
-		hide(warn2_label);
+		hide_details();
 		return;
 	}
 
@@ -216,6 +246,7 @@ static void refresh(void) {
 		hide(addr_label);
 	}
 
+	refresh_code();
 	set_text(warn1_label, tr(WT_WARN1));
 	set_text(warn2_label, tr(WT_WARN2));
 	show(url_label);
@@ -316,6 +347,21 @@ static void toggle_changed_cb(lv_event_t *e) {
 	}
 
 	set_transfer(on);
+}
+
+// With the transfer on, this starts the server again. Not under a file that is on
+// its way: that would be cut.
+static void ask_changed_cb(lv_event_t *e) {
+	(void)e;
+
+	bool on = lv_obj_has_state(ask_toggle, LV_STATE_CHECKED);
+	if (wifitransfer_get_enabled() && wifitransfer_working()) {
+		lv_obj_set_state(ask_toggle, LV_STATE_CHECKED, !on);
+		gui_notify_popup("wifitransfer_working");
+		return;
+	}
+	wifitransfer_set_asks_code(on);
+	refresh();
 }
 
 // ---------------------------------------------------------------------------
@@ -444,8 +490,8 @@ static void screen_unloaded_cb(lv_event_t *e) {
 
 	// Whatever route was taken off this page -- the confirmed chevron, a jump
 	// to the Wi-Fi settings, the player's own navigation -- the server does not
-	// outlive the page. An unauthenticated file server running as root is not
-	// something to leave behind by accident.
+	// outlive the page. A file server running as root is not something to leave
+	// behind by accident.
 	if (wifitransfer_get_enabled()) {
 		wifitransfer_set_enabled(false);
 		led_set_wifi_transfer(false);
@@ -488,15 +534,31 @@ static void wifi_row_cb(lv_event_t *e) {
 static void refresh_accent(void) {
 	if (url_label) {
 		lv_obj_set_style_text_color(url_label, theme()->accent, 0);
+		lv_obj_set_style_text_color(code_label, theme()->accent, 0);
 	}
 }
 
 // ---------------------------------------------------------------------------
 
+// The code, as large as the page goes, with its line over it; and the switch.
+static void build_code(lv_obj_t *container) {
+	code_note = settingsrow_line(container, "");
+
+	code_label = lv_label_create(container);
+	lv_obj_set_width(code_label, lv_pct(100));
+	lv_obj_add_style(code_label, &theme_style_text, 0);
+	lv_obj_set_style_text_font(code_label, fonts_metro(true), 0);
+	lv_obj_set_style_text_color(code_label, theme()->accent, 0);
+
+	ask_row = settingsrow_toggle(container, "wifitransfer_ask_code", &ask_toggle, ask_changed_cb);
+	ask_note = settingsrow_line(ask_row, "wifitransfer_ask_code_note");
+	lv_obj_set_state(ask_toggle, LV_STATE_CHECKED, wifitransfer_asks_code());
+}
+
 void wifitransfer_page_init(gui_config_t *cfg) {
 	lv_obj_t *container = wireless_body(cfg, wifitransfer_screen);
 
-	settingsrow_toggle(container, "wifitransfer_title", &toggle, toggle_changed_cb);
+	settingsrow_toggle(container, "transfer", &toggle, toggle_changed_cb);
 
 	status_label = settingsrow_line(container, "");
 
@@ -518,6 +580,8 @@ void wifitransfer_page_init(gui_config_t *cfg) {
 	lv_obj_set_style_text_font(addr_label, fonts_metro_line(), 0);
 	lv_obj_set_style_pad_bottom(addr_label, 14, 0);
 	hide(addr_label);
+
+	build_code(container);
 
 	warn1_label = lv_label_create(container);
 	lv_obj_set_width(warn1_label, lv_pct(100));
