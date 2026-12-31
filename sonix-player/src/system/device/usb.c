@@ -22,6 +22,7 @@
 #include "src/system/library/audiobookdb.h"
 #include "src/system/library/filetree.h"
 #include "src/system/library/library.h"
+#include "src/system/library/pathmove.h"
 #include "src/system/net/wifitransfer.h"
 #include "src/system/remote/dlna.h"
 #include "src/system/streaming/podcastdl.h"
@@ -774,6 +775,7 @@ static void card_files_reopen(void) {
 	if (mount_still_up()) {
 		radio_store_open(sd_mount);
 		podcaststate_set_root(sd_mount);
+		pathmove_finish();
 	}
 	logging_resume_after_usb();
 	btlog_card_attach(sd_mount);

@@ -42,6 +42,7 @@
 #include "src/system/streaming/podcaststate.h"
 #include "src/system/streaming/radio.h"
 #include "src/system/library/library.h"
+#include "src/system/library/pathmove.h"
 #include "src/system/core/logging.h"
 #include "src/system/library/playlists.h"
 #include "src/system/device/usb.h"
@@ -878,6 +879,7 @@ static void card_databases_attach(const char *root) {
 	podcastcache_set_root(root);
 	podcastsubs_set_root(root);
 	podcaststate_set_root(root);
+	pathmove_finish();
 	dlna_set_root(root);
 	gbdb_set_root(root);
 

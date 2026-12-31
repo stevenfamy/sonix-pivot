@@ -36,6 +36,7 @@
 #include "src/system/device/system.h"
 #include "src/system/library/filetree.h"
 #include "src/system/library/library.h"
+#include "src/system/library/pathmove.h"
 #include "src/system/playback/playlist.h"
 
 lv_obj_t *filespage_screen;
@@ -110,7 +111,7 @@ static lv_obj_t *name_field;
 static keyboard_t *name_keyboard;
 static bool naming_new_folder; // or the entry above is getting another name
 
-typedef enum { OP_MOVE, OP_COPY, OP_DELETE } op_t;
+typedef enum { OP_MOVE, OP_COPY, OP_DELETE, OP_RENAME } op_t;
 
 // Choosing a destination: what for, and where the page was.
 static op_t pick_op;
@@ -355,11 +356,18 @@ static lv_timer_t *op_timer; // there for as long as a job runs
 
 static void op_finished(bool ok) {
 	gui_modal_hide();
-	static const char *const DONE[] = {"files_moved", "files_copied", "files_deleted"};
+	static const char *const DONE[] = {"files_moved", "files_copied", "files_deleted", NULL};
 	static const char *const FAILED[] = {"files_could_not_move_it", "files_could_not_copy_it",
-										 "files_could_not_delete_it"};
+										 "files_could_not_delete_it", "files_could_not_rename_it"};
+	if (job.op == OP_MOVE || job.op == OP_RENAME) {
+		pathmove_settle(); // the song that plays and the queue go along
+	}
+	filetree_set_busy(false);
 	if (ok) {
-		toast_success(DONE[job.op]);
+		// A new name is there to be read.
+		if (DONE[job.op]) {
+			toast_success(DONE[job.op]);
+		}
 	} else {
 		gui_notify_popup(FAILED[job.op]);
 	}
@@ -372,7 +380,7 @@ static void op_finished(bool ok) {
 }
 
 static void op_modal(void) {
-	static const char *const DOING[] = {"moving", "copying", "deleting"};
+	static const char *const DOING[] = {"moving", "copying", "deleting", "renaming"};
 	gui_modal_show(NULL, theme()->accent, DOING[job.op], strrchr(job.source, '/') + 1);
 }
 
@@ -409,20 +417,6 @@ static bool op_copy(void) {
 	return filetree_copy(job.source, job.target, op_advance);
 }
 
-static bool op_move(void) {
-	// Looked at again right before: rename() takes the place of what is there.
-	if (exists(job.target)) {
-		return false;
-	}
-	// Within one card a move is a rename and costs nothing. Across a boundary
-	// there is no shortcut: it becomes a copy and then a delete, in that order,
-	// so a failure halfway leaves the original where it was.
-	if (rename(job.source, job.target) == 0) {
-		return true;
-	}
-	return errno == EXDEV && op_copy() && filetree_remove(job.source);
-}
-
 static void *op_worker(void *threaded) {
 	if (threaded) {
 		thread_be_background("filesop");
@@ -437,9 +431,8 @@ static void *op_worker(void *threaded) {
 		const char *const gone[] = {job.source};
 		library_forget_deleted(gone, 1);
 	} else {
-		ok = job.op == OP_MOVE ? op_move() : op_copy();
+		ok = job.op == OP_COPY ? op_copy() : pathmove(job.source, job.target, op_advance) == PATHMOVE_DONE;
 	}
-	filetree_set_busy(false);
 
 	pthread_mutex_lock(&op_lock);
 	op_ok = ok;
@@ -475,7 +468,9 @@ static void op_start(op_t op, const char *source, const char *target) {
 	op_done_bytes = 0;
 	op_over = false;
 
-	op_modal();
+	if (op != OP_RENAME) { // over at once, mostly: op_poll_cb() says if not
+		op_modal();
+	}
 	op_timer = lv_timer_create(op_poll_cb, OP_POLL_MS, NULL);
 
 	pthread_t thread;
@@ -814,29 +809,6 @@ static bool name_is_usable(const char *name) {
 	return name[0] && strcmp(name, ".") != 0 && strcmp(name, "..") != 0 && strchr(name, '/') == NULL;
 }
 
-// Whether `target` is `from` itself under other capitals, which a card takes for
-// the same name.
-static bool only_case_differs(const char *from, const char *target) {
-	struct stat a, b;
-	return strcmp(from, target) != 0 && strcasecmp(from, target) == 0 && lstat(from, &a) == 0 &&
-		   lstat(target, &b) == 0 && a.st_dev == b.st_dev && a.st_ino == b.st_ino;
-}
-
-// By way of another name: a card asked to rename a file to itself does nothing.
-// That name shows in the list, should the power go in between.
-static bool rename_case(const char *from, const char *target) {
-	char between[FULL_PATH_LEN];
-	int wrote = snprintf(between, sizeof(between), "%s~", from);
-	if (wrote < 0 || (size_t)wrote >= sizeof(between) || exists(between) || rename(from, between) != 0) {
-		return false;
-	}
-	if (rename(between, target) == 0) {
-		return true;
-	}
-	rename(between, from);
-	return false;
-}
-
 static void name_accept_cb(lv_event_t *e) {
 	(void)e;
 	if (!gui_card_available()) {
@@ -844,7 +816,12 @@ static void name_accept_cb(lv_event_t *e) {
 		return;
 	}
 
-	const char *name = lv_textarea_get_text(name_field);
+	// Without the full stops and spaces at the end, which the card leaves out.
+	char name[sizeof(acting_on)];
+	snprintf(name, sizeof(name), "%s", lv_textarea_get_text(name_field));
+	for (size_t n = strlen(name); n > 0 && (name[n - 1] == '.' || name[n - 1] == ' ');) {
+		name[--n] = '\0';
+	}
 	char target[FULL_PATH_LEN];
 	if (!name_is_usable(name) || !child_path(name, target, sizeof(target))) {
 		gui_notify_popup("files_name_invalid");
@@ -856,7 +833,8 @@ static void name_accept_cb(lv_event_t *e) {
 	// typing.
 	char from[FULL_PATH_LEN];
 	bool has_from = !naming_new_folder && child_path(acting_on, from, sizeof(from));
-	bool recased = has_from && only_case_differs(from, target);
+	// Under other capitals it is the same name to the card.
+	bool recased = has_from && strcmp(from, target) != 0 && pathmove_same_name(from, target);
 	if (exists(target) && !recased) {
 		gui_notify_popup("files_name_taken");
 		return;
@@ -867,8 +845,10 @@ static void name_accept_cb(lv_event_t *e) {
 			gui_notify_popup("files_create_failed");
 		}
 	} else {
-		if (has_from && (recased ? rename_case(from, target) : rename(from, target) == 0)) {
-			storage_card_files_recheck(); // a renamed database is a missing one
+		// On the worker, like a move: with a folder goes all that is kept of the
+		// songs in it.
+		if (has_from) {
+			op_start(OP_RENAME, from, target);
 		} else {
 			gui_notify_popup("files_could_not_rename_it");
 		}
