@@ -293,19 +293,20 @@ static void image_deleted_cb(lv_event_t *e) {
 	}
 }
 
+// The path inside the book of the picture `b` names, "" for none.
+static void image_path(const ebook_block_t *b, char *out, size_t size) {
+	out[0] = '\0';
+	if (b->span_count) {
+		const ebook_span_t *sp = ebook_span(book, b->first_span);
+		snprintf(out, size, "%.*s", (int)sp->length, ebook_chapter_text(book) + sp->offset);
+	}
+}
+
 // Builds the picture named by `b`, or NULL when the book does not have it or it
 // is not a format the decoder knows.
 static lv_obj_t *build_image(lv_obj_t *parent, const ebook_block_t *b, int width) {
-	if (!b->span_count) {
-		return NULL;
-	}
-	const ebook_span_t *sp = ebook_span(book, b->first_span);
-	const char *pool = ebook_chapter_text(book);
-
 	char path[512];
-	uint32_t len = sp->length < sizeof(path) - 1 ? sp->length : (uint32_t)sizeof(path) - 1;
-	memcpy(path, pool + sp->offset, len);
-	path[len] = '\0';
+	image_path(b, path, sizeof(path));
 
 	uint32_t size = 0;
 	void *bytes = ebook_load_image(book, path, &size);
@@ -1392,11 +1393,12 @@ static void render_page(void) {
 //
 // Every block at once, and LVGL scrolls it -- the opposite of the paged modes,
 // where only one screenful of objects exists. The cost is roughly a kilobyte of
-// LVGL objects per block, held for as long as the chapter is open.
+// LVGL objects per block, and up to half a megabyte per picture, held for as
+// long as the list is there.
 //
-// A chapter is one file inside the EPUB, so what bounds this is how the book was
-// split; even a single-file book of two thousand paragraphs stays within the
-// device's memory, so there is no cap here.
+// A chapter is one file inside the EPUB, and some books are one file. So a long
+// chapter is shown in parts, each a list of its own with a button to the next
+// one. Where they begin depends on the chapter alone.
 //
 // The chapter boundary is a button and not a gesture. Scrolling past the end to
 // arrive somewhere else is the kind of thing that either fires when it should
@@ -1406,10 +1408,49 @@ static void render_page(void) {
 
 #define NOT_A_BLOCK UINT32_MAX
 
+#define PART_BLOCKS 400
+#define PART_PICTURES 12
+// A picture whose file is smaller than this is an ornament or a formula, of
+// which a page may have dozens, and counts as text.
+#define PICTURE_SMALL 8192u
+
+// The blocks of the part on screen, the second one past its end.
+static uint32_t part_start, part_end;
+
+// Finds the part `page_block` is in.
+static void part_find(void) {
+	uint32_t count = ebook_block_count(book);
+	int blocks = 0, pictures = 0;
+	part_start = 0;
+	for (part_end = 0; part_end < count; part_end++) {
+		const ebook_block_t *b = ebook_block(book, part_end);
+		bool picture = false;
+		if (b->type == EBOOK_BLOCK_IMAGE) {
+			char path[512];
+			image_path(b, path, sizeof(path));
+			picture = ebook_image_size(book, path) >= PICTURE_SMALL;
+		}
+		if (blocks == PART_BLOCKS || (picture && pictures == PART_PICTURES)) {
+			if (part_end > page_block) {
+				return;
+			}
+			part_start = part_end;
+			blocks = pictures = 0;
+		}
+		blocks++;
+		pictures += picture;
+	}
+}
+
 static void chapter_step_cb(lv_event_t *e) {
 	int step = (int)(intptr_t)lv_event_get_user_data(e);
 	uint32_t index = ebook_chapter_index(book);
-	if (step < 0 && index > 0) {
+	if (step < 0 ? part_start > 0 : part_end < ebook_block_count(book)) {
+		page_block = step < 0 ? part_start - 1u : part_end; // another part of this one
+		page_offset = 0;
+		show_page();
+		position_save();
+	} else if (step < 0 && index > 0) {
 		load_chapter(index - 1u, 0, 0);
 	} else if (step > 0 && index + 1u < ebook_spine_count(book)) {
 		load_chapter(index + 1u, 0, 0);
@@ -1443,13 +1484,13 @@ static void render_vertical(void) {
 	lv_obj_clean(page_box);
 
 	int width = (int)g_cfg->screen_width - 2 * opt_margin;
-	uint32_t count = ebook_block_count(book);
+	part_find();
 
-	if (ebook_chapter_index(book) > 0) {
-		chapter_button(page_box, "ebookreader_previous_chapter", -1);
+	if (part_start > 0 || ebook_chapter_index(book) > 0) {
+		chapter_button(page_box, part_start > 0 ? "more" : "ebookreader_previous_chapter", -1);
 	}
 	lv_obj_t *first_wanted = NULL;
-	for (uint32_t i = 0; i < count; i++) {
+	for (uint32_t i = part_start; i < part_end; i++) {
 		lv_obj_t *obj = build_block(page_box, ebook_block(book, i), 0, UINT32_MAX, width);
 		if (!obj) {
 			continue;
@@ -1461,8 +1502,9 @@ static void render_vertical(void) {
 			first_wanted = obj;
 		}
 	}
-	if (ebook_chapter_index(book) + 1u < ebook_spine_count(book)) {
-		chapter_button(page_box, "ebookreader_next_chapter", 1);
+	bool more = part_end < ebook_block_count(book);
+	if (more || ebook_chapter_index(book) + 1u < ebook_spine_count(book)) {
+		chapter_button(page_box, more ? "more" : "ebookreader_next_chapter", 1);
 	}
 
 	apply_colours();

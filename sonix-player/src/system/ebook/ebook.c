@@ -157,6 +157,10 @@ const void *ebook_cover_bytes(ebook_t *book, uint32_t *size_out) {
 	return book->cover_bytes;
 }
 
+uint32_t ebook_image_size(const ebook_t *book, const char *zip_path) {
+	return book ? epub_zip_size(&book->zip, epub_zip_find(&book->zip, zip_path)) : 0;
+}
+
 // An image the chapter names.
 //
 // Extracted into a scratch arena of its own and copied out to malloc, rather

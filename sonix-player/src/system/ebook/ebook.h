@@ -135,6 +135,10 @@ uint64_t ebook_book_weight(ebook_t *book);
 // no cover, which plenty do not.
 const void *ebook_cover_bytes(ebook_t *book, uint32_t *size_out);
 
+// How big the file of one image named by an EBOOK_BLOCK_IMAGE block is, 0 when
+// the book does not have it.
+uint32_t ebook_image_size(const ebook_t *book, const char *zip_path);
+
 // The bytes of one image named by an EBOOK_BLOCK_IMAGE block, as they are in the
 // file -- PNG or JPEG, for whoever decodes them. malloc'd and the caller's to
 // free: images are not in the chapter arena because a page holds two or three of
