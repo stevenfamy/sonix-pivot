@@ -558,6 +558,7 @@ bool pageflip_slide(lv_obj_t *panel, int travel, int push, bool opening, lv_draw
 }
 
 void pageflip_fade_to(int level) {
+	if (!fade_full) return; // no fade has been asked for yet: the first had no memory
 	int before = slide_push ? fade_level : fade_mix();
 	fade_level = level < 0 ? 0 : level > fade_full ? fade_full : level;
 	fade_target = -1;

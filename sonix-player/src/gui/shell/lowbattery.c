@@ -123,7 +123,9 @@ static void check_cb(lv_timer_t *timer) {
 
 	// Only in the band above the shutdown: a player switched on at 1 % goes
 	// straight to the countdown.
-	if (!warned && percent <= WARN_PERCENT) {
+	// Not over a question still open, whose answer it would take away: the next
+	// reading asks again.
+	if (!warned && percent <= WARN_PERCENT && !confirm_is_open()) {
 		warned = true;
 		printf("power: battery at %d%%\n", percent);
 		char message[200];

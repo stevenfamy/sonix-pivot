@@ -307,13 +307,23 @@ static void back_anim_cancel_done_cb(lv_anim_t *a) {
 	back_btn_sync_visibility();
 }
 
-// Ends a slide that a page change overtakes. Left to itself it would be parked
-// with the page it belongs to (animpark.h): the chevron stays where it had got
-// to, and no swipe back works again.
+// Ends a slide that a page change overtakes, or the drag before it. Left to
+// itself it would be parked with the page it belongs to (animpark.h): the
+// chevron stays where it had got to, and no swipe back works again. A page
+// still under the finger would come back shifted.
 static void back_anim_settle(void) {
 	lv_obj_t *screen = lv_screen_active();
-	if (!back_anim_running || !screen) {
+	bool dragged = back_dragging && back_drag_engaged;
+	if ((!back_anim_running && !dragged) || !screen) {
 		return;
+	}
+	if (dragged) {
+		back_dragging = back_drag_engaged = false;
+		// The rest of this touch is no tap on either page.
+		for (lv_indev_t *indev = lv_indev_get_next(NULL); indev; indev = lv_indev_get_next(indev)) {
+			lv_indev_wait_release(indev);
+		}
+		lv_async_call(back_drag_click_guard_clear_cb, NULL);
 	}
 	lv_anim_delete(screen, back_anim_exec_cb);
 	lv_obj_set_x(screen, 0);

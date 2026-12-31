@@ -20,6 +20,8 @@ static lv_obj_t *cancel_btn;
 static void (*pending_action)(void *user);
 static void *pending_user;
 
+bool confirm_is_open(void) { return veil && !lv_obj_is_hidden(veil); }
+
 void confirm_close(void) {
 	if (veil) {
 		lv_obj_set_hidden(veil, true);
