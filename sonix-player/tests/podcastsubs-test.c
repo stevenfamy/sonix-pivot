@@ -44,6 +44,35 @@ int main(int argc, char **argv) {
 	assert(list[PODCASTSUBS_MAX - 2].id == PODCASTSUBS_MAX + 1);
 	assert(list[PODCASTSUBS_MAX - 1].id == 1000);
 
+	// A record that cannot be written takes none of the others with it.
+	sqlite3 *other = NULL;
+	assert(sqlite3_open(db_path, &other) == SQLITE_OK);
+	assert(sqlite3_exec(other, "CREATE TRIGGER refuse BEFORE INSERT ON PODCAST_SUBS WHEN NEW.id=7000 "
+							   "BEGIN SELECT RAISE(ABORT,'refused'); END", NULL, NULL, NULL) == SQLITE_OK);
+	podcast_feed_t refused = feed(7000);
+	podcastsubs_follow(&refused);
+	podcastsubs_set_root(NULL);
+	podcastsubs_set_root(argv[1]);
+	assert(podcastsubs_count() == PODCASTSUBS_MAX && podcastsubs_is_followed(1000));
+	assert(!podcastsubs_is_followed(7000));
+
+	// A list that could not be read is not taken for an empty one: nothing is
+	// written over it, and the next change reads it first.
+	podcastsubs_unfollow(1);
+	podcastsubs_set_root(NULL);
+	assert(sqlite3_exec(other, "BEGIN EXCLUSIVE", NULL, NULL, NULL) == SQLITE_OK);
+	podcastsubs_set_root(argv[1]);
+	podcast_feed_t lost = feed(8000);
+	podcastsubs_follow(&lost);
+	assert(sqlite3_exec(other, "COMMIT", NULL, NULL, NULL) == SQLITE_OK);
+	podcast_feed_t next = feed(9000);
+	podcastsubs_follow(&next);
+	podcastsubs_set_root(NULL);
+	podcastsubs_set_root(argv[1]);
+	assert(podcastsubs_count() == PODCASTSUBS_MAX);
+	assert(podcastsubs_is_followed(9000) && podcastsubs_is_followed(2) && podcastsubs_is_followed(1000));
+	sqlite3_close(other);
+
 	puts("podcastsubs tests passed");
 	return 0;
 }

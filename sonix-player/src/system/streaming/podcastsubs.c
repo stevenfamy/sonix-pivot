@@ -33,6 +33,9 @@ static podcast_feed_t subs[PODCASTSUBS_MAX];
 static int subs_count;
 // Which file the list in memory was last read from or written to.
 static file_identity_t db_identity;
+// The list on the card could not be read to its end: what is in memory is not
+// it, and must not be written over it. Read again before the next change.
+static bool unread;
 
 static bool exec(sqlite3 *db, const char *sql) {
 	char *error = NULL;
@@ -93,6 +96,8 @@ static sqlite3 *open_db(void) {
 		sqlite3_close(db);
 		return NULL;
 	}
+	// The episodes' states are written to the same file from another connection.
+	sqlite3_busy_timeout(db, 1000);
 	// Same choices as the library and audiobook databases, for the same reason:
 	// a slow card that can be pulled at any moment.
 	//
@@ -116,23 +121,24 @@ static sqlite3 *open_db(void) {
 // transaction, so the disk always holds either the previous list or the new one,
 // never a mixture. A hundred records are nothing for SQLite, and rewriting
 // everything cannot drift out of sync with memory the way piecemeal UPDATEs can.
-static void save(void) {
-	sqlite3 *db = open_db();
+// If any of it fails, the previous list stays.
+static bool save(void) {
+	sqlite3 *db = unread ? NULL : open_db();
 	if (!db) {
-		return;
+		return false;
 	}
 	if (!exec(db, "BEGIN")) {
 		sqlite3_close(db);
-		return;
+		return false;
 	}
-	exec(db, "DELETE FROM PODCAST_SUBS");
+	bool ok = exec(db, "DELETE FROM PODCAST_SUBS");
 
 	sqlite3_stmt *stmt = NULL;
-	if (sqlite3_prepare_v2(db,
+	if (ok && sqlite3_prepare_v2(db,
 						   "INSERT INTO PODCAST_SUBS(id,title,author,image,followed_at,url,episodes) "
 						   "VALUES(?,?,?,?,?,?,?)",
 						   -1, &stmt, NULL) == SQLITE_OK) {
-		for (int i = 0; i < subs_count; i++) {
+		for (int i = 0; i < subs_count && ok; i++) {
 			sqlite3_bind_int64(stmt, 1, (sqlite3_int64)subs[i].id);
 			sqlite3_bind_text(stmt, 2, subs[i].title, -1, SQLITE_STATIC);
 			sqlite3_bind_text(stmt, 3, subs[i].author, -1, SQLITE_STATIC);
@@ -144,18 +150,27 @@ static void save(void) {
 			sqlite3_bind_int(stmt, 7, subs[i].episode_count);
 			if (sqlite3_step(stmt) != SQLITE_DONE) {
 				fprintf(stderr, "podcastsubs: insert failed: %s\n", sqlite3_errmsg(db));
+				ok = false;
 			}
 			sqlite3_reset(stmt);
 		}
 		sqlite3_finalize(stmt);
+	} else {
+		ok = false;
 	}
-	exec(db, "COMMIT");
+	ok = ok && exec(db, "COMMIT");
+	if (!ok) {
+		fprintf(stderr, "podcastsubs: list not saved, the one on the card stays\n");
+		exec(db, "ROLLBACK");
+	}
 	sqlite3_close(db);
 	file_identity_read(db_path, &db_identity);
+	return ok;
 }
 
 static void load(void) {
 	subs_count = 0;
+	unread = db_path[0] != '\0';
 	sqlite3 *db = open_db();
 	if (!db) {
 		return;
@@ -163,7 +178,8 @@ static void load(void) {
 	sqlite3_stmt *stmt = NULL;
 	if (sqlite3_prepare_v2(db, "SELECT id,title,author,image,url,episodes FROM PODCAST_SUBS ORDER BY followed_at DESC",
 						   -1, &stmt, NULL) == SQLITE_OK) {
-		while (subs_count < PODCASTSUBS_MAX && sqlite3_step(stmt) == SQLITE_ROW) {
+		int step = SQLITE_ROW;
+		while (subs_count < PODCASTSUBS_MAX && (step = sqlite3_step(stmt)) == SQLITE_ROW) {
 			podcast_feed_t feed = {0};
 			feed.id = (long long)sqlite3_column_int64(stmt, 0);
 			if (feed.id <= 0) {
@@ -182,17 +198,29 @@ static void load(void) {
 			podcastrss_remember(feed.id, feed.url);
 			subs[subs_count++] = feed;
 		}
+		unread = step != SQLITE_ROW && step != SQLITE_DONE;
 		sqlite3_finalize(stmt);
+	}
+	if (unread) {
+		fprintf(stderr, "podcastsubs: cannot read the list: %s\n", sqlite3_errmsg(db));
 	}
 	sqlite3_close(db);
 	file_identity_read(db_path, &db_identity);
+}
+
+// Asked before every change.
+static bool list_ready(void) {
+	if (unread) {
+		load();
+	}
+	return !unread;
 }
 
 // The legacy podcast-subs.ini: id|title|author|cover, one line per podcast,
 // newest first. When it exists, its lines move into the database and the file
 // is renamed, once.
 static void import_legacy(void) {
-	if (!legacy_path[0]) {
+	if (!legacy_path[0] || unread) {
 		return;
 	}
 	FILE *f = fopen(legacy_path, "r");
@@ -252,8 +280,8 @@ static void import_legacy(void) {
 	}
 	fclose(f);
 
-	if (imported > 0) {
-		save();
+	if (imported > 0 && !save()) {
+		return; // the file is read again next time
 	}
 
 	// Renamed, not deleted: if anything went wrong the file is still there,
@@ -271,6 +299,7 @@ void podcastsubs_set_root(const char *sd_root) {
 		db_path[0] = '\0';
 		legacy_path[0] = '\0';
 		subs_count = 0;
+		unread = false;
 		return;
 	}
 	// The same hidden folder as everything else: the podcast cache, the library,
@@ -286,6 +315,7 @@ void podcastsubs_set_root(const char *sd_root) {
 
 void podcastsubs_reload_if_replaced(void) {
 	if (!db_path[0] || !file_identity_changed(db_path, &db_identity)) {
+		list_ready();
 		return;
 	}
 	printf("podcastsubs: %s was deleted or replaced; reading it again\n", db_path);
@@ -321,7 +351,7 @@ bool podcastsubs_is_followed(long long feed_id) {
 }
 
 void podcastsubs_follow(const podcast_feed_t *given) {
-	if (!given || given->id <= 0) {
+	if (!given || given->id <= 0 || !list_ready()) {
 		return;
 	}
 	// The player's star follows from the sidecar, which has no address: a
@@ -368,6 +398,9 @@ void podcastsubs_follow(const podcast_feed_t *given) {
 }
 
 void podcastsubs_unfollow(long long feed_id) {
+	if (!list_ready()) {
+		return;
+	}
 	for (int i = 0; i < subs_count; i++) {
 		if (subs[i].id != feed_id) {
 			continue;
@@ -385,7 +418,7 @@ void podcastsubs_unfollow(long long feed_id) {
 }
 
 int podcastsubs_follow_batch(const podcast_feed_t *feeds, int count) {
-	if (!feeds || count <= 0) {
+	if (!feeds || count <= 0 || !list_ready()) {
 		return 0;
 	}
 	int added = 0;
@@ -495,7 +528,6 @@ void podcastsubs_keep_address(long long feed_id, const char *url) {
 	if (!db) {
 		return;
 	}
-	sqlite3_busy_timeout(db, 1000);
 	sqlite3_stmt *stmt = NULL;
 	if (sqlite3_prepare_v2(db, "INSERT OR REPLACE INTO PODCAST_RSS(id,url) VALUES(?,?)", -1, &stmt, NULL) ==
 		SQLITE_OK) {
@@ -527,7 +559,6 @@ bool podcastsubs_address(long long feed_id, char *out, size_t size) {
 	if (!db) {
 		return false;
 	}
-	sqlite3_busy_timeout(db, 1000);
 	sqlite3_stmt *stmt = NULL;
 	if (sqlite3_prepare_v2(db, "SELECT url FROM PODCAST_RSS WHERE id=?", -1, &stmt, NULL) == SQLITE_OK) {
 		sqlite3_bind_int64(stmt, 1, (sqlite3_int64)feed_id);
