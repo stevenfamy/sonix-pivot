@@ -109,13 +109,19 @@ static bool copy_file(const char *from, const char *to, void (*advance)(size_t))
 		}
 	}
 	free(buffer);
-	close(in);
 
 	// On the card and not only on its way there: a move deletes the original
 	// next.
 	if (ok && fsync(out) != 0) {
 		ok = false;
 	}
+	// Copied and not changed: the scan reads a file with another time again.
+	struct stat st;
+	if (ok && fstat(in, &st) == 0) {
+		struct timespec times[2] = {{.tv_nsec = UTIME_OMIT}, {.tv_sec = st.st_mtime}};
+		futimens(out, times);
+	}
+	close(in);
 	if (close(out) != 0) {
 		ok = false;
 	}

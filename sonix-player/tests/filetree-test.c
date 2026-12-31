@@ -51,9 +51,13 @@ int main(int argc, char **argv) {
 	assert(symlink("../../outside/precious", "card/a/file link") == 0);
 
 	// A copy has everything, the links as links.
+	struct timespec old[2] = {{.tv_sec = 1000000}, {.tv_sec = 1000000}};
+	assert(utimensat(AT_FDCWD, "card/a/one", old, 0) == 0);
 	assert(filetree_copy("card/a", "card/b", advance));
 	assert(advanced == 8);
 	assert(holds("card/b/one", "12345"));
+	struct stat was, is; // a moved song is not one that changed
+	assert(stat("card/a/one", &was) == 0 && stat("card/b/one", &is) == 0 && was.st_mtime == is.st_mtime);
 	assert(holds("card/b/deep 'quoted' \"folder\"/two", "678"));
 	struct stat st;
 	assert(lstat("card/b/folder link", &st) == 0 && S_ISLNK(st.st_mode));
