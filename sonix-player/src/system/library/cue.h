@@ -57,6 +57,11 @@ typedef struct {
 // FILE, no track with an INDEX, or the audio file it names is not there.
 bool cue_parse(const char *cue_path, cue_sheet_t *out);
 
+// The audio beside the sheet has the name `is` now and had `was`: the FILE line
+// that named it is written again, and nothing else of the sheet. False when
+// there was no such line, or it could not be.
+bool cue_rename_audio(const char *cue_path, const char *was, const char *is);
+
 // True when the file name ends in ".cue" (case-insensitive).
 bool cue_is_sheet(const char *path);
 

@@ -8,6 +8,7 @@
 #include <strings.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <unistd.h>
 
 // A .cue is a few dozen short lines, so one fixed buffer read with fgets is
 // the whole I/O strategy. The two caps below are not format limits, they are
@@ -808,6 +809,99 @@ bool cue_parse(const char *cue_path, cue_sheet_t *out) {
 		return false; // the sheet describes a file that is not on the card
 	}
 	return true;
+}
+
+// ---------------------------------------------------------------------------
+// the audio by another name
+// ---------------------------------------------------------------------------
+
+// Whether a FILE field names `audio`, as resolve_audio() would find it: by its
+// name, or by the name before the dot when nothing has the whole of it.
+static bool field_names(const char *cue_path, const char *field, const char *audio) {
+	char rel[CUE_LINE_MAX];
+	copy_bounded(rel, sizeof(rel), field);
+	for (char *c = rel; *c; c++) {
+		if (*c == '\\') {
+			*c = '/';
+		}
+	}
+	const char *base = basename_of(rel);
+	if (strcasecmp(base, audio) == 0) {
+		return true;
+	}
+	const char *dot = strrchr(base, '.'), *audio_dot = strrchr(audio, '.');
+	if (!dot || !audio_dot || dot - base != audio_dot - audio || strncasecmp(base, audio, (size_t)(dot - base)) != 0) {
+		return false;
+	}
+	char found[512];
+	return !resolve_audio(cue_path, field, found, sizeof(found));
+}
+
+#define CUE_FILE_MAX (1024 * 1024)
+
+bool cue_rename_audio(const char *cue_path, const char *was, const char *is) {
+	struct stat st;
+	FILE *f = stat(cue_path, &st) == 0 && st.st_size > 0 && st.st_size < CUE_FILE_MAX ? fopen(cue_path, "rb") : NULL;
+	size_t size = f ? (size_t)st.st_size : 0;
+	char *text = f ? malloc(size + 1) : NULL;
+	bool read = text && fread(text, 1, size, f) == size;
+	if (f) {
+		fclose(f);
+	}
+	if (!read || strlen(is) + 1 > CUE_LINE_MAX || strchr(is, '"')) {
+		free(text);
+		return false;
+	}
+	text[size] = '\0';
+
+	char temp[600];
+	FILE *out = NULL;
+	const char *kept = text; // what comes before is written
+	for (char *line = text; *line;) {
+		size_t length = strcspn(line, "\r\n");
+		const char *next = line + length;
+		char copy[CUE_LINE_MAX], command[16], field[CUE_LINE_MAX];
+		snprintf(copy, sizeof(copy), "%.*s", (int)(length < sizeof(copy) ? length : sizeof(copy) - 1), line);
+		size_t bom = line == text && strncmp(copy, "\xEF\xBB\xBF", 3) == 0 ? 3 : 0;
+		const char *args = next_keyword(copy + bom, command, sizeof(command));
+		if (strcmp(command, "FILE") == 0 && length < sizeof(copy)) {
+			read_value(args, field, sizeof(field), true);
+			if (field_names(cue_path, field, was)) {
+				args = skip_ws(args);
+				size_t at = (size_t)(args - copy);
+				// Past the name, its quotes with it.
+				size_t end = at + strlen(field);
+				if (*args == '"') {
+					end += args[1 + strlen(field)] == '"' ? 2 : 1;
+				}
+				if (!out && (size_t)snprintf(temp, sizeof(temp), "%s.tmp", cue_path) < sizeof(temp)) {
+					out = fopen(temp, "wb");
+				}
+				if (!out) {
+					break;
+				}
+				fwrite(kept, 1, (size_t)(line + at - kept), out);
+				fprintf(out, "\"%s\"", is);
+				kept = line + end;
+			}
+		}
+		line = (char *)next + strspn(next, "\r\n");
+	}
+	bool ok = out != NULL;
+	if (out) {
+		fwrite(kept, 1, strlen(kept), out);
+		// The time of the sheet stays: its tracks are not read again for this.
+		struct timespec times[2] = {{.tv_nsec = UTIME_OMIT}, {.tv_sec = st.st_mtime}};
+		ok = fflush(out) == 0 && !ferror(out) && fsync(fileno(out)) == 0;
+		futimens(fileno(out), times);
+		ok = fclose(out) == 0 && ok && rename(temp, cue_path) == 0;
+		if (!ok) {
+			fprintf(stderr, "cue: '%s' could not be written\n", cue_path);
+			unlink(temp);
+		}
+	}
+	free(text);
+	return ok;
 }
 
 // ---------------------------------------------------------------------------
