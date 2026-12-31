@@ -26,6 +26,11 @@
 // Where the log goes when it is on: beside everything else the player writes.
 #define LOG_SUBDIR ".local"
 #define LOG_FILE_NAME "sonix_player.log"
+#define LOG_OLD_NAME "sonix_player.old.log"
+
+// Past this the file becomes the old one and a new one starts, as with the
+// Bluetooth log.
+#define LOG_MAX_BYTES (8L * 1024 * 1024)
 
 // The player prints a good deal before the card is mounted: which block device
 // it found, what the battery reported, whether the clock survived. That cannot
@@ -66,6 +71,10 @@ static FILE *active_stream;
 // diagnostics are not the lines that get lost.
 static FILE *usb_stream;
 static bool usb_was_on_sd;
+
+// 1 and 2 feed one of the two held files, which are memory: HELD_MAX of them
+// and the rest is dropped (write_all).
+static volatile bool holding;
 
 // Held by everything that moves the log to another file, and by
 // logging_sync(): a sync still running on the card's file would keep the card
@@ -517,6 +526,9 @@ void logging_child_stdio(void) {
 }
 
 static void write_all(int fd, const char *data, size_t size) {
+	if (holding && lseek(fd, 0, SEEK_CUR) >= HELD_MAX) {
+		return;
+	}
 	while (size > 0) {
 		ssize_t done = write(fd, data, size);
 		if (done < 0) {
@@ -637,6 +649,7 @@ static bool redirect_to(FILE *stream) {
 		fclose(active_stream);
 	}
 	active_stream = stream;
+	holding = stream == early_stream || stream == usb_stream;
 	synced_size = -1;
 	return true;
 }
@@ -873,6 +886,33 @@ void logging_sync(void) {
 	}
 }
 
+// Caller holds log_lock and the log is on the card. The descriptors are moved
+// here and not by redirect_to(): this is the thread that would have to empty
+// the queue, and what is queued may go to either file.
+static void rotate_card_log(void) {
+	char old[sizeof(sd_log_path) + 8];
+	const char *slash = strrchr(sd_log_path, '/');
+	if (!slash || getenv("SONIX_LOG")) {
+		return;
+	}
+	snprintf(old, sizeof(old), "%.*s/%s", (int)(slash - sd_log_path), sd_log_path, LOG_OLD_NAME);
+	if (rename(sd_log_path, old) != 0 && errno != ENOENT) {
+		return;
+	}
+	FILE *file = fopen(sd_log_path, "ae");
+	if (!file) {
+		return; // goes on in the old one; asked again at the next sync
+	}
+	setvbuf(file, NULL, _IOLBF, 0);
+	if (dup2(fileno(file), STDOUT_FILENO) < 0 || dup2(fileno(file), STDERR_FILENO) < 0) {
+		fclose(file);
+		return;
+	}
+	fclose(active_stream);
+	active_stream = file;
+	synced_size = -1;
+}
+
 static void sync_card(void) {
 	if (pthread_mutex_trylock(&log_lock) != 0) {
 		return; // the log is moving to another file; the next call catches up
@@ -883,6 +923,9 @@ static void sync_card(void) {
 		if (fd >= 0 && fstat(fd, &st) == 0 && st.st_size != synced_size) {
 			if (fdatasync(fd) == 0) {
 				synced_size = st.st_size;
+			}
+			if (st.st_size >= LOG_MAX_BYTES) {
+				rotate_card_log();
 			}
 		}
 	}
