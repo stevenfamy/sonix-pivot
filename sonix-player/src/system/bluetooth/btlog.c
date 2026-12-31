@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/ioctl.h>
 #include <sys/prctl.h>
 #include <sys/socket.h>
@@ -116,6 +117,21 @@ static void ring_put(const char *data, size_t size) {
 	ring_len += size;
 }
 
+// How much of a line may be written down: all of it, or up to the value when it
+// spells out a pairing's key or code ("Link key: 0123...", "PIN code: 1234").
+static size_t public_length(const char *text, size_t len) {
+	static const char *const names[] = {"key:", "key[", "passkey", "pin code:"};
+	for (size_t i = 0; i < len; i++) {
+		for (size_t n = 0; n < sizeof(names) / sizeof(names[0]); n++) {
+			size_t size = strlen(names[n]);
+			if (len - i > size && strncasecmp(text + i, names[n], size) == 0) {
+				return i + size;
+			}
+		}
+	}
+	return len;
+}
+
 // One line, stamped the way the player's own log stamps its lines, with a date
 // line first whenever the day changes. Never blocks on anything but the
 // ring's own lock.
@@ -123,6 +139,9 @@ static void push_line(const char *text, size_t len) {
 	if (len > LINE_MAX_LEN) {
 		len = LINE_MAX_LEN;
 	}
+	size_t whole = len;
+	len = public_length(text, len);
+	const char *end = len < whole ? " (not logged)\n" : "\n";
 
 	struct timespec now;
 	clock_gettime(CLOCK_REALTIME, &now);
@@ -151,7 +170,7 @@ static void push_line(const char *text, size_t len) {
 		stamp_len = 0;
 	}
 
-	size_t needed = day_len + (size_t)stamp_len + len + 1;
+	size_t needed = day_len + (size_t)stamp_len + len + strlen(end);
 	if (RING_SIZE - ring_len < needed) {
 		ring_lost++;
 	} else {
@@ -161,7 +180,7 @@ static void push_line(const char *text, size_t len) {
 		}
 		ring_put(stamp, (size_t)stamp_len);
 		ring_put(text, len);
-		ring_put("\n", 1);
+		ring_put(end, strlen(end));
 		pthread_cond_signal(&ring_cond);
 	}
 	pthread_mutex_unlock(&ring_lock);
