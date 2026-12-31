@@ -192,9 +192,10 @@ static volatile bool release_output;
 #define AIRPLAY_IDLE_HANDBACK_MS 5000
 
 static int64_t now_ms(void) {
-	struct timeval tv;
-	gettimeofday(&tv, NULL);
-	return (int64_t)tv.tv_sec * 1000 + tv.tv_usec / 1000;
+	// Not the time of day, which jumps when the network sets it.
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
 // ---------------------------------------------------------------------------

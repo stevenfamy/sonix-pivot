@@ -21,6 +21,7 @@
 #include "src/system/decode/growfile.h"
 #include "src/system/net/http.h"
 #include "src/system/device/sysserver.h"
+#include "src/system/device/system.h"
 #include "src/system/device/usb.h"
 #include "src/system/core/utils.h"
 #include "src/system/core/lang.h"
@@ -47,6 +48,10 @@
 // The phone is on the same LAN, so it either answers at once or is gone.
 #define FETCH_TIMEOUT_SECS 10
 #define FETCH_CHUNK 32768
+
+// The most one track may take on the card: a phone can also push the address of
+// a radio station, which never ends. Fits the 32-bit `long` of the counters.
+#define FETCH_MAX_BYTES (1024L * 1024L * 1024L)
 
 // How much to download before starting the decoder. The phone is one hop away,
 // not halfway around the world, so no elaborate sizing math is needed here: half a megabyte covers the headers of any format and keeps
@@ -401,7 +406,7 @@ void dlna_request_prev(void) { control_post("previous"); }
 // there on it is a file like any other.
 
 static pthread_mutex_t fetch_lock = PTHREAD_MUTEX_INITIALIZER;
-static int fetch_fd = -1;		  // socket of the running download, so it can be woken
+static http_wake_t *fetch_wake;	  // the running download's, so it can be ended
 static unsigned fetch_generation; // bumped on every new URL: cancels the old one
 
 typedef struct {
@@ -409,6 +414,7 @@ typedef struct {
 	char path[DLNA_PATH_MAX];
 	double position;
 	unsigned generation;
+	http_wake_t wake;
 } fetch_job_t;
 
 static unsigned generation_now(void) {
@@ -423,11 +429,11 @@ static unsigned generation_now(void) {
 void dlna_fetch_abandon(void) {
 	pthread_mutex_lock(&fetch_lock);
 	fetch_generation++;
-	if (fetch_fd >= 0) {
-		// shutdown(), not close(): the stream belongs to its own thread, and
-		// closing the descriptor here under an in-flight recv() is how the
-		// same number ends up handed to another connection.
-		shutdown(fetch_fd, SHUT_RDWR);
+	if (fetch_wake) {
+		// Also while it is still connecting: a phone skipping through tracks
+		// would otherwise leave a thread per track waiting for its timeout.
+		http_wake(fetch_wake);
+		fetch_wake = NULL;
 	}
 	// Drop the commands that track already queued, under the same lock as the
 	// generation bump: no instant exists between "it is no longer current" and
@@ -636,6 +642,7 @@ static void *fetch_thread(void *arg) {
 	bool ok = false;
 
 	set_fetching(true);
+	http_set_wake(&job->wake);
 
 	// After saying so: the USB export raises its flag first and then waits for
 	// the fetches to end, so one of the two always sees the other.
@@ -644,7 +651,17 @@ static void *fetch_thread(void *arg) {
 		goto done_label;
 	}
 
+	// Before a byte is fetched: without a card its folder is the player's own
+	// memory, or nothing that can be written.
+	if (!storage_card_attached()) {
+		set_error(tr("dlna_needs_a_microsd_card"));
+		goto done_label;
+	}
+
 	if (!http_stream_open(&stream, job->url, FETCH_TIMEOUT_SECS)) {
+		if (generation_now() != job->generation) {
+			goto done_label; // ended by the next track: not a fault to show
+		}
 		const char *why = http_last_error();
 		fprintf(stderr, "dlna: %s does not open%s%s\n", job->url, why && why[0] ? ": " : "", why && why[0] ? why : "");
 		set_error(why && why[0] ? why : tr("dlna_download_failed"));
@@ -675,6 +692,12 @@ static void *fetch_thread(void *arg) {
 	}
 
 	total = stream.content_length;
+	if (total > FETCH_MAX_BYTES) {
+		fprintf(stderr, "dlna: too big: %ld bytes\n", total);
+		set_error(tr("system_update_no_space"));
+		http_stream_close(&stream);
+		goto done_label;
+	}
 
 	// Announce before the file exists, prune after. That is what protects the
 	// path: prune_cache skips growing files, and between fopen and the
@@ -696,10 +719,6 @@ static void *fetch_thread(void *arg) {
 		goto done_label;
 	}
 
-	pthread_mutex_lock(&fetch_lock);
-	fetch_fd = stream.fd;
-	pthread_mutex_unlock(&fetch_lock);
-
 	for (;;) {
 		if (generation_now() != job->generation) {
 			break; // the phone already pushed something else
@@ -719,6 +738,10 @@ static void *fetch_thread(void *arg) {
 			set_error(tr("card_full"));
 			break;
 		}
+		if (done > FETCH_MAX_BYTES - n) {
+			fprintf(stderr, "dlna: too big, stopping at %ld bytes\n", done);
+			break;
+		}
 		// Out of the stdio buffer first, then announce: the reader looks on
 		// disk, not in this process's memory.
 		fflush(out);
@@ -732,12 +755,6 @@ static void *fetch_thread(void *arg) {
 			push_play(job);
 		}
 	}
-
-	pthread_mutex_lock(&fetch_lock);
-	if (fetch_fd == stream.fd) {
-		fetch_fd = -1;
-	}
-	pthread_mutex_unlock(&fetch_lock);
 
 	http_stream_close(&stream);
 
@@ -766,6 +783,12 @@ done_label:
 	}
 
 	set_fetching(false);
+	pthread_mutex_lock(&fetch_lock);
+	if (fetch_wake == &job->wake) {
+		fetch_wake = NULL;
+	}
+	pthread_mutex_unlock(&fetch_lock);
+	http_set_wake(NULL);
 	free(job);
 	return NULL;
 }
@@ -937,7 +960,11 @@ static void handle(int fd, const char *cmd) {
 		}
 		snprintf(job->url, sizeof(job->url), "%s", url);
 		job->position = position;
-		job->generation = generation_now();
+		job->wake = (http_wake_t)HTTP_WAKE_INITIALIZER;
+		pthread_mutex_lock(&fetch_lock);
+		job->generation = fetch_generation;
+		fetch_wake = &job->wake;
+		pthread_mutex_unlock(&fetch_lock);
 
 		pthread_mutex_lock(&state_lock);
 		pending_url[0] = '\0'; // consumed: the next "play" is a resume
@@ -949,6 +976,11 @@ static void handle(int fd, const char *cmd) {
 		if (pthread_create(&t, NULL, fetch_thread, job) == 0) {
 			pthread_detach(t);
 		} else {
+			pthread_mutex_lock(&fetch_lock);
+			if (fetch_wake == &job->wake) {
+				fetch_wake = NULL;
+			}
+			pthread_mutex_unlock(&fetch_lock);
 			free(job);
 		}
 		return;
@@ -1018,10 +1050,12 @@ static void *server_worker(void *unused) {
 
 		int client = accept(listen_fd, NULL, NULL);
 		if (client < 0) {
-			if (errno == EINTR) {
-				continue;
+			// A caller that gave up, or no descriptor free for a moment: the
+			// next one may do. Ending here left DLNA on and deaf.
+			if (errno != EINTR) {
+				usleep(100000);
 			}
-			break;
+			continue;
 		}
 
 		// One connection, one command: that is how dmrd talks.
