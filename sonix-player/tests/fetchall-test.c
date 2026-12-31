@@ -24,7 +24,12 @@ bool artistphoto_missing(const char *artist, const char *track);
 deezer_result_t artistphoto_download(const char *artist, deezer_wait_t wait, void *user);
 bool gui_post(void (*cb)(void *), void *user);
 double audio_file_duration(const char *path);
+static unsigned paused;
+static int away_for; // the card is back after so many ms of pauses
+static int pause_us(unsigned us);
+#define usleep pause_us
 #include "src/system/library/fetchall.c"
+#undef usleep
 
 static char root[256];
 static bool offline, wifi_off, exported, own_words;
@@ -43,15 +48,10 @@ bool wifi_get_enabled(void) { return !wifi_off; }
 void thread_be_background(const char *name) { (void)name; }
 void thread_be_low_priority(const char *name) { (void)name; }
 // A thousand times as fast.
-static unsigned paused;
-static int away_for; // the card is back after so many pauses
-void deadline_in_ms(struct timespec *out, unsigned ms) {
-	paused += ms;
-	if (away_for && --away_for == 0) exported = false;
-	clock_gettime(CLOCK_REALTIME, out);
-	out->tv_nsec += (long)ms * 1000;
-	out->tv_sec += out->tv_nsec / 1000000000;
-	out->tv_nsec %= 1000000000;
+static int pause_us(unsigned us) {
+	paused += us / 1000;
+	if (away_for && (away_for -= (int)(us / 1000)) <= 0) away_for = 0, exported = false;
+	return usleep(us / 1000);
 }
 double audio_file_duration(const char *path) { return strstr(path, "long") ? 5000 : 200.4; }
 int cue_split_path(const char *path, char *out, size_t size) { return snprintf(out, size, "%s", path), strstr(path, ".cue?") ? 3 : 0; }

@@ -23,6 +23,23 @@ static slot_t slots[GROWFILE_MAX];
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t grew = PTHREAD_COND_INITIALIZER;
 
+// The waits count on a clock nobody sets: the time of day moves when the
+// network gives it.
+#ifdef __APPLE__ // the tests on a Mac, which has no such setting
+#define WAIT_CLOCK CLOCK_REALTIME
+static void wait_clock_init(void) {}
+#else
+#define WAIT_CLOCK CLOCK_MONOTONIC
+static void wait_clock_init(void) {
+	pthread_condattr_t attr;
+	pthread_condattr_init(&attr);
+	pthread_condattr_setclock(&attr, WAIT_CLOCK);
+	pthread_cond_init(&grew, &attr);
+	pthread_condattr_destroy(&attr);
+}
+#endif
+static pthread_once_t wait_clock_once = PTHREAD_ONCE_INIT;
+
 // A reader of a growing file can block on a chunk that never arrives, for up to
 // twenty seconds. In that time stop, pause or another track may have been
 // pressed, and the wait has to give up at once: an audio thread that ignores
@@ -51,6 +68,7 @@ void growfile_announce(const char *path, long total) {
 	if (!path) {
 		return;
 	}
+	pthread_once(&wait_clock_once, wait_clock_init); // nobody waits on a file before this
 
 	pthread_mutex_lock(&lock);
 
@@ -194,7 +212,7 @@ static long wait_for_bytes_timeout(growfile_t *g, long need, int timeout_ms) {
 		}
 
 		struct timespec deadline;
-		clock_gettime(CLOCK_REALTIME, &deadline);
+		clock_gettime(WAIT_CLOCK, &deadline);
 		deadline.tv_nsec += 100 * 1000000L;
 		if (deadline.tv_nsec >= 1000000000L) {
 			deadline.tv_sec++;

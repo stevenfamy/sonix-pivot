@@ -60,16 +60,13 @@ static bool still_wanted(const job_t *job) {
 	return wanted;
 }
 
-// Sleeps, unless another request comes. True when this one is still wanted.
+// Sleeps, unless another request comes. True when this one is still wanted. In
+// short sleeps and not to a time of day, which moves when the clock is set.
 static bool settle(const job_t *job, int ms) {
-	struct timespec until;
-	deadline_in_ms(&until, ms);
-	pthread_mutex_lock(&lock);
-	while (job->generation == generation[job->user] && pthread_cond_timedwait(&wakeup, &lock, &until) != ETIMEDOUT) {
+	for (; ms > 0 && still_wanted(job); ms -= 50) {
+		usleep(50 * 1000);
 	}
-	bool wanted = job->generation == generation[job->user];
-	pthread_mutex_unlock(&lock);
-	return wanted;
+	return still_wanted(job);
 }
 
 static bool wait_while_busy(void *job) { return settle(job, PHOTO_BUSY_MS); }

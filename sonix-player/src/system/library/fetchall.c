@@ -44,7 +44,6 @@ typedef struct {
 } item_t;
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t wakeup = PTHREAD_COND_INITIALIZER;
 // Under the lock.
 static bool active, counting;
 static bool wanted[FETCHALL_KINDS];
@@ -59,16 +58,13 @@ static bool still_wanted(fetchall_kind_t kind) {
 	return yes;
 }
 
-// Sleeps, unless the run is stopped. True when it is still wanted.
+// Sleeps, unless the run is stopped. True when it is still wanted. In short
+// sleeps and not to a time of day, which moves when the clock is set.
 static bool pause_ms(fetchall_kind_t kind, unsigned ms) {
-	struct timespec until;
-	deadline_in_ms(&until, ms);
-	pthread_mutex_lock(&lock);
-	while (wanted[kind] && pthread_cond_timedwait(&wakeup, &lock, &until) == 0) {
+	for (; ms > 0 && still_wanted(kind); ms -= ms < 100 ? ms : 100) {
+		usleep((ms < 100 ? ms : 100) * 1000);
 	}
-	bool yes = wanted[kind];
-	pthread_mutex_unlock(&lock);
-	return yes;
+	return still_wanted(kind);
 }
 
 static void set_state(fetchall_kind_t kind, fetchall_state_t state) {
@@ -563,7 +559,6 @@ void fetchall_stop(fetchall_kind_t kind) {
 	if (status[kind].state == FETCHALL_QUEUED) {
 		status[kind].state = FETCHALL_IDLE;
 	}
-	pthread_cond_broadcast(&wakeup);
 	pthread_mutex_unlock(&lock);
 }
 
