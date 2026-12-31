@@ -52,7 +52,8 @@ bool has_extension(const char *name, const char *ext) {
 
 // The other databases, which have tests of their own.
 static int others_told;
-bool audiobookdb_paths_moved(const char *from, const char *to) { return ++others_told && from && to; }
+static bool others_fail;
+bool audiobookdb_paths_moved(const char *from, const char *to) { return ++others_told && from && to && !others_fail; }
 bool podcaststate_paths_moved(const char *from, const char *to) { return from && to; }
 void audiobookdb_scan_hold(void) {}
 void audiobookdb_scan_release(void) {}
@@ -561,6 +562,16 @@ static void check_power(void) {
 	pathmove_finish();
 	assert(marked("r/1.mp3"));
 	check_settled("after a failed write");
+
+	// The library took it and another did not: done again, the songs stay in it.
+	others_fail = true;
+	assert(moved("r", "t") && marked("t/1.mp3"));
+	others_fail = false;
+	assert(number("SELECT COUNT(*) FROM PENDING_MOVES") == 1);
+	pathmove_finish();
+	assert(count("SELECT COUNT(*) FROM MEDIA_TABLE WHERE path LIKE '@/t/%'") == 2 && marked("t/1.mp3"));
+	assert(moved("t", "r"));
+	check_settled("after it was written down twice");
 	library_close();
 	assert(moved("r", "s") && on_it("s/1.mp3") && moved("s", "r"));
 	assert(library_open(db_path));

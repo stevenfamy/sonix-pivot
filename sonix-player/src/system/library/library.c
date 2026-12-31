@@ -7163,7 +7163,7 @@ static bool moved_albums_rekey(const char *to) {
 _Static_assert(LIBRARY_FILTER_ALBUM == 1 && LIBRARY_PIN_SONG == 0 && LIBRARY_PIN_ALBUM == 1, "in the statements above");
 
 // A smart playlist whose folder rule is the name of the folder takes the new
-// one, where the rule finds nothing else: it holds the same songs after.
+// one, where the old one finds nothing else: it goes on holding their songs.
 static bool moved_smart_lists(const char *from, const char *to) {
 	const char *was = strrchr(from, '/'), *is = strrchr(to, '/');
 	if (!was || !is || strcasecmp(was, is) == 0) {
@@ -7245,6 +7245,19 @@ static bool moved_title(const char *to) {
 	return ok;
 }
 
+// Whether the index has anything at the old path still.
+static bool moved_to_do(const char *from) {
+	sqlite3_stmt *stmt = NULL;
+	bool found = false;
+	if (sqlite3_prepare_v2(db, "SELECT EXISTS(SELECT 1 FROM MEDIA_TABLE WHERE " PATH_UNDER("path") ")"
+							   " OR EXISTS(SELECT 1 FROM FOLDER_TABLE WHERE " PATH_UNDER("path") ")", -1, &stmt, NULL) == SQLITE_OK) {
+		sqlite3_bind_text(stmt, 1, from, -1, SQLITE_STATIC);
+		found = sqlite3_step(stmt) == SQLITE_ROW && sqlite3_column_int(stmt, 0);
+	}
+	sqlite3_finalize(stmt);
+	return found;
+}
+
 bool library_paths_moved(const char *from, const char *to) {
 	moved_scan_folder(from, to);
 	bool untitled = moved_untitled(to);
@@ -7259,7 +7272,9 @@ bool library_paths_moved(const char *from, const char *to) {
 
 	bool ok = true;
 	int cleared = 0;
-	if (strcasecmp(from, to) != 0) {
+	// Not when this is done a second time, for the sake of what else keeps paths:
+	// what is at the new path then is what was moved there.
+	if (strcasecmp(from, to) != 0 && moved_to_do(from)) {
 		for (size_t i = 0; ok && i < sizeof(MOVED_CLEAR) / sizeof(MOVED_CLEAR[0]); i++) {
 			ok = moved_exec(MOVED_CLEAR[i], to, NULL);
 			cleared = sqlite3_changes(db);

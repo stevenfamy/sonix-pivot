@@ -487,14 +487,17 @@ void podcaststate_note(const char *path, double seconds, double total, bool forc
 	if (!path || !path[0] || !db_path[0]) {
 		return;
 	}
-	// While it is being moved, by the name it has now.
+	// While it is being moved, by the name it has now, once what is kept of it has
+	// that name too (podcaststate_paths_moved()).
 	char now[512];
 	snprintf(now, sizeof(now), "%s", path);
-	if (library_followed(now, sizeof(now))) {
-		path = now;
-	}
+	bool followed = library_followed(now, sizeof(now));
 	pthread_mutex_lock(&current_lock);
 	bool same = current_valid && strcmp(current.path, path) == 0;
+	if (!same && followed) {
+		path = now;
+		same = current_valid && strcmp(current.path, path) == 0;
+	}
 	pthread_mutex_unlock(&current_lock);
 	if (!same) {
 		// The track changed: the last word on the one before is written now.

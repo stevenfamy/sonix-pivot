@@ -110,6 +110,7 @@ static const char *entry_path(size_t entry) {
 	for (int i = 0; i < PATH_CACHE_SLOTS; i++) {
 		if (path_cache[i].valid && path_cache[i].entry == entry) {
 			path_cache[i].age = ++path_cache_clock;
+			library_followed(path_cache[i].path, sizeof(path_cache[i].path));
 			return path_cache[i].path;
 		}
 		if (!path_cache[i].valid) {
@@ -127,6 +128,7 @@ static const char *entry_path(size_t entry) {
 	path_cache[oldest].entry = entry;
 	path_cache[oldest].age = ++path_cache_clock;
 	snprintf(path_cache[oldest].path, sizeof(path_cache[oldest].path), "%s", resolved);
+	library_followed(path_cache[oldest].path, sizeof(path_cache[oldest].path));
 	return path_cache[oldest].path;
 }
 

@@ -181,11 +181,15 @@ static void check_moved(void) {
 	exec("INSERT INTO AUDIOBOOK_PARTS(path,book) VALUES('/s/B_%/two/2.mp3','/s/B_%/two')");
 	exec("INSERT INTO AUDIOBOOK_FINISHED(path) VALUES('/s/B_%/one.m4b'),('/s/B_%2/x.m4b')");
 	exec("INSERT INTO AUDIOBOOK_BOOKMARKS(book,file) VALUES('/s/B_%/two','/s/B_%/two/2.mp3')");
-	assert(audiobookdb_paths_moved("/S/b_%", "/t"));
 	double at = 0;
 	char file[512];
+	// Between the rename and the writing down: the row is at the old path still.
+	late_from = "/s/B_%", late_to = "/t";
+	audiobookdb_save_position("/s/B_%/two", "/s/B_%/two/2.mp3", 44);
+	late_from = NULL;
+	assert(audiobookdb_paths_moved("/S/b_%", "/t"));
 	assert(audiobookdb_get_position("/t/one.m4b", file, sizeof(file), &at) && at == 90 && !strcmp(file, "/t/one.m4b"));
-	assert(audiobookdb_get_position("/t/two", file, sizeof(file), &at) && at == 40 && !strcmp(file, "/t/two/2.mp3"));
+	assert(audiobookdb_get_position("/t/two", file, sizeof(file), &at) && at == 44 && !strcmp(file, "/t/two/2.mp3"));
 	assert(audiobookdb_get_position("/t/two/\x1f" "Al", file, sizeof(file), &at) && at == 30);
 	assert(audiobookdb_get_position("/s/B_%2/x.m4b", file, sizeof(file), &at) && at == 20);
 	assert(audiobookdb_get_position("/s/Bxx/x.m4b", file, sizeof(file), &at) && at == 10);

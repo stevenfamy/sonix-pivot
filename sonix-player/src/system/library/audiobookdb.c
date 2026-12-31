@@ -567,18 +567,20 @@ static void write_position_locked(const char *book_path, const char *file, doubl
 	if (!db || (seq <= position_written && strcmp(book_path, position_written_book) == 0)) {
 		return;
 	}
-	// A book just moved, by whoever has not heard of it.
+	// A book just moved, by whoever has not heard of it. Its row may be at the
+	// old path still, and comes along with what is written now.
 	char book_now[512], file_now[512];
 	snprintf(book_now, sizeof(book_now), "%s", book_path);
 	snprintf(file_now, sizeof(file_now), "%s", file);
 	library_followed(book_now, sizeof(book_now));
 	library_followed(file_now, sizeof(file_now));
 	sqlite3_stmt *stmt = NULL;
-	if (sqlite3_prepare_v2(db, "UPDATE AUDIOBOOK_TABLE SET resume_file=?, resume_pos=?, last_played=? WHERE path=?", -1, &stmt, NULL) == SQLITE_OK) {
+	if (sqlite3_prepare_v2(db, "UPDATE AUDIOBOOK_TABLE SET resume_file=?, resume_pos=?, last_played=? WHERE path IN (?,?)", -1, &stmt, NULL) == SQLITE_OK) {
 		sqlite3_bind_text(stmt, 1, file_now, -1, SQLITE_TRANSIENT);
 		sqlite3_bind_double(stmt, 2, seconds);
 		sqlite3_bind_int64(stmt, 3, (sqlite3_int64)time(NULL));
 		sqlite3_bind_text(stmt, 4, book_now, -1, SQLITE_TRANSIENT);
+		sqlite3_bind_text(stmt, 5, book_path, -1, SQLITE_TRANSIENT);
 		sqlite3_step(stmt);
 		sqlite3_finalize(stmt);
 	}
