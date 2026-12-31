@@ -1,5 +1,7 @@
 #include "cue.h"
 
+#include "src/system/core/utils.h"
+
 #include <ctype.h>
 #include <dirent.h>
 #include <stdio.h>
@@ -875,7 +877,7 @@ bool cue_rename_audio(const char *cue_path, const char *was, const char *is) {
 					end += args[1 + strlen(field)] == '"' ? 2 : 1;
 				}
 				if (!out && (size_t)snprintf(temp, sizeof(temp), "%s.tmp", cue_path) < sizeof(temp)) {
-					out = fopen(temp, "wb");
+					out = file_create_new(temp);
 				}
 				if (!out) {
 					break;

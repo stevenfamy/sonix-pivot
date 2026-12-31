@@ -1,5 +1,6 @@
 #include "playlists.h"
 
+#include "src/system/core/utils.h"
 #include "src/system/decode/decode.h"
 #include "src/system/library/cue.h"
 #include "src/system/library/library.h"
@@ -1349,7 +1350,7 @@ static bool file_follow(const char *file, const char *was_in, const char *from, 
 			changes = strcasecmp(old, now) != 0 && entry_is_present(old) && entry_like(line, base, old, text, sizeof(text));
 		}
 		if (changes && !out) {
-			ok = snprintf(temp, sizeof(temp), "%s.tmp", file) < (int)sizeof(temp) && (out = fopen(temp, "wb")) != NULL;
+			ok = snprintf(temp, sizeof(temp), "%s.tmp", file) < (int)sizeof(temp) && (out = file_create_new(temp)) != NULL;
 			// All the lines before, as they are.
 			char block[1024];
 			long before = next - (long)length;
@@ -1415,7 +1416,8 @@ static bool folder_follow(const char *folder, const char *was, bool deep, const 
 
 bool playlists_paths_moved(const char *from, const char *to) {
 	size_t root = strlen(card_root);
-	if (!root || strncmp(from, card_root, root) != 0 || from[root] != '/') {
+	if (!root || strncmp(from, card_root, root) != 0 || from[root] != '/' || strncmp(to, card_root, root) != 0 ||
+		to[root] != '/') {
 		return true;
 	}
 	bool ok = true;

@@ -1,11 +1,14 @@
 #ifndef UTILS_H
 #define UTILS_H
 
+#include <fcntl.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <sys/types.h>
 #include <time.h>
+#include <unistd.h>
 
 // Square root, in integers, digit by digit. No libm and no FPU: these are
 // called per pixel while a finger is on the screen on a thread that must not stall the interface.
@@ -27,6 +30,18 @@ bool file_matches(const char *filename, const char *expected);
 
 // Case-insensitive check of whether `name` ends with `ext` (e.g. ".wav").
 bool has_extension(const char *name, const char *ext);
+
+// A new file to write, for a temporary name on the card. What has the name is
+// taken away first and never written through: it may be a link.
+static inline FILE *file_create_new(const char *path) {
+	unlink(path);
+	int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0666);
+	FILE *f = fd >= 0 ? fdopen(fd, "wb") : NULL;
+	if (fd >= 0 && !f) {
+		close(fd);
+	}
+	return f;
+}
 
 // Returns the size in bytes of the given file, or -1 on failure.
 long get_file_size(const char *filepath);
