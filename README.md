@@ -24,7 +24,22 @@ Qobuz, iPod mode, the other themes and all visualisers but one
 > Work in progress and not released. It is tried on one real R1, its maker's.
 > Flash at your own risk: nobody here is responsible if it breaks your device.
 
-<p align="center"><img src="docs/screenshots/metro-home.png" width="200" alt="Metro home screen"> <img src="docs/screenshots/metro-lists.png" width="200" alt="Metro music lists"> <img src="docs/screenshots/metro-smart-playlist.png" width="200" alt="A smart playlist, written as a sentence"> <img src="docs/screenshots/metro-downloads.png" width="200" alt="All missing artist photos in one go"> <img src="docs/screenshots/metro-stats.png" width="200" alt="Metro stats"> <img src="docs/screenshots/metro-settings.png" width="200" alt="Metro settings"> <img src="docs/screenshots/metro-now-playing.png" width="200" alt="Metro Now Playing"> <img src="docs/screenshots/metro-now-playing-controls.png" width="200" alt="Metro Now Playing controls"> <img src="docs/screenshots/metro-quick-panel.png" width="200" alt="Metro quick panel"> <img src="docs/screenshots/metro-lock-screen.png" width="200" alt="Metro lock screen"></p>
+<table>
+<tr>
+<td align="center" width="20%"><img src="docs/screenshots/metro-lock-screen.png" alt="Metro lock screen"><br><sub>Lock screen</sub></td>
+<td align="center" width="20%"><img src="docs/screenshots/metro-home.png" alt="Metro home screen"><br><sub>Home</sub></td>
+<td align="center" width="20%"><img src="docs/screenshots/metro-lists.png" alt="Metro music lists"><br><sub>Music</sub></td>
+<td align="center" width="20%"><img src="docs/screenshots/metro-now-playing.png" alt="Metro Now Playing"><br><sub>Now Playing</sub></td>
+<td align="center" width="20%"><img src="docs/screenshots/metro-now-playing-controls.png" alt="Metro Now Playing controls"><br><sub>Its controls</sub></td>
+</tr>
+<tr>
+<td align="center" width="20%"><img src="docs/screenshots/metro-smart-playlist.png" alt="A smart playlist, written as a sentence"><br><sub>Smart playlist</sub></td>
+<td align="center" width="20%"><img src="docs/screenshots/metro-downloads.png" alt="All missing artist photos in one go"><br><sub>Photos and lyrics</sub></td>
+<td align="center" width="20%"><img src="docs/screenshots/metro-stats.png" alt="Metro stats"><br><sub>Stats</sub></td>
+<td align="center" width="20%"><img src="docs/screenshots/metro-quick-panel.png" alt="Metro quick panel"><br><sub>Quick panel</sub></td>
+<td align="center" width="20%"><img src="docs/screenshots/metro-settings.png" alt="Metro settings"><br><sub>Settings</sub></td>
+</tr>
+</table>
 
 ## Credits
 
