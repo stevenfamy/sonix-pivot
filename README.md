@@ -566,8 +566,9 @@ sonix-packer/
 ```
 
 It builds `r1.upt` and nothing else: it stops at a stock firmware that is not an
-R1's, whatever the file is called, and at HiBy's v2.0. `sonix_repack.sh` does the
-same.
+R1's, whatever the file is called, at HiBy's v2.0, at one whose rootfs does not
+match its own md5, and at programs that were not built for the player (the
+simulator's `sonix_player` has the same name). `sonix_repack.sh` does the same.
 
 The overlay mirrors the rootfs from its root, so a file goes to the path it has
 inside the folder. That is how the resource tree gets installed:
@@ -751,8 +752,8 @@ already a Sonix image (one with `usr/bin/sonix_player` and `usr/resource/sonix`
 in it). Download the stock firmware from HiBy's website and save it as
 `r1_original.upt`; a Sonix or Sonix Visualiser `r1.upt` cannot be repacked.
 
-**The packer is upstream's.** `sonix_firmware_packer.sh` is taken unchanged
-from Tartarus6/sonix-player `main`. The older one this branch forked with built
+**The packer is upstream's.** `sonix_firmware_packer.sh` comes from
+Tartarus6/sonix-player `main`, with a few checks added. The older one this branch forked with built
 a rootfs 475,136 bytes over the partition with the current R1 firmware: it
 kept everything of the stock system except the player. Upstream's removes
 what nothing uses once the stock player is gone, about 12 MB on the R1:
@@ -778,7 +779,8 @@ check its `STOCK_UNUSED` list against `src/` the same way.
 **Repacking a known-good image.** `sonix_repack.sh` rebuilds a Sonix `.upt`
 that already works on the player (for example the Sonix Visualiser release),
 swapping in only `sonix_player`, `sonix_launch`, `usr/resource/sonix` and the
-boot logo (its pictures and start script) from this tree, and leaving out the stock files in the packer's `STOCK_UNUSED` list;
+boot logo (its pictures and start script) from this tree, and leaving out the stock files in the packer's `STOCK_UNUSED` list
+and the line `rm -rf /mnt/*` of the stock `etc/init.d/S50sys_server`;
 the kernel, the other start scripts and the rest of the stock base stay byte
 for byte. It refuses an image built on v2.0 stock. This is how to test a change
 on the device without changing the base under it:
@@ -789,7 +791,7 @@ docker run --rm -v "$PWD":/src -w /src/sonix-packer sonix-build \
 ```
 
 To check the result, unpack both images and `diff -rq` the two rootfs trees:
-only the swapped files may differ, and only files from that list may be gone.
+only the swapped files and `S50sys_server` may differ, and only files from that list may be gone.
 
 **Sizes on the R1.** The stock rootfs is 40,103,936 bytes (squashfs, lzo,
 128 KiB blocks) and holds 88 MB unpacked; the stock kernel 3,731,520 bytes.

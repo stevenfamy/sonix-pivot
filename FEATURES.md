@@ -76,7 +76,7 @@ This is everything Sonix Pivot can do today, on the **HiBy R1**.
 ## Lyrics
 
 - Tap the microphone beside the cover to show the lyrics, or swipe left next to the cover. The ring in the corner goes back to the cover. Synced lyrics follow the song line by line, and a line and its translation light up together; tapping a line plays from there, and the screen stays on while you read them.
-- Lyrics are read from a `.lrc` or `.txt` file with the same name as the track, or from the tags of the file.
+- Lyrics are read from a `.lrc` or `.txt` file with the same name as the track, or from the tags of the file. A track of a CUE sheet has its own: `album - 03.lrc`.
 - **Download from LRCLIB** - when a track has no lyrics, the player can look for them online: those with the song's length come first, and you can read one before applying it (synced or text only). If Wi-Fi is off, it asks to turn it on and starts the search by itself.
 - **All at once** - More > Downloads looks for the lyrics of every song that has none, and saves them beside the songs.
 
@@ -93,7 +93,7 @@ This is everything Sonix Pivot can do today, on the **HiBy R1**.
 - **Channel balance** and **Mono audio**.
 - The EQ, PEQ and MSEB also work on radio and streaming.
 - **DAC settings** - 4 digital filters, NOS, high gain, and gain compensation for DSD.
-- **DSD** - played natively, or converted to PCM when the output cannot take it (for example over Bluetooth).
+- **DSD** - played natively, or converted to PCM when the output cannot take it (over Bluetooth, or to a USB DAC).
 
 ## Volume and outputs
 
@@ -101,7 +101,7 @@ This is everything Sonix Pivot can do today, on the **HiBy R1**.
 - **Remember volume** - one level for each output: 3.5 mm, USB-C and Bluetooth.
 - **Volume limit** - a maximum volume for each output.
 - **Volume steps** - how much one press of the volume key changes the volume.
-- **Line out** - the jack goes to a fixed level for an amplifier, and your volume comes back when you turn it off.
+- **Line out** - the jack goes to a fixed level for an amplifier, and your volume comes back when you turn it off, pull the plug or the player goes to sleep.
 - **USB DAC** - connect the player to a computer and it becomes its sound card, from 32 kHz to 384 kHz. You can choose whether it charges at the same time.
 - **USB audio out** - plug a USB DAC or USB-C headphones into the player.
 
@@ -150,6 +150,7 @@ This is everything Sonix Pivot can do today, on the **HiBy R1**.
 - Hold the middle of a page for the menu: chapters, text (size, line spacing, word spacing and margins) and look.
 - Three reading themes (Paper, Sepia, Night) and three page-turn animations.
 - **Bookmarks** - double tap the top of a page. Up to 64 per book.
+- The screen stays on while you read, and goes off by itself when the book has not been touched for ten minutes.
 - **Reading bar** at the bottom with chapter, page, progress, battery and clock, each one optional.
 
 ## More
@@ -165,10 +166,10 @@ This is everything Sonix Pivot can do today, on the **HiBy R1**.
 ## Wireless
 
 - **Wi-Fi** - see the networks around you, connect, forget, and see the details of the one you are on.
-- **Bluetooth headphones and speakers** - pair, connect and forget. The best codec your device supports is chosen by itself, and you can see the list. The volume can be synced with the headphones, and you can rename your paired devices.
+- **Bluetooth headphones and speakers** - pair, connect and forget. The best codec your device supports is chosen by itself, and you can see the list. The volume can be synced with the headphones, and you can rename your paired devices. A new device can only pair while the Bluetooth page or the receiver is open.
 - **AirPods** - battery for each earbud and the case, as bars that turn red when low, and noise control (off, noise cancellation, transparency, adaptive). You choose which modes the stem switches between.
 - **Bluetooth receiver** - a phone or a computer connects to the player and plays through it, like a speaker. The codec and the quality of what comes in are shown.
-- **AirPlay** - play from an iPhone, iPad or Mac on the player.
+- **AirPlay** - play from an iPhone, iPad or Mac on the player. To save the battery, Wi-Fi may sleep again when nothing has played for ten minutes with the screen off; DLNA does the same.
 - **DLNA** - send music to the player from an app on your phone (needs a microSD card).
 - **Wi-Fi transfer** - open `sonix-transfer.local` (or the address on screen) in a browser on the same Wi-Fi to upload files and folders, download, rename, move and delete, and see hidden files. Music stops while it is on. With a computer on the USB cable, the card goes to it once the files coming in are saved; the same goes for podcast and firmware downloads and for copying in the file browser.
 - **SonixLink** - control the player from the SonixLink app on your phone, over Wi-Fi or Bluetooth: browse the library, the queue and the favourites, with covers.
@@ -214,7 +215,7 @@ This is everything Sonix Pivot can do today, on the **HiBy R1**.
 
 - **Date and time** - automatic over Wi-Fi (the time zone is found by itself) or set by hand on wheels, with 24-hour or AM/PM clock and daylight saving time.
 - **Languages** - English, Italiano, Deutsch, Español, Français, Nederlands, Polski, Português BR, Čeština, Russian, Chinese and Japanese. Titles in Korean, Thai and Arabic are shown too.
-- **Firmware update** - from a `.upt` file on the card. **Via internet** looks for Sonix Pivot releases; there are none yet.
+- **Firmware update** - from a `.upt` file on the card, with enough battery or the charger in. **Via internet** looks for Sonix Pivot releases; there are none yet.
 - **About** - device, serial number, card space and version.
 - **Factory reset** - settings, Wi-Fi networks and Bluetooth devices are erased. The music on the card is not touched.
 - **Developer options** - tap "Build number" five times in About: ADB, log to the microSD, database log, Bluetooth log, and running processes and memory.
