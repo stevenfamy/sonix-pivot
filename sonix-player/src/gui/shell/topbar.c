@@ -51,6 +51,7 @@
 // while the plug is still going in, which is the only rate that reads as
 // "immediately".
 #define JACK_POLL_MS 250
+#define JACK_STANDBY_MS 2000
 
 // How many of those polls have to agree before the charge state is acted on.
 #define CHARGE_SETTLE_POLLS 3
@@ -289,9 +290,20 @@ static void refresh_play_icon(const device_state_t *state) {
 // jacks, what is on the USB-C port, and whether the charger is in. Everything
 // here returns at once when nothing has changed.
 static void jack_timer_cb(lv_timer_t *timer) {
-	(void)timer;
-
 	poll_outputs();
+
+	// Line out is only as safe as the watch on its jack (lineout_check_jack()),
+	// so while it is on the poll keeps its pace in standby as well.
+	static bool lineout_was_on;
+	bool lineout_on = lineout_is_active();
+	if (lineout_on != lineout_was_on) {
+		lineout_was_on = lineout_on;
+		uint32_t standby_ms = lineout_on ? JACK_POLL_MS : JACK_STANDBY_MS;
+		power_slow_in_standby(timer, standby_ms);
+		if (!power_screen_is_on()) {
+			lv_timer_set_period(timer, standby_ms);
+		}
+	}
 
 	// The charger, on the same beat and for the same reason as the jacks: it is
 	// something the user just did with their hands, and up to five seconds of a
@@ -599,7 +611,7 @@ void topbar_init(gui_config_t *cfg) {
 	// Slowed rather than stopped in standby: a jack pulled out with the screen
 	// dark still has to take line out down with it, the LED still has to follow
 	// the charger, and both icons have to be right before the panel comes back.
-	power_slow_in_standby(jack_timer, 2000);
+	power_slow_in_standby(jack_timer, JACK_STANDBY_MS);
 	// Slowed in standby, never stopped: this poll also tells led.c whether the
 	// charger is in and re-evaluates the off-in-standby countdown. Stopped, the
 	// LED would stay aqua for ever and never go red on a charger.

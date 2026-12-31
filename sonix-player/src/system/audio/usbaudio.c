@@ -676,6 +676,10 @@ static void arbitrate_port(bool audio_present) {
 void usbaudio_poll(void) {
 	// Who owns the port comes first, and is asked whatever playback is doing:
 	// the arbitration is about the socket, not about where the sound goes.
+	static bool looked;
+	bool first_look = !looked;
+	looked = true;
+
 	int card = find_usb_card();
 	arbitrate_port(card >= 0);
 
@@ -709,6 +713,12 @@ void usbaudio_poll(void) {
 		// the top of its range. The other order puts a full-scale burst into a
 		// pair of headphones somebody is wearing.
 		find_volume_control(card);
+		// The port's own level, and line out over: the one in force belongs to
+		// the jack or to Bluetooth. Not on the first look, which main.c makes
+		// before the saved levels have been read.
+		if (!first_look) {
+			volume_profile_set_output(VOLUME_OUTPUT_USB);
+		}
 		usbaudio_apply_volume(get_volume_percent());
 		audio_set_output_device(pcm);
 	} else {

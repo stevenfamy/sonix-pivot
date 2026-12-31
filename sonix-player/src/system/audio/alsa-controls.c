@@ -14,6 +14,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 static long current_volume;
@@ -146,6 +147,7 @@ bool alsa_board_is_cs43131(void) {
 static bool lineout_on;
 static int lineout_saved_percent = -1;
 static int lineout_jack; // the jack the mode was switched on for
+static long lineout_seen_ms; // when that jack was last seen still in
 static int current_balance_lineout = -1; // last value written to "Balance Lineout En"
 
 static void apply_volume_hw(int percent);
@@ -553,8 +555,10 @@ static long with_dsd_gain(long raw) {
 // three things reach it: a volume change, a gain change, and entering or
 // leaving DoP -- and that last one runs on the playback thread, which has no
 // business touching the USB device, the software volume or Bluetooth.
+static int dac_percent(void);
+
 static void write_dac_attenuation(void) {
-	current_volume = with_dsd_gain(percent_to_raw(current_percent));
+	current_volume = with_dsd_gain(percent_to_raw(dac_percent()));
 	alsa_set_control("Right Playback Volume", current_volume);
 	alsa_set_control("Left Playback Volume", current_volume);
 }
@@ -986,6 +990,23 @@ int volume_profile_level(bool bluetooth) {
 	return bluetooth ? level[VOLUME_OUTPUT_BLUETOOTH] : level[VOLUME_OUTPUT_PHONES];
 }
 
+// The index the DAC is held at. While the sound goes over Bluetooth or out of
+// the USB-C port the DAC is not in its path, and the level in force belongs to
+// that device. Playback can fall back to the jack at any moment, up to seconds
+// before the routing watch swaps the profiles, so the DAC waits no louder than
+// the jacks were left at.
+static int dac_percent(void) {
+	int percent = current_percent;
+	if (profile_out == VOLUME_OUTPUT_BLUETOOTH || profile_out == VOLUME_OUTPUT_USB) {
+		for (int i = VOLUME_OUTPUT_PHONES; i <= VOLUME_OUTPUT_BALANCED; i++) {
+			if (level[i] >= 0 && level[i] < percent) {
+				percent = level[i];
+			}
+		}
+	}
+	return percent;
+}
+
 static void write_profiles(void) {
 	for (int i = 0; i < VOLUME_OUTPUT_COUNT; i++) {
 		if (level[i] >= 0) {
@@ -1033,7 +1054,10 @@ void volume_profile_set_output(volume_output_t out) {
 
 	int wanted = level[out];
 	if (wanted < 0) {
-		wanted = current_percent; // no level for this output yet: keep the one in hand
+		// No level for this output yet: keep the one in hand, unless it is the
+		// Bluetooth headphones' own, which says nothing about this output.
+		bool from_bluetooth = leaving == VOLUME_OUTPUT_BLUETOOTH && level[VOLUME_OUTPUT_PHONES] >= 0;
+		wanted = from_bluetooth ? level[VOLUME_OUTPUT_PHONES] : current_percent;
 	}
 	printf("volume: %s -> %s, %d%%\n", PROFILE_NAMES[leaving], PROFILE_NAMES[out], wanted);
 	set_volume_percent(wanted);
@@ -1121,6 +1145,17 @@ void change_volume_percent(int delta) { set_volume_percent(get_volume_percent() 
 
 bool lineout_is_active(void) { return lineout_on; }
 
+// Milliseconds that go on counting through a suspend.
+static long lineout_clock_ms(void) {
+	struct timespec ts;
+	clock_gettime(CLOCK_BOOTTIME, &ts);
+	return (long)((unsigned long)ts.tv_sec * 1000UL + (unsigned long)ts.tv_nsec / 1000000UL);
+}
+
+// Longer than this without a look at the jack, and the cable could have been
+// swapped for headphones unseen.
+#define LINEOUT_UNSEEN_MS 1500
+
 // Writes the route from here only when nothing is streaming. Reprogramming the
 // codec under a live PCM stalls the audio DMA on this hardware -- it is the
 // whole reason auto_set_output() has a cache -- and this function is called
@@ -1143,8 +1178,10 @@ void lineout_set(bool on) {
 	if (on) {
 		// Sound going out over the air has no jack to drive, and the level the
 		// mode forces would be sent to the headphones as an absolute volume.
-		if (volume_profile_is_bluetooth()) {
-			fprintf(stderr, "alsa: line out refused, the sound is going over bluetooth\n");
+		// Out of the USB-C port the same: the fixed level would go to the
+		// device there.
+		if (volume_profile_is_bluetooth() || profile_out == VOLUME_OUTPUT_USB || usbaudio_active()) {
+			fprintf(stderr, "alsa: line out refused, the sound is not going to the jack\n");
 			return;
 		}
 
@@ -1161,6 +1198,7 @@ void lineout_set(bool on) {
 		// user's own and not the fixed one.
 		lineout_saved_percent = current_percent;
 		lineout_jack = jack;
+		lineout_seen_ms = lineout_clock_ms();
 		lineout_on = true;
 		lineout_apply_route(); // the flag and the route, in that order
 		apply_volume_hw(LINEOUT_VOLUME_INDEX);
@@ -1184,15 +1222,19 @@ void lineout_set(bool on) {
 // or putting a different one in -- ends it, because the fixed level is not
 // something to hand to whatever is plugged in next, and while the mode is on
 // the volume keys cannot bring it down. Called from the status bar's poll,
-// which is already reading the jack once a second.
+// which is already reading the jack several times a second. A poll that comes
+// late ends the mode too: the same jack may by then hold another plug.
 void lineout_check_jack(void) {
 	if (!lineout_on) {
 		return;
 	}
-	if (headphone_jack_state() == lineout_jack) {
+	long now = lineout_clock_ms();
+	bool watched = (unsigned long)now - (unsigned long)lineout_seen_ms <= LINEOUT_UNSEEN_MS;
+	if (watched && headphone_jack_state() == lineout_jack) {
+		lineout_seen_ms = now;
 		return;
 	}
-	fprintf(stderr, "alsa: the jack changed, line out off\n");
+	fprintf(stderr, "alsa: %s, line out off\n", watched ? "the jack changed" : "the jack was not watched for a while");
 	lineout_set(false);
 }
 
