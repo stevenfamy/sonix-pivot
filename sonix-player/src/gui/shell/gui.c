@@ -21,6 +21,7 @@
 #include "src/gui/bluetooth/btsettings.h"
 #include "src/gui/shell/confirm.h"
 #include "src/gui/shell/corners.h"
+#include "src/gui/settings/backuppage.h"
 #include "src/gui/settings/bootlogopage.h"
 #include "src/gui/settings/kblayoutpage.h"
 #include "src/gui/settings/screensaver.h"
@@ -662,6 +663,7 @@ void gui_init(gui_config_t *cfg) {
 	devoptions_init(cfg);
 	processespage_init(cfg); // the processes page the devoptions entry opens
 	// after devoptions: the system entry opens the page that can unlock it
+	backuppage_init(cfg); // before system: its row carries the screen
 	systempage_init(cfg);
 	bootlogopage_init(cfg); // before appearance: its row carries the screen
 	appearance_init(cfg);

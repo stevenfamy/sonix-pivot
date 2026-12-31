@@ -118,7 +118,7 @@ static void do_power_off(void) {
 	power_shutdown();
 }
 
-static void do_reboot(void) {
+void powermenu_reboot(void) {
 	printf("power: rebooting\n");
 	device_state_remember_flush();
 	clock_shutdown();
@@ -194,6 +194,6 @@ void powermenu_init(gui_config_t *cfg) {
 
 	int y = (cfg->screen_height - WORD_COUNT * WORD_ROW_HEIGHT) / 2;
 	add_word(0, y, &theme_style_accent_text, action_cb, (void *)do_power_off);
-	add_word(1, y + WORD_ROW_HEIGHT, &theme_style_text, action_cb, (void *)do_reboot);
+	add_word(1, y + WORD_ROW_HEIGHT, &theme_style_text, action_cb, (void *)powermenu_reboot);
 	add_word(2, y + 2 * WORD_ROW_HEIGHT, &theme_style_text_dim, cancel_cb, NULL);
 }

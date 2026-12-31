@@ -12,6 +12,9 @@ void powermenu_init(gui_config_t *cfg);
 void powermenu_show(void);
 bool powermenu_is_open(void);
 
+// Starts the player again, as its own row does. Does not come back.
+void powermenu_reboot(void);
+
 // Safe to call from the input thread: the panel is raised on the UI thread via
 // lv_async_call rather than from underneath it.
 void powermenu_request_show(void);

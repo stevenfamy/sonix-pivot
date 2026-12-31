@@ -100,6 +100,13 @@ bool storage_sd_ready(void);
 // opened again, an unchanged one costs a stat().
 void storage_card_files_recheck(void);
 
+// For putting a backup back: playback stopped and everything the player has open
+// on the card closed, as when it is taken out. False when there is nothing to
+// close. Afterwards either the player starts again or it is all opened again,
+// with the second one.
+bool storage_card_databases_close(void);
+void storage_card_databases_reopen(void);
+
 // Looks at the card and puts it back if it has gone missing: a mount that has
 // died under it -- the card was pulled, or a USB export unmounted it and the
 // remount did not take -- is cleared, the card is mounted again, and

@@ -919,6 +919,26 @@ static pthread_mutex_t card_lock = PTHREAD_MUTEX_INITIALIZER;
 static storage_config_t *g_storage_cfg;
 static system_runtime_t *g_runtime;
 
+bool storage_card_databases_close(void) {
+	pthread_mutex_lock(&card_lock);
+	bool closes = card_attached && !card_released;
+	card_databases_detach();
+	pthread_mutex_unlock(&card_lock);
+	return closes;
+}
+
+void storage_card_databases_reopen(void) {
+	pthread_mutex_lock(&card_lock);
+	bool there = sd_root[0] && !card_released;
+#ifndef HOST_BUILD
+	there = there && is_mounted(sd_root) && mount_is_alive(sd_root); // or the supervisor does it
+#endif
+	if (there) {
+		card_databases_attach(sd_root);
+	}
+	pthread_mutex_unlock(&card_lock);
+}
+
 void storage_recheck_card(void) {
 	if (!g_storage_cfg || !g_storage_cfg->manage_mount || getenv("SONIX_NO_MOUNT")) {
 		return;
