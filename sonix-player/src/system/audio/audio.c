@@ -5034,10 +5034,10 @@ static bool external_wait_room(long *last_progress_ms) {
 		pcm_device_open = false;
 		if (!external_open_locked()) {
 			fprintf(stderr, "audio: the output would not open again; the external source has nowhere to write\n");
-			return false;
 		}
-		*last_progress_ms = log_ms();
-		return true;
+		// The rest of the chunk goes: it is at the volume of the device that was
+		// open, and this one may be another.
+		return false;
 	}
 
 	// The same guard pcm_write_bluetooth() has: bluealsa's poll follows its
