@@ -213,4 +213,12 @@ int audiobookdb_bookmarks_for_each(const char *book, audiobook_bookmark_cb cb, v
 typedef bool (*audiobook_bookmarked_book_cb)(const char *title, const char *book, int count, void *user);
 int audiobookdb_bookmarked_books_for_each(audiobook_bookmarked_book_cb cb, void *user);
 
+// Renamed or moved on the card (see pathmove.h, which is what to call): a book
+// stays the book it was, with its place, its bookmarks and whether it is
+// finished. False when that was not written. A scan stands still meanwhile, and
+// starts over after.
+bool audiobookdb_paths_moved(const char *from, const char *to);
+void audiobookdb_scan_hold(void);
+void audiobookdb_scan_release(void);
+
 #endif /* AUDIOBOOKDB_H */

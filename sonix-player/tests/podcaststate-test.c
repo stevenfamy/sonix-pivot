@@ -20,7 +20,9 @@ bool podcastcache_find(long long id, char *out, size_t size) { return (void)id, 
 bool podcastcache_tag(const char *path, const char *key, char *out, size_t size) {
 	return (void)path, (void)key, (void)out, (void)size, false;
 }
-long long podcastcache_episode_id(const char *path) { return (void)path, 0; }
+long long podcastcache_episode_id(const char *path) { return strstr(path, "number") ? 77 : 0; }
+static const char *late_from, *late_to; // a move the player has not all heard of
+bool library_followed(char *path, size_t size) { return late_from && path_moved(path, size, late_from, late_to); }
 
 int main(int argc, char **argv) {
 	assert(argc == 2);
@@ -42,6 +44,31 @@ int main(int argc, char **argv) {
 	assert(podcaststate_get(one, &s) && s.position == 200);
 	podcaststate_flush();
 	assert(podcaststate_get(two, &s) && s.position == 60);
+
+	// The folder of a show gets another name while the second one plays, with a
+	// word of it still to be written.
+	char show[600], other[600], a[700], b[700], c[700], moved[700];
+	snprintf(show, sizeof(show), "%s/Show_%%", podcasts);
+	snprintf(other, sizeof(other), "%s/New", podcasts);
+	snprintf(a, sizeof(a), "%s/a.mp3", show);
+	snprintf(b, sizeof(b), "%s/number.mp3", show);
+	snprintf(c, sizeof(c), "%s2/a.mp3", show);
+	podcaststate_note(c, 11, 1000, true);
+	podcaststate_note(b, 33, 1000, true);
+	podcaststate_note(a, 22, 1000, true);
+	assert(podcaststate_paths_moved(show, other));
+	snprintf(moved, sizeof(moved), "%s/a.mp3", other);
+	assert(podcaststate_get(moved, &s) && s.position == 22);
+	podcaststate_note(moved, 44, 1000, true); // the one that plays, by its new name
+	late_from = show, late_to = other;
+	podcaststate_note(a, 45, 1000, true); // and by the one it had
+	late_from = NULL;
+	podcaststate_flush();
+	assert(podcaststate_get(moved, &s) && s.position == 45);
+	assert(!podcaststate_get(a, &s) || s.position == 0);
+	snprintf(moved, sizeof(moved), "%s/number.mp3", other);
+	assert(podcaststate_get(moved, &s) && s.position == 33);
+	assert(podcaststate_get(c, &s) && s.position == 11);
 	podcaststate_set_root(NULL);
 
 	puts("podcaststate tests passed");

@@ -12,7 +12,9 @@
 #include "src/system/core/config.h"
 #include "src/system/core/utils.h"
 #include "src/system/db/sqlite3.h"
+#include "src/system/library/library.h"
 #include "src/system/library/metadata.h"
+#include "src/system/library/pathmove.h"
 #include "src/system/streaming/podcastcache.h"
 #include "src/system/streaming/podcastdl.h"
 
@@ -485,6 +487,12 @@ void podcaststate_note(const char *path, double seconds, double total, bool forc
 	if (!path || !path[0] || !db_path[0]) {
 		return;
 	}
+	// While it is being moved, by the name it has now.
+	char now[512];
+	snprintf(now, sizeof(now), "%s", path);
+	if (library_followed(now, sizeof(now))) {
+		path = now;
+	}
 	pthread_mutex_lock(&current_lock);
 	bool same = current_valid && strcmp(current.path, path) == 0;
 	pthread_mutex_unlock(&current_lock);
@@ -865,6 +873,52 @@ void podcaststate_set_played_episode(const podcast_episode_t *episode, const cha
 	pthread_mutex_unlock(&current_lock);
 	writer_drain();
 	write_now(key, &s);
+}
+
+// ---------------------------------------------------------------------------
+// renamed and moved on the card (see pathmove.h)
+// ---------------------------------------------------------------------------
+
+bool podcaststate_paths_moved(const char *from, const char *to) {
+	if (!db_path[0]) {
+		return true; // no card root yet: nothing is kept
+	}
+	// The one playing first, so what it writes from here on is right.
+	pthread_mutex_lock(&current_lock);
+	path_moved(expect_path, sizeof(expect_path), from, to);
+	if (current_valid && path_moved(current.path, sizeof(current.path), from, to) && strncmp(current_key, "f:", 2) == 0) {
+		snprintf(current_key, sizeof(current_key), "f:%s", relative(current.path));
+	}
+	pthread_mutex_unlock(&current_lock);
+	writer_drain();
+
+	const char *was = relative(from), *is = relative(to);
+	static const char *const SQL[] = {
+		// A file's own row goes by its path; an episode's by its number.
+		"UPDATE OR REPLACE PODCAST_EPISODES SET key='f:'||" PATH_NEW("path") " WHERE key='f:'||path AND " PATH_UNDER("path"),
+		"UPDATE PODCAST_EPISODES SET path=" PATH_NEW("path") " WHERE " PATH_UNDER("path"),
+	};
+	pthread_mutex_lock(&db_lock);
+	sqlite3 *db = open_db();
+	bool ok = db && exec(db, "BEGIN");
+	for (int i = 0; ok && i < 2; i++) {
+		sqlite3_stmt *stmt = NULL;
+		ok = sqlite3_prepare_v2(db, SQL[i], -1, &stmt, NULL) == SQLITE_OK;
+		if (ok) {
+			sqlite3_bind_text(stmt, 1, was, -1, SQLITE_STATIC);
+			sqlite3_bind_text(stmt, 2, is, -1, SQLITE_STATIC);
+			ok = sqlite3_step(stmt) == SQLITE_DONE;
+		}
+		sqlite3_finalize(stmt);
+	}
+	if (db && !sqlite3_get_autocommit(db) && !(ok && exec(db, "COMMIT"))) {
+		fprintf(stderr, "podcaststate: '%s' could not be followed: %s\n", from, sqlite3_errmsg(db));
+		exec(db, "ROLLBACK");
+		ok = false;
+	}
+	pthread_mutex_unlock(&db_lock);
+	revision++;
+	return ok;
 }
 
 // ---------------------------------------------------------------------------

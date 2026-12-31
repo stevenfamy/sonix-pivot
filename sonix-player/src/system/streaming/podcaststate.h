@@ -103,4 +103,9 @@ unsigned podcaststate_revision(void);
 int podcaststate_margin(void);
 void podcaststate_set_margin(int seconds);
 
+// A file, or a folder with what is in it, is at `to` now (see pathmove.h):
+// where an episode was left and whether it was heard go along. Not on the
+// interface thread. False when that was not written.
+bool podcaststate_paths_moved(const char *from, const char *to);
+
 #endif /* PODCASTSTATE_H */

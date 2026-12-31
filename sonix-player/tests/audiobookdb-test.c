@@ -32,6 +32,8 @@ void metadata_read(const char *p, song_metadata_t *out) {
 }
 char *metadata_read_with_description(const char *p, song_metadata_t *out) { return metadata_read(p, out), NULL; }
 bool playlist_is_junk_name(const char *n) { return (void)n, false; }
+static const char *late_from, *late_to; // a move the player has not all heard of
+bool library_followed(char *path, size_t size) { return late_from && path_moved(path, size, late_from, late_to); }
 int library_collate_listorder(void *unused, int la, const void *a, int lb, const void *b) {
 	(void)unused;
 	int order = memcmp(a, b, (size_t)(la < lb ? la : lb));
@@ -160,6 +162,44 @@ static void check_scans(void) {
 	rmdir(root);
 }
 
+static int rows(const char *sql) {
+	sqlite3_stmt *stmt = NULL;
+	assert(sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) == SQLITE_OK && sqlite3_step(stmt) == SQLITE_ROW);
+	int n = sqlite3_column_int(stmt, 0);
+	sqlite3_finalize(stmt);
+	return n;
+}
+
+// A folder of books gets another name: a book of one file, one of a folder with
+// its parts, one of an album in it, and beside them a name that only begins alike.
+static void check_moved(void) {
+	exec("DELETE FROM AUDIOBOOK_TABLE");
+	exec("INSERT INTO AUDIOBOOK_TABLE(path,name,last_played,resume_file,resume_pos) VALUES"
+		 "('/s/B_%/one.m4b','One',5,'/s/B_%/one.m4b',90),('/s/B_%/two','Two',6,'/s/B_%/two/2.mp3',40),"
+		 "('/s/B_%/two/\x1f' || 'Al','Three',7,'/s/B_%/two/3.mp3',30),('/s/B_%2/x.m4b','Other',8,'/s/B_%2/x.m4b',20),"
+		 "('/s/Bxx/x.m4b','Else',8,'/s/Bxx/x.m4b',10),('/t/one.m4b','Stale',1,NULL,0)");
+	exec("INSERT INTO AUDIOBOOK_PARTS(path,book) VALUES('/s/B_%/two/2.mp3','/s/B_%/two')");
+	exec("INSERT INTO AUDIOBOOK_FINISHED(path) VALUES('/s/B_%/one.m4b'),('/s/B_%2/x.m4b')");
+	exec("INSERT INTO AUDIOBOOK_BOOKMARKS(book,file) VALUES('/s/B_%/two','/s/B_%/two/2.mp3')");
+	assert(audiobookdb_paths_moved("/S/b_%", "/t"));
+	double at = 0;
+	char file[512];
+	assert(audiobookdb_get_position("/t/one.m4b", file, sizeof(file), &at) && at == 90 && !strcmp(file, "/t/one.m4b"));
+	assert(audiobookdb_get_position("/t/two", file, sizeof(file), &at) && at == 40 && !strcmp(file, "/t/two/2.mp3"));
+	assert(audiobookdb_get_position("/t/two/\x1f" "Al", file, sizeof(file), &at) && at == 30);
+	assert(audiobookdb_get_position("/s/B_%2/x.m4b", file, sizeof(file), &at) && at == 20);
+	assert(audiobookdb_get_position("/s/Bxx/x.m4b", file, sizeof(file), &at) && at == 10);
+	assert(rows("SELECT COUNT(*) FROM AUDIOBOOK_TABLE") == 5); // the stale one made way
+	assert(rows("SELECT COUNT(*) FROM AUDIOBOOK_PARTS WHERE path='/t/two/2.mp3' AND book='/t/two'") == 1);
+	assert(rows("SELECT COUNT(*) FROM AUDIOBOOK_FINISHED WHERE path IN ('/t/one.m4b','/s/B_%2/x.m4b')") == 2);
+	assert(rows("SELECT COUNT(*) FROM AUDIOBOOK_BOOKMARKS WHERE book='/t/two' AND file='/t/two/2.mp3'") == 1);
+	// A place noted by whoever still has the old name.
+	late_from = "/s/B_%", late_to = "/t";
+	audiobookdb_save_position("/s/B_%/one.m4b", "/s/B_%/one.m4b", 95);
+	late_from = NULL;
+	assert(audiobookdb_get_position("/t/one.m4b", file, sizeof(file), &at) && at == 95 && !strcmp(file, "/t/one.m4b"));
+}
+
 int main(void) {
 	assert(audiobookdb_open(":memory:"));
 	exec("INSERT INTO AUDIOBOOK_TABLE(path,name,author,series,series_part,last_played,resume_file,resume_pos) VALUES"
@@ -169,6 +209,7 @@ int main(void) {
 	check(AUDIOBOOK_LIST_CONTINUE, NULL, AUDIOBOOK_ORDER_PLAYED, "Second|Ann|/b;");
 	check(AUDIOBOOK_LIST_AUTHOR, "", AUDIOBOOK_ORDER_NAME, "Third||/c;");
 	check_scans();
+	check_moved();
 	puts("audiobookdb: ok");
 	return 0;
 }

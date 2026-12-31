@@ -5,6 +5,7 @@
 #include "src/system/library/id3chap.h"
 #include "src/system/library/vorbischap.h"
 #include "src/system/library/metadata.h"
+#include "src/system/library/pathmove.h"
 #include "src/system/playback/playlist.h"
 
 #include <ctype.h>
@@ -566,12 +567,18 @@ static void write_position_locked(const char *book_path, const char *file, doubl
 	if (!db || (seq <= position_written && strcmp(book_path, position_written_book) == 0)) {
 		return;
 	}
+	// A book just moved, by whoever has not heard of it.
+	char book_now[512], file_now[512];
+	snprintf(book_now, sizeof(book_now), "%s", book_path);
+	snprintf(file_now, sizeof(file_now), "%s", file);
+	library_followed(book_now, sizeof(book_now));
+	library_followed(file_now, sizeof(file_now));
 	sqlite3_stmt *stmt = NULL;
 	if (sqlite3_prepare_v2(db, "UPDATE AUDIOBOOK_TABLE SET resume_file=?, resume_pos=?, last_played=? WHERE path=?", -1, &stmt, NULL) == SQLITE_OK) {
-		sqlite3_bind_text(stmt, 1, file, -1, SQLITE_TRANSIENT);
+		sqlite3_bind_text(stmt, 1, file_now, -1, SQLITE_TRANSIENT);
 		sqlite3_bind_double(stmt, 2, seconds);
 		sqlite3_bind_int64(stmt, 3, (sqlite3_int64)time(NULL));
-		sqlite3_bind_text(stmt, 4, book_path, -1, SQLITE_TRANSIENT);
+		sqlite3_bind_text(stmt, 4, book_now, -1, SQLITE_TRANSIENT);
 		sqlite3_step(stmt);
 		sqlite3_finalize(stmt);
 	}
@@ -1856,4 +1863,67 @@ void audiobookdb_scan_stop(void) {
 	if (scan_running) {
 		scan_cancel = true;
 	}
+}
+
+// ---------------------------------------------------------------------------
+// renamed and moved on the card (see pathmove.h)
+// ---------------------------------------------------------------------------
+
+static bool scan_again; // one was stopped for it
+
+void audiobookdb_scan_hold(void) {
+	scan_again = scan_running;
+	audiobookdb_scan_stop();
+	while (scan_running) {
+		usleep(5 * 1000);
+	}
+}
+
+void audiobookdb_scan_release(void) {
+	if (scan_again) {
+		scan_again = false;
+		char root[sizeof(scan_root)];
+		snprintf(root, sizeof(root), "%s", scan_root);
+		audiobookdb_scan_start(root);
+	}
+}
+
+bool audiobookdb_paths_moved(const char *from, const char *to) {
+	// The book and its parts by the files or by their folder, where it was left,
+	// whether it was finished, its bookmarks.
+	static const struct {
+		const char *table, *column;
+	} KEPT[] = {
+		{"AUDIOBOOK_TABLE", "path"},   {"AUDIOBOOK_TABLE", "resume_file"}, {"AUDIOBOOK_PARTS", "path"},
+		{"AUDIOBOOK_PARTS", "book"},   {"AUDIOBOOK_FINISHED", "path"},	   {"AUDIOBOOK_BOOKMARKS", "book"},
+		{"AUDIOBOOK_BOOKMARKS", "file"},
+	};
+	position_queue_drain();
+	pthread_mutex_lock(&db_lock);
+	bool ok = db && exec("BEGIN");
+	for (size_t i = 0; ok && i < sizeof(KEPT) / sizeof(KEPT[0]); i++) {
+		const char *c = KEPT[i].column;
+		char sql[700];
+		// PATH_UNDER and PATH_NEW of the column; a row that is there makes way.
+		snprintf(sql, sizeof(sql),
+				 "UPDATE OR REPLACE %s SET %s=?2||substr(%s,length(?1)+1) WHERE %s=?1 COLLATE NOCASE"
+				 " OR (%s COLLATE NOCASE >= ?1||'/' AND %s COLLATE NOCASE < ?1||'0')",
+				 KEPT[i].table, c, c, c, c, c);
+		sqlite3_stmt *stmt = NULL;
+		ok = sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) == SQLITE_OK;
+		if (ok) {
+			sqlite3_bind_text(stmt, 1, from, -1, SQLITE_STATIC);
+			sqlite3_bind_text(stmt, 2, to, -1, SQLITE_STATIC);
+			ok = sqlite3_step(stmt) == SQLITE_DONE;
+		}
+		sqlite3_finalize(stmt);
+	}
+	if (db && !sqlite3_get_autocommit(db) && !(ok && exec("COMMIT"))) {
+		fprintf(stderr, "audiobooks: '%s' could not be followed: %s\n", from, sqlite3_errmsg(db));
+		exec("ROLLBACK");
+		ok = false;
+	}
+	bump_generation();
+	pthread_mutex_unlock(&db_lock);
+	return ok;
 }
