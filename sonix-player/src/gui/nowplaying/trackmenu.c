@@ -86,6 +86,8 @@ typedef struct {
 	int vindex;		 // the row of the page it shows (see queue_vrow_y), or -1
 	int index;		 // its position in the queue, or -1 on a row of the history
 	int hist;		 // its entry of queue_hist, or -1 on a row of the queue
+	char tags_of[512]; // the file its text was read from, when not the library's
+	bool tags_wanted;  // that file is still to be read (queue_tags_cb)
 } queue_row_t;
 
 static lv_obj_t *queue_list; // the scrollable viewport
@@ -96,6 +98,8 @@ static lv_obj_t *queue_now_header;
 static queue_row_t queue_rows[QUEUE_ROW_POOL];
 static int queue_total;	  // how many tracks the queue holds, from its first
 static int queue_current; // the track playing, as the rows were laid out for it
+static unsigned queue_revision; // the queue they were laid out for (playlist_revision)
+static lv_timer_t *queue_tags_timer;
 static int queue_view_h;  // the height of the viewport
 static lv_obj_t *queue_title;
 
@@ -320,15 +324,17 @@ static bool queue_selection_start(void) {
 	if (queue_total <= 0) {
 		return false;
 	}
+	// First, because it lays the page out again, for a queue that may have
+	// grown since.
+	queue_history_hide(true);
 	free(queue_chosen);
-	queue_chosen = calloc((size_t)queue_total, 1);
+	queue_chosen_count = 0;
+	queue_chosen = queue_total > 0 ? calloc((size_t)queue_total, 1) : NULL;
 	if (!queue_chosen) {
 		queue_mode_set(QUEUE_IDLE);
 		return false;
 	}
-	queue_chosen_count = 0;
 	queue_mode = QUEUE_SELECT;
-	queue_history_hide(true);
 	queue_mode_show();
 	return true;
 }
@@ -399,6 +405,7 @@ static void queue_row_bind(queue_row_t *row, int vindex) {
 	row->vindex = vindex;
 	row->index = -1;
 	row->hist = -1;
+	row->tags_wanted = false;
 
 	if (vindex < 0 || vindex >= queue_hist_count + queue_shown()) {
 		row->vindex = -1;
@@ -422,6 +429,7 @@ static void queue_row_bind(queue_row_t *row, int vindex) {
 		}
 		char now[256]; // the title is the one written down
 		library_track_names(path, now, sizeof(now), artist, sizeof(artist));
+		row->tags_of[0] = '\0';
 		lv_obj_set_hidden(row->button, false);
 		lv_obj_set_y(row->button, queue_vrow_y(vindex));
 		queue_row_name(row, title, artist);
@@ -439,27 +447,55 @@ static void queue_row_bind(queue_row_t *row, int vindex) {
 		return;
 	}
 
-	if (!library_track_names(path, title, sizeof(title), artist, sizeof(artist)) || !title[0]) {
-		// Not in the library: it may be a podcast episode, which is kept out of
-		// the library on purpose. The title is still there, in the sidecar file next
-		// to the track. Without this the queue showed a column of numbers, which
-		// were the file names.
-		song_metadata_t meta;
-		metadata_read(path, &meta);
-		snprintf(artist, sizeof(artist), "%.250s", meta.artist);
-		if (meta.title[0]) {
-			snprintf(title, sizeof(title), "%.250s", meta.title);
-		} else {
-			queue_file_title(path, title, sizeof(title));
-		}
+	if (library_track_names(path, title, sizeof(title), artist, sizeof(artist)) && title[0]) {
+		row->tags_of[0] = '\0';
+		queue_row_name(row, title, artist);
+	} else if (strcmp(row->tags_of, path) != 0) {
+		// Not in the library: its own tags have it, but a file opened for every
+		// row would hold the page up. Its name until queue_tags_cb() gets there.
+		row->tags_of[0] = '\0';
+		row->tags_wanted = true;
+		queue_file_title(path, title, sizeof(title));
+		queue_row_name(row, title, "");
+		lv_timer_resume(queue_tags_timer);
 	}
 
 	lv_obj_set_hidden(row->button, false);
 	lv_obj_set_y(row->button, queue_row_y(index));
-	queue_row_name(row, title, artist);
 
 	queue_row_paint_mark(row);
 	queue_row_paint_tools(row);
+}
+
+// The title and artist of a row the library does not know, one file at a time
+// and not while the list moves. A podcast episode is one: it is kept out of the
+// library on purpose, and its title is in the sidecar next to it.
+static void queue_tags_cb(lv_timer_t *timer) {
+	if (lv_obj_is_scrolling(queue_list)) {
+		return;
+	}
+	for (int i = 0; i < QUEUE_ROW_POOL; i++) {
+		queue_row_t *row = &queue_rows[i];
+		if (!row->tags_wanted) {
+			continue;
+		}
+		row->tags_wanted = false;
+		if (row->index < 0 || !playlist_path_at(row->index, row->tags_of, sizeof(row->tags_of))) {
+			continue;
+		}
+		song_metadata_t meta;
+		metadata_read(row->tags_of, &meta);
+		char title[256], artist[256];
+		snprintf(artist, sizeof(artist), "%.250s", meta.artist);
+		if (meta.title[0]) {
+			snprintf(title, sizeof(title), "%.250s", meta.title);
+		} else {
+			queue_file_title(row->tags_of, title, sizeof(title));
+		}
+		queue_row_name(row, title, artist);
+		return;
+	}
+	lv_timer_pause(timer);
 }
 
 // Today, Yesterday, or the day of the month and the month, with the year when
@@ -597,6 +633,7 @@ static void queue_history_layout(void) {
 // Lays the page out for the queue as it is now: the headings, the canvas and,
 // at the next window update, every row.
 static void queue_layout(void) {
+	queue_revision = playlist_revision();
 	queue_total = playlist_count();
 	if (queue_total < 0) {
 		queue_total = 0;
@@ -780,12 +817,12 @@ void trackmenu_notify_now_playing(void) {
 		return;
 	}
 
-	int total = queue_total;
+	unsigned revision = queue_revision;
 	int anchor = queue_now_top();
 	int scroll = lv_obj_get_scroll_y(queue_list);
 	queue_layout();
-	if (queue_total != total) {
-		// Entries came or went: the choices and the carried row no longer
+	if (queue_revision != revision) {
+		// Entries came, went or moved: the choices and the carried row no longer
 		// point where they did.
 		queue_drag_end(false);
 		queue_mode_set(QUEUE_IDLE);
@@ -1096,8 +1133,11 @@ static void queue_remove_cb(lv_event_t *e) {
 			indices[n++] = i;
 		}
 	}
+	// Changed from elsewhere since the rows were chosen: they are not where they
+	// were, and nothing goes.
+	bool same = queue_revision == playlist_revision();
 	queue_mode_set(QUEUE_IDLE);
-	bool removed = indices && playlist_remove(indices, n);
+	bool removed = indices && same && playlist_remove(indices, n);
 	free(indices);
 	if (!removed) {
 		return;
@@ -1230,6 +1270,8 @@ static void build_queue_page(gui_config_t *cfg) {
 	queue_view_h = cfg->screen_height - content_top;
 
 	queue_list = lv_obj_create(queue_screen);
+	queue_tags_timer = lv_timer_create(queue_tags_cb, 30, NULL);
+	lv_timer_pause(queue_tags_timer);
 	lv_obj_set_size(queue_list, cfg->screen_width, queue_view_h);
 	lv_obj_align(queue_list, LV_ALIGN_TOP_LEFT, 0, content_top);
 	lv_obj_set_style_bg_opa(queue_list, 0, 0);
