@@ -3372,6 +3372,7 @@ static void names_match(sqlite3_str *sql, int by, const char *set) {
 
 static char card_root[512];
 
+const char *library_card_root(void) { return card_root; }
 void library_set_card_root(const char *root) { snprintf(card_root, sizeof(card_root), "%s", root ? root : ""); }
 
 // The query behind one, for sqlite3_free(). NULL when out of memory.
@@ -7230,7 +7231,8 @@ static bool moved_untitled(const char *to) {
 static bool moved_title(const char *to) {
 	char title[256], character[16];
 	int group = 0;
-	snprintf(title, sizeof(title), "%s", strrchr(to, '/') + 1);
+	const char *slash = strrchr(to, '/');
+	snprintf(title, sizeof(title), "%s", slash ? slash + 1 : to);
 	char *dot = strrchr(title, '.');
 	if (dot) {
 		*dot = '\0';
@@ -7325,8 +7327,11 @@ long long library_move_noted(long long after, char *from, char *to, size_t size)
 		sqlite3_bind_int64(stmt, 1, after);
 		if (sqlite3_step(stmt) == SQLITE_ROW) {
 			id = sqlite3_column_int64(stmt, 0);
-			snprintf(from, size, "%s", (const char *)sqlite3_column_text(stmt, 1));
-			snprintf(to, size, "%s", (const char *)sqlite3_column_text(stmt, 2));
+			// One cut short would be the path of something else.
+			const char *a = (const char *)sqlite3_column_text(stmt, 1), *b = (const char *)sqlite3_column_text(stmt, 2);
+			bool fits = a && b && strlen(a) < size && strlen(b) < size;
+			snprintf(from, size, "%s", fits ? a : "");
+			snprintf(to, size, "%s", fits ? b : "");
 		}
 	}
 	sqlite3_finalize(stmt);

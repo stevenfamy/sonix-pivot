@@ -746,6 +746,7 @@ unsigned library_lists_revision(void);
 
 // Where the card is mounted, which the folder rule leaves out. Before any list is opened.
 void library_set_card_root(const char *root);
+const char *library_card_root(void); // "" before it is set
 
 // The decades the library has tracks of, latest first.
 int library_decades(int *out, int max);
