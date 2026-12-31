@@ -18,6 +18,15 @@ void confirm_init(gui_config_t *cfg);
 void confirm_show(const char *title, const char *message, const char *ok_label, void (*on_ok)(void *user),
 				  void *user);
 
+// The same card for a choice of two: `other_label` names the second button. It
+// only closes the card, as do a tap beside it and a swipe back here.
+void confirm_choose(const char *title, const char *message, const char *ok_label, const char *other_label,
+					void (*on_ok)(void *user), void *user);
+
+// Closes the card if what it asks is still the question with this action: for
+// one whose reason has gone away by itself.
+void confirm_withdraw(void (*on_ok)(void *user));
+
 // The same card with one button: something the user has to be told, not asked.
 // Dismissing it does nothing beyond closing it.
 void confirm_notice(const char *title, const char *message);
