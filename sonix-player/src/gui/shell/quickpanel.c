@@ -73,6 +73,7 @@ static lv_obj_t *sleep_podcast_btn;
 static lv_obj_t *wifi_transfer_btn;
 static lv_obj_t *gapless_btn;
 static lv_obj_t *soundfield_btn;
+static lv_obj_t *blend_btn;
 
 // ---------------------------------------------------------------------------
 // Which buttons the panel carries, and where
@@ -108,6 +109,7 @@ static const char *const button_key[QP_BTN_COUNT] = {
 	[QP_BTN_WIFI_TRANSFER] = "wifi_transfer",
 	[QP_BTN_GAPLESS] = "gapless",
 	[QP_BTN_SOUNDFIELD] = "soundfield",
+	[QP_BTN_BLEND] = "blend",
 };
 
 static const char *const button_tag[QP_BTN_COUNT] = {
@@ -128,6 +130,7 @@ static const char *const button_tag[QP_BTN_COUNT] = {
 	[QP_BTN_WIFI_TRANSFER] = "wifitransfer_title",
 	[QP_BTN_GAPLESS] = "musicsettings_gapless_playback",
 	[QP_BTN_SOUNDFIELD] = "musicsettings_soundfield",
+	[QP_BTN_BLEND] = "musicsettings_blend",
 };
 
 static uint8_t slots[QP_SLOT_COUNT];  // the grid, QP_BTN_NONE where it is empty
@@ -695,12 +698,12 @@ static void order_load(void) {
 		}
 		// Crossfade, which the migration below is taking out on purpose, and the
 		// buttons that arrive into a panel already holding eight: DLNA, the three
-		// sleep timers, Wi-Fi transfer, gapless and Soundfield. Appending them would change a
-		// panel nobody asked to change, so they wait among the unused ones, where
-		// the settings page shows them.
+		// sleep timers, Wi-Fi transfer, gapless, Soundfield and DJ blend. Appending
+		// them would change a panel nobody asked to change, so they wait among the
+		// unused ones, where the settings page shows them.
 		bool waits = i == QP_BTN_DLNA || i == QP_BTN_SLEEP_MUSIC || i == QP_BTN_SLEEP_AUDIOBOOK ||
 					 i == QP_BTN_SLEEP_PODCAST || i == QP_BTN_WIFI_TRANSFER || i == QP_BTN_GAPLESS ||
-					 i == QP_BTN_SOUNDFIELD;
+					 i == QP_BTN_SOUNDFIELD || i == QP_BTN_BLEND;
 		if ((saved_version < 2 && i == QP_BTN_FADE) || waits) {
 			hidden[hidden_n++] = (uint8_t)i;
 		} else {
@@ -825,6 +828,8 @@ static lv_obj_t *button_widget(quickpanel_button_t which) {
 		return gapless_btn;
 	case QP_BTN_SOUNDFIELD:
 		return soundfield_btn;
+	case QP_BTN_BLEND:
+		return blend_btn;
 	default:
 		return NULL;
 	}
@@ -1053,6 +1058,8 @@ const lv_image_dsc_t *quickpanel_button_icon(quickpanel_button_t button) {
 		return &icon_gapless_on_quick;
 	case QP_BTN_SOUNDFIELD:
 		return &icon_soundfield;
+	case QP_BTN_BLEND:
+		return &icon_blend_quick;
 	default:
 		return &icon_wifi;
 	}
@@ -1134,6 +1141,7 @@ static void refresh_audio_buttons(void) {
 	button_set_on(wifi_btn, wifi_get_enabled());
 	button_set_on(bt_btn, bluetooth_get_enabled());
 	button_set_on(fade_btn, musicsettings_fade_enabled());
+	button_set_on(blend_btn, musicsettings_blend_enabled());
 	button_set_on(airplay_btn, airplay_get_enabled());
 	button_set_on(sonixlink_btn, sonixlink_get_enabled());
 	button_set_on(dlna_btn, dlna_get_enabled());
@@ -1146,7 +1154,7 @@ static void refresh_audio_buttons(void) {
 	// Bit-perfect holds the effects off (musicsettings.c): their buttons are
 	// greyed out and take no touch, the press that opens their page included.
 	bool pure = audio_get_bit_perfect();
-	lv_obj_t *effects[] = {eq_btn, mseb_btn, peq_btn, fade_btn, soundfield_btn};
+	lv_obj_t *effects[] = {eq_btn, mseb_btn, peq_btn, fade_btn, soundfield_btn, blend_btn};
 	for (size_t i = 0; i < sizeof(effects) / sizeof(effects[0]); i++) {
 		if (effects[i]) {
 			lv_obj_set_state(effects[i], LV_STATE_DISABLED, pure);
@@ -1365,6 +1373,19 @@ static void fade_clicked_cb(lv_event_t *e) {
 		return;
 	}
 	musicsettings_set_fade_enabled(!musicsettings_fade_enabled());
+	toggled();
+}
+
+static void blend_clicked_cb(lv_event_t *e) {
+	(void)e;
+	if (long_press_consumed) {
+		long_press_consumed = false;
+		return;
+	}
+	if (held_by_bit_perfect()) {
+		return;
+	}
+	musicsettings_set_blend_enabled(!musicsettings_blend_enabled());
 	toggled();
 }
 
@@ -1778,6 +1799,11 @@ void quickpanel_init(gui_config_t *cfg) {
 	fade_btn = make_button(&icon_fade_track);
 	lv_obj_add_event_cb(fade_btn, fade_clicked_cb, LV_EVENT_CLICKED, NULL);
 	lv_obj_add_event_cb(fade_btn, open_page_cb, LV_EVENT_LONG_PRESSED, musicsettings_fade_screen());
+
+	// DJ blend, on the same page.
+	blend_btn = make_button(&icon_blend_quick);
+	lv_obj_add_event_cb(blend_btn, blend_clicked_cb, LV_EVENT_CLICKED, NULL);
+	lv_obj_add_event_cb(blend_btn, open_page_cb, LV_EVENT_LONG_PRESSED, musicsettings_fade_screen());
 
 	// Gain is the odd control: two states rather than on and off, so its tile
 	// says which in place of a glyph. Low gain is not "off", it is the normal

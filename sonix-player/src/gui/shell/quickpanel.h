@@ -64,6 +64,7 @@ typedef enum {
 	QP_BTN_WIFI_TRANSFER,
 	QP_BTN_GAPLESS,
 	QP_BTN_SOUNDFIELD,
+	QP_BTN_BLEND,
 	QP_BTN_COUNT,
 	QP_BTN_NONE = QP_BTN_COUNT, // an empty place in the grid
 } quickpanel_button_t;

@@ -48,4 +48,8 @@ void musicsettings_set_high_gain(bool enabled);
 bool musicsettings_gapless_enabled(void);
 void musicsettings_set_gapless_enabled(bool enabled);
 
+// DJ blend, the same.
+bool musicsettings_blend_enabled(void);
+void musicsettings_set_blend_enabled(bool enabled);
+
 #endif /* MUSICSETTINGS_H */
