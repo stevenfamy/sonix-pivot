@@ -75,6 +75,11 @@
 #define PERSISTENT_IDLE_MS 30000
 #define PENDING_LINKS 2
 
+// How long a request may take to arrive, however steadily it does, and the
+// least a reply may average once it has been going that long (bytes a second).
+#define PHASE_MS 30000
+#define REPLY_RATE_MIN 2048
+
 // How much of a request is read before it is judged nonsense. These are short.
 #define REQUEST_MAX 2048
 
@@ -546,6 +551,12 @@ typedef struct {
 	long file_left;		// how much of it is left
 	uint32_t opened_ms; // when this client arrived (or last asked), so a stalled one can go
 
+	// The request arriving or the reply going out: since when, and how much of
+	// the reply has gone. Kept by client_overdue().
+	bool replying;
+	uint32_t phase_ms;
+	size_t reply_sent;
+
 	// A Bluetooth link: one connection carries every request, so a finished
 	// reply readies it for the next one instead of closing it.
 	bool persistent;
@@ -557,6 +568,23 @@ typedef struct {
 } client_t;
 
 static client_t clients[MAX_CLIENTS];
+
+// Looked at on every turn of the loop. True when this client has held its slot
+// for too long without getting anywhere.
+static bool client_overdue(client_t *c, uint32_t now) {
+	bool busy = c->out.len > c->sent || c->file;
+	if (busy != c->replying || (!busy && c->request_len == 0)) {
+		c->replying = busy;
+		c->phase_ms = now;
+		c->reply_sent = 0;
+	}
+	uint32_t took = now - c->phase_ms;
+	if (took > PHASE_MS && (!busy || c->reply_sent / (took / 1000) < REPLY_RATE_MIN)) {
+		return true;
+	}
+	uint32_t idle = now - c->opened_ms;
+	return c->persistent ? (!busy && idle > PERSISTENT_IDLE_MS) : idle > 10000;
+}
 
 static const char *connection_header(const client_t *c) {
 	return c->persistent ? "Connection: keep-alive\r\n\r\n" : "Connection: close\r\n\r\n";
@@ -2594,7 +2622,7 @@ static void accept_client(int listener) {
 	setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
 
 	slot->fd = fd;
-	slot->opened_ms = now_ms();
+	slot->opened_ms = slot->phase_ms = now_ms();
 
 	char who[INET_ADDRSTRLEN] = "";
 	inet_ntop(AF_INET, &from.sin_addr, who, sizeof(who));
@@ -2707,6 +2735,7 @@ static void write_client(client_t *c) {
 		ssize_t n = send(c->fd, c->out.data + c->sent, c->out.len - c->sent, MSG_NOSIGNAL);
 		if (n > 0) {
 			c->sent += (size_t)n;
+			c->reply_sent += (size_t)n;
 			c->opened_ms = now_ms(); // still taking it: not a stalled one
 			continue;
 		}
@@ -2751,6 +2780,7 @@ static void write_client(client_t *c) {
 		return;
 	}
 	c->opened_ms = now_ms();
+	c->reply_sent += got;
 	c->file_left -= (long)got;
 	if (c->file_left <= 0) {
 		client_done(c);
@@ -3037,7 +3067,7 @@ static void *sonixlink_worker(void *unused) {
 			setsockopt(links[l], SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
 			slot->fd = links[l];
 			slot->persistent = true;
-			slot->opened_ms = now_ms();
+			slot->opened_ms = slot->phase_ms = now_ms();
 			pthread_mutex_lock(&lock);
 			snprintf(peer_text, sizeof(peer_text), "Bluetooth");
 			last_seen_ms = now_ms();
@@ -3215,9 +3245,7 @@ static void *sonixlink_worker(void *unused) {
 			if (clients[i].fd < 0) {
 				continue;
 			}
-			uint32_t idle = now_ms() - clients[i].opened_ms;
-			bool busy = clients[i].out.len > clients[i].sent || clients[i].file;
-			if (clients[i].persistent ? (!busy && idle > PERSISTENT_IDLE_MS) : idle > 10000) {
+			if (client_overdue(&clients[i], now_ms())) {
 				client_close(&clients[i]);
 			}
 		}
