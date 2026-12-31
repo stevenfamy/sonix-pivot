@@ -17,6 +17,7 @@
 #include "src/system/audio/audio.h"
 #include "src/system/playback/device_state.h"
 #include "src/system/remote/dlna.h"
+#include "src/system/streaming/radio.h"
 #include "src/system/core/lang.h"
 #include "src/system/device/system.h"
 #include "src/system/net/wifi.h"
@@ -79,7 +80,21 @@ static void hide_receiver(void) {
 // system/dlna.c collects them on a network thread and leaves them in a queue;
 // this is the only place playback is touched from.
 
+// Whether what is loaded came from the phone. A local track, the radio or an
+// album opened from the library takes the player away from it.
+static bool dlna_track_loaded(void) {
+	char current[512];
+	audio_get_current_file(current, sizeof(current));
+	return dlna_owns_path(current) && !radio_is_active();
+}
+
 static void apply_command(const dlna_command_t *cmd) {
+	// A new track may take the player over; everything else is about the
+	// phone's own track, and must not stop, move or turn up anything else.
+	if (cmd->kind != DLNA_CMD_PLAY && !dlna_track_loaded()) {
+		return;
+	}
+
 	switch (cmd->kind) {
 	case DLNA_CMD_PLAY: {
 		// A queue of exactly one track: the real queue lives on the phone,
@@ -116,11 +131,16 @@ static void apply_command(const dlna_command_t *cmd) {
 		player_refresh_now_playing();
 		break;
 	case DLNA_CMD_SEEK:
-		device_state_seek(cmd->position);
+		if (audio_get_status() != AUDIO_STATUS_STOPPED) {
+			device_state_seek(cmd->position);
+		}
 		break;
 	case DLNA_CMD_VOLUME:
-		set_volume_percent(cmd->volume);
-		gui_notify_volume(get_volume_percent());
+		// Not after its track has ended: the output may be another source's.
+		if (audio_get_status() != AUDIO_STATUS_STOPPED) {
+			set_volume_percent(cmd->volume);
+			gui_notify_volume(get_volume_percent());
+		}
 		break;
 	case DLNA_CMD_NONE:
 	default:
@@ -164,9 +184,7 @@ static void pump_cb(lv_timer_t *timer) {
 	// Something else has taken the player: a local track, the radio, an album
 	// opened from the library. From here DLNA has nothing left to report, and
 	// the phone learns it from its next request.
-	char current[512];
-	audio_get_current_file(current, sizeof(current));
-	if (!dlna_owns_path(current)) {
+	if (!dlna_track_loaded()) {
 		dlna_report_stopped();
 		return;
 	}
