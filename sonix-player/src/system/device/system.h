@@ -73,6 +73,9 @@ bool storage_sd_writable(void);
 // written to.
 const char *storage_db_root(const char *root);
 
+// Says in the log which processes have what open on the card.
+void storage_log_open_files(void);
+
 // The SD block device the storage layer settled on (e.g. /dev/mmcblk0p1),
 // or NULL when no card was found. Used by the USB mass-storage export.
 const char *storage_sd_device(void);

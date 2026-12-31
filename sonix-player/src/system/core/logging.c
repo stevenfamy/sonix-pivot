@@ -515,6 +515,11 @@ static void relay_start(void) {
 }
 
 void logging_child_stdio(void) {
+	// Nothing this process has open goes along: the song being played, held by a
+	// daemon for as long as it lives, keeps the card from being unmounted.
+	for (int fd = 3, end = (int)sysconf(_SC_OPEN_MAX); fd < end; fd++) {
+		fcntl(fd, F_SETFD, FD_CLOEXEC); // EBADF where there is none
+	}
 	if (relay_write < 0) {
 		return;
 	}

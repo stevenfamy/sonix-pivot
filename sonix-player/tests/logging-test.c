@@ -2,6 +2,7 @@
 // file on the card, which becomes the old one when it is full.
 #define _GNU_SOURCE
 #include <assert.h>
+#include <sys/wait.h>
 
 #include "src/system/core/logging.c"
 
@@ -57,6 +58,16 @@ int main(int argc, char **argv) {
 	printf("the first line of the new one\n");
 	logging_flush();
 	assert(size_of(path) > 0 && size_of(path) < 1000);
+
+	// a program started from here takes no open file along
+	FILE *song = fopen(path, "rb");
+	pid_t pid = fork();
+	if (pid == 0) {
+		logging_child_stdio();
+		_exit(fcntl(fileno(song), F_GETFD) & FD_CLOEXEC ? 0 : 1);
+	}
+	int status = 0;
+	assert(waitpid(pid, &status, 0) == pid && status == 0);
 
 	dprintf(say, "logging: ok\n");
 	return 0;

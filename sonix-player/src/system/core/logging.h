@@ -83,8 +83,8 @@ void logging_flush(void);
 // Points stdout and stderr at a pipe the player copies into the log, in place
 // of the log's file. Call in a forked child before exec, for any program that
 // may outlive the next move of the log (a daemon): a descriptor of its own on
-// the card's file keeps the card from being unmounted. Without logging_init()
-// it changes nothing.
+// the card's file keeps the card from being unmounted. No other descriptor of
+// the player's goes along either.
 void logging_child_stdio(void);
 
 // Copies the kernel's warnings and errors printed since the last call into the

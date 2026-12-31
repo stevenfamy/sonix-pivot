@@ -1027,7 +1027,7 @@ static void log_process_on_card(int pid, const char *root, size_t root_len, cons
 
 // Every process holding something on the card, for the log when the card
 // cannot be released.
-static void log_open_on_card(void) {
+void storage_log_open_files(void) {
 	char root[PATH_MAX];
 	if (!realpath(sd_root, root)) {
 		return;
@@ -1087,7 +1087,7 @@ void storage_release_for_shutdown(void) {
 			logging_resume_after_usb();
 			fprintf(stderr, "storage: the card could not be released for the power-off: unmount %s, read-only %s\n",
 					strerror(busy), strerror(err));
-			log_open_on_card();
+			storage_log_open_files();
 			fflush(stderr);
 			sync();
 		}

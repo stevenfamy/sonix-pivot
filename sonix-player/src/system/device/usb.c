@@ -861,6 +861,9 @@ static void storage_export(void) {
 		fprintf(stderr, "usb: %s; export abandoned\n",
 				dac_owns_usb ? "DAC mode took the controller" : "something here still has the card");
 		card_held = !let_go;
+		if (card_held) {
+			storage_log_open_files();
+		}
 		// Never unmounted, so the supervisor will see nothing to put back.
 		if (mount_still_up()) {
 			card_files_reopen();
