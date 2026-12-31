@@ -23,6 +23,11 @@ ROOTFS_MAX=$((0x2d00000))
 [ "$MODEL" = R1 ] || { echo "this firmware is for the HiBy R1 only, not for $MODEL" >&2; exit 1; }
 
 cd "$(dirname "$0")"
+for bin in sonix_player sonix_launch; do
+	head=$(od -An -tx1 -N20 "$bin" | tr -d ' \n')
+	[ "${head:0:12}" = 7f454c460101 ] && [ "${head:32:8}" = 02000800 ] ||
+		{ echo "$bin is not built for the player (make target in sonix-player)" >&2; exit 1; }
+done
 W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT
 OTA=$W/upt/ota_v0
@@ -36,12 +41,14 @@ if [ -e "$OTA/ota_compatibility.in" ]; then
 fi
 
 cat "$OTA"/rootfs.squashfs.* > "$W/old.squashfs"
+want=$(awk '/^img_name=/ { r = /rootfs/ } r && sub(/^img_md5=/, "")' "$OTA/ota_update.in" | tr -d '\r ')
+[ "$(md5sum "$W/old.squashfs" | cut -c1-32)" = "$want" ] || { echo "$SRC is damaged: its rootfs does not match its md5" >&2; exit 1; }
 unsquashfs -q -d "$W/root" "$W/old.squashfs" > /dev/null
 [ -x "$W/root/usr/bin/sonix_player" ] || { echo "$SRC is not a Sonix image" >&2; exit 1; }
 [ -f "$W/root/module_driver/x1600_hiby_r1_sound_card.sh" ] || { echo "$SRC is not for a HiBy R1: refusing" >&2; exit 1; }
 # Everything below writes or deletes through these paths: a symlink in an image would
 # send it outside the work folder.
-for p in etc etc/init.d etc/init.d/S11jpeg_display_shell etc/boot-logo usr usr/bin usr/lib usr/share usr/resource usr/resource/sonix usr/bin/sonix_player usr/bin/sonix_launch; do
+for p in etc etc/init.d etc/init.d/S11jpeg_display_shell etc/init.d/S50sys_server etc/boot-logo usr usr/bin usr/lib usr/share usr/resource usr/resource/sonix usr/bin/sonix_player usr/bin/sonix_launch; do
 	[ ! -L "$W/root/$p" ] || { echo "$SRC has a symlink at $p: refusing" >&2; exit 1; }
 done
 
@@ -57,6 +64,15 @@ rm -rf "$W/root/etc/boot-logo"
 cp -r "assets/$MODEL/etc/boot-logo" "$W/root/etc/boot-logo"
 chmod -R a+rX "$W/root/usr/resource/sonix" "$W/root/etc/boot-logo"
 install -m 755 "assets/$MODEL/etc/init.d/S11jpeg_display_shell" "$W/root/etc/init.d/S11jpeg_display_shell"
+
+# The stock script empties /mnt before the card's daemon starts, card or no card.
+# Written back into the same file, which keeps its mode.
+sys_server="$W/root/etc/init.d/S50sys_server"
+if [ -f "$sys_server" ]; then
+	grep -vE '^[[:space:]]*rm -rf /mnt/\*[[:space:]]*$' "$sys_server" > "$W/S50sys_server"
+	cat "$W/S50sys_server" > "$sys_server"
+	sh -n "$sys_server"
+fi
 
 # The packer's own list, read from it so that there is one. A path the assets
 # bring is ours, not the stock player's, and stays.
@@ -119,5 +135,5 @@ awk -v size="$size" -v md5="$whole" '
 mv "$W/ota_update.in" "$OTA/ota_update.in"
 
 rm -f "$OUT"
-genisoimage -o "$OUT" -J -r "$W/upt" > /dev/null 2>&1
+genisoimage -o "$OUT" -J -r "$W/upt" > /dev/null 2>&1 || { rm -f "$OUT"; echo "$OUT was not written" >&2; exit 1; }
 echo "$OUT: rootfs $size bytes (max $ROOTFS_MAX), $count chunks, md5 $whole, build_version $stamp"

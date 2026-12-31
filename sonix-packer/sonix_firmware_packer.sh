@@ -384,12 +384,19 @@ if [ "${BINARY_STAMP:0:8}" != "$TODAY" ]; then
 	warn "sonix_player was not built today; build_version will still say when it was."
 fi
 
-# sonix_launch has to be a 32-bit little-endian MIPS executable: the launcher
-# execs it, and a busybox shell that cannot exec it exits without starting the
-# player. The first 20 bytes of the ELF header say so.
+# Both have to be 32-bit little-endian MIPS executables. The simulator's
+# sonix_player has the same name; and the launcher execs sonix_launch: a busybox
+# shell that cannot exec it exits without starting the player. The first 20
+# bytes of the ELF header say so.
+for_the_player() {
+	local head
+	head="$(od -An -tx1 -N20 "$1" | tr -d ' \n')"
+	[ "${head:0:12}" = "7f454c460101" ] && [ "${head:32:8}" = "02000800" ]
+}
+for_the_player "$PLAYER_BIN" || die "sonix_player is not a 32-bit little-endian MIPS executable.
+	  Build it with \`make target\` in sonix-player."
 if [ -f "$LAUNCH_BIN" ]; then
-	ELF_HEAD="$(od -An -tx1 -N20 "$LAUNCH_BIN" | tr -d ' \n')"
-	[ "${ELF_HEAD:0:12}" = "7f454c460101" ] && [ "${ELF_HEAD:32:8}" = "02000800" ] ||
+	for_the_player "$LAUNCH_BIN" ||
 		die "sonix_launch is not a 32-bit little-endian MIPS executable.
 	  Build it with \`make target\` (or \`make sonix_launch\`) in sonix-player."
 	say "    launch:  sonix_launch, $(get_size "$LAUNCH_BIN") bytes"
@@ -549,6 +556,11 @@ build_one() {
 	say "    Joining the rootfs chunks..."
 	( cd "$OTA_DIR" && cat rootfs.squashfs.* ) > "$MERGED_SQUASHFS"
 
+	local want
+	want="$(awk '/^img_name=/ { r = /rootfs/ } r && sub(/^img_md5=/, "")' "$OTA_DIR/ota_update.in" | tr -d '\r ')"
+	[ "$(get_md5 "$MERGED_SQUASHFS")" = "$want" ] ||
+		die "$(basename "$SOURCE_UPT") is damaged: its rootfs does not match its md5."
+
 	say "    Extracting the filesystem..."
 	unsquashfs -f -d "$SQUASH_DIR" "$MERGED_SQUASHFS" > /dev/null
 	rm -f "$MERGED_SQUASHFS"
@@ -601,6 +613,16 @@ build_one() {
 	step "[$MODEL_NAME] updating $INIT_SCRIPT"
 
 	rename_player_in "$SQUASH_DIR/$INIT_SCRIPT" "$INIT_SCRIPT"
+
+	# The stock script empties /mnt before the card's daemon starts, card or no
+	# card.
+	SYS_SERVER="$SQUASH_DIR/etc/init.d/S50sys_server"
+	if [ -f "$SYS_SERVER" ]; then
+		sed_file '/^[[:space:]]*rm -rf \/mnt\/\*[[:space:]]*$/d' "$SYS_SERVER"
+		chmod 755 "$SYS_SERVER"
+		sh -n "$SYS_SERVER" || die "etc/init.d/S50sys_server is broken after the rewrite."
+		say "    etc/init.d/S50sys_server leaves /mnt as it is"
+	fi
 	say ""
 
 	# ==========================================================================
@@ -965,9 +987,10 @@ build_one() {
 
 	step "[$MODEL_NAME] writing $(basename "$OUTPUT_UPT")"
 	rm -f "$OUTPUT_UPT"
-	"$ISO_TOOL" -o "$OUTPUT_UPT" -J -r "$WORK_DIR" > /dev/null 2>&1
-
-	[ -f "$OUTPUT_UPT" ] || die "the image was not written."
+	"$ISO_TOOL" -o "$OUTPUT_UPT" -J -r "$WORK_DIR" > /dev/null 2>&1 || {
+		rm -f "$OUTPUT_UPT"
+		die "the image was not written."
+	}
 
 	cleanup
 
