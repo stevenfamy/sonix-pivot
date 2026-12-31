@@ -146,6 +146,7 @@ This is everything Sonix Pivot can do today, on the **HiBy R1**.
 
 - EPUB 2 and 3, with covers, pictures, headings, lists, quotes and the table of contents.
 - Japanese books that are written vertically are shown vertically.
+- Books are set in Literata. If the card has `Bookerly-Regular.ttf`, `-Italic`, `-Bold` and `-BoldItalic` in `.local/fonts`, they are set in that.
 - Hold the middle of a page for the menu: chapters, text (size, line spacing, word spacing and margins) and look.
 - Three reading themes (Paper, Sepia, Night) and three page-turn animations.
 - **Bookmarks** - double tap the top of a page. Up to 64 per book.

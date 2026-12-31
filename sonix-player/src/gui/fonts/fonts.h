@@ -10,14 +10,14 @@
 // There are no fonts inside the binary. Everything is rendered through
 // FreeType from the faces shipped in /usr/resource/sonix/fonts:
 //
-//   default.otf   MiSans Regular -- Latin, Greek, Cyrillic, kana, full CJK
+//   default.otf   Sonix Sans -- Selawik's letters, Noto Sans for the Latin, Greek
+//                 and Cyrillic it lacks, Noto Sans SC for kana, CJK and signs;
+//                 made by tools/fonts.py
 //   bold.otf      optional bold weight for the headings; regular stands in
 //                 when it is not there
-//   korean.otf    Hangul, and the few Japanese marks MiSans lacks (the
-//                 middle dot, the wave dash): a subset of Pretendard
-//                 matched to MiSans
-//   thai.otf      MiSans Thai
-//   arabic.otf    MiSans Arabic
+//   korean.otf    Hangul: a subset of Pretendard
+//   thai.ttf      Noto Sans Thai
+//   arabic.ttf    Noto Sans Arabic, raised to end where the line does
 //   japanese.otf  Zen Kaku Gothic New, for kana, kanji and CJK punctuation when the
 //                 interface is in Japanese
 //
@@ -31,7 +31,7 @@
 //
 // Arabic is drawn right to left and in its joined forms by LVGL itself
 // (LV_USE_BIDI and LV_USE_ARABIC_PERSIAN_CHARS in lv_conf.h); the face only
-// has to carry the presentation forms, which MiSans Arabic does.
+// has to carry the presentation forms, which Noto Sans Arabic does.
 //
 // These are real objects, not pointers, so `&font_ui_24` is a valid
 // lv_font_t * at every call site.

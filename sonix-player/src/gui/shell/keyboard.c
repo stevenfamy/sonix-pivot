@@ -1826,55 +1826,10 @@ void keyboard_style_caret(lv_obj_t *field) {
 	animpark_watch(field, caret_park, caret_unpark);
 }
 
-// ---------------------------------------------------------------------------
-// password bullets
-//
-// MiSans gives U+2022 -- the bullet LVGL substitutes for each character -- the
-// width of an ideograph: 1000 units out of 1000 em, holding a dot of 290. At
-// 24 px that is a 7 px bullet every 24, so a password reads as a row of
-// scattered dots rather than a hidden word.
-//
-// LVGL draws the bullets as ordinary text, so the fix is negative letter
-// spacing on the field: -10 px brings the pitch to 14 and leaves 7 px between
-// bullets, the proportions of a system password field.
-//
-// It cannot be left on permanently: the same style also applies to the
-// placeholder, to the plain text shown when the eye is tapped, and to the
-// character LVGL leaves readable for a moment after it is typed. So it is
-// enabled only while the field really is showing bullets.
-#define KB_PASSWORD_LETTER_SPACE (-10)
-
-// The matching caret shift, which would otherwise land on top of the last
-// bullet.
-//
-// LVGL puts the caret at the next character's pitch (lv_label_get_letter_pos,
-// which does account for letter spacing) minus its own border. That is right
-// for normal text, where a letter's ink fills most of its advance, but a bullet
-// is a 7 px dot centred in a 24 px advance, so with spacing at -10 the point
-// LVGL picks falls in the middle of the previous bullet's ink.
-//
-// The gap between two bullets runs from +1.5 to +8.5 of that point, so its
-// centre is at -spacing/2. The CURSOR part's left padding is the only lever
-// that moves the caret (x1 = position - padding - border), hence the negative
-// value: -spacing/2 to reach the centre of the gap, -KB_CARET_WIDTH+1 because
-// what must end up centred is the three-pixel strip, not its left edge.
-//
-// Applies only while the bullets are visible, exactly like the letter spacing.
-#define KB_PASSWORD_CARET_PAD (KB_PASSWORD_LETTER_SPACE / 2 - KB_CARET_WIDTH + 1)
-
 void keyboard_refresh_password(lv_obj_t *field) {
 	if (!field) {
 		return;
 	}
-	const char *text = lv_textarea_get_text(field);
-	bool dots = lv_textarea_get_password_mode(field) && text && *text;
-	lv_obj_set_style_text_letter_space(field, dots ? KB_PASSWORD_LETTER_SPACE : 0, 0);
-
-	const lv_style_selector_t parts[] = {LV_PART_CURSOR, LV_PART_CURSOR | LV_STATE_FOCUSED};
-	for (unsigned i = 0; i < sizeof(parts) / sizeof(parts[0]); i++) {
-		lv_obj_set_style_pad_left(field, dots ? KB_PASSWORD_CARET_PAD : 0, parts[i]);
-	}
-
 	// A password is typed as Latin: the keyboard in front of it follows.
 	for (keyboard_t *kb = kb_list; kb; kb = kb->next) {
 		if (kb->field == field) {
@@ -1883,18 +1838,13 @@ void keyboard_refresh_password(lv_obj_t *field) {
 	}
 }
 
-static void kb_password_changed_cb(lv_event_t *e) { keyboard_refresh_password(lv_event_get_target(e)); }
-
 void keyboard_style_password(lv_obj_t *field, uint32_t show_ms) {
 	if (!field) {
 		return;
 	}
 	lv_textarea_set_password_mode(field, true);
 	lv_textarea_set_password_show_time(field, show_ms);
-	lv_obj_set_style_text_font(field, &font_ui_24, 0); // the face the spacing of the bullets is made for
-	// The field goes between empty and non-empty on every key, which is where
-	// the letter spacing has to be switched on or off.
-	lv_obj_add_event_cb(field, kb_password_changed_cb, LV_EVENT_VALUE_CHANGED, NULL);
+	lv_obj_set_style_text_font(field, &font_ui_24, 0);
 	keyboard_refresh_password(field);
 }
 

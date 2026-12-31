@@ -2,13 +2,18 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "src/gui/fonts/fonts.h"
 #include "src/system/core/respath.h"
+#include "src/system/library/filetree.h"
 
-// The firmware's own copy, then the card's.
 #define EBOOK_FONT_DIR SONIX_RESOURCE_DIR "/fonts/ebook"
+// Where the card's own set is copied to while a book is open, and the largest
+// file of it taken: this is memory.
+#define CARD_COPY_DIR "/tmp/sonix-ebook-fonts"
+#define CARD_FACE_MAX (1024 * 1024)
 // The interface's Japanese faces, which a Japanese book is set in.
 #define JAPANESE_FONT_DIR SONIX_RESOURCE_DIR "/fonts"
 
@@ -22,6 +27,14 @@ typedef enum {
 } face_t;
 
 static const char *const FACE_FILES[FACE_COUNT] = {
+	"Literata-Regular.ttf",
+	"Literata-Italic.ttf",
+	"Literata-Bold.ttf",
+	"Literata-BoldItalic.ttf",
+};
+
+// The reader's own, from the card.
+static const char *const CARD_FILES[FACE_COUNT] = {
 	"Bookerly-Regular.ttf",
 	"Bookerly-Italic.ttf",
 	"Bookerly-Bold.ttf",
@@ -60,14 +73,14 @@ static lv_font_t *open_face(face_t which, int size) {
 	}
 	// The style is NORMAL for every face on purpose: the slant and the weight
 	// are in the file, which is the whole point of shipping four of them. Asking
-	// FreeType to slant Bookerly Regular would produce a fifth thing that is
+	// FreeType to slant the regular one would produce a fifth thing that is
 	// neither the publisher's italic nor the designer's.
 	lv_font_t *font = lv_freetype_font_create(path, LV_FREETYPE_FONT_RENDER_MODE_BITMAP, (uint32_t)size,
 											  LV_FREETYPE_FONT_STYLE_NORMAL);
 	// A line of one and a half ems, the em box (0.12 below the baseline to 0.88
 	// above) in the middle of it, is how Japanese prose is usually leaded,
 	// whatever the face says of itself; the spacing setting adds to it as it does
-	// to Bookerly's.
+	// to the other's.
 	if (font && face_files == JAPANESE_FILES) {
 		font->line_height = size * 3 / 2;
 		font->base_line = size * 37 / 100;
@@ -86,22 +99,44 @@ static void close_faces(void) {
 	have_regular = false;
 }
 
+// A set on the card is read from a copy in memory: FreeType keeps its files
+// open, and the card could not be handed to a computer while a book is.
+static bool card_faces(const char *sd_root) {
+	bool regular = false;
+	mkdir(CARD_COPY_DIR, 0700);
+	for (int i = 0; sd_root && i < FACE_COUNT; i++) {
+		char from[640], to[96];
+		struct stat st;
+		snprintf(from, sizeof(from), "%s/.local/fonts/%s", sd_root, CARD_FILES[i]);
+		snprintf(to, sizeof(to), CARD_COPY_DIR "/%s", CARD_FILES[i]);
+		if (lstat(from, &st) == 0 && S_ISREG(st.st_mode) && st.st_size <= CARD_FACE_MAX &&
+			filetree_copy(from, to, NULL) && i == FACE_REGULAR) {
+			regular = true;
+		}
+	}
+	return regular;
+}
+
 bool ebookfonts_open(const char *sd_root, int size, bool japanese) {
 	ebookfonts_close();
 
 	current_size = size > 0 ? size : 20;
+	if (!japanese && card_faces(sd_root)) {
+		face_files = CARD_FILES;
+		snprintf(font_dir, sizeof(font_dir), "%s", CARD_COPY_DIR);
+		faces[FACE_REGULAR] = open_face(FACE_REGULAR, current_size);
+		if (faces[FACE_REGULAR]) {
+			have_regular = true;
+			return true;
+		}
+	}
 	face_files = japanese ? JAPANESE_FILES : FACE_FILES;
 
 	snprintf(font_dir, sizeof(font_dir), "%s", japanese ? JAPANESE_FONT_DIR : EBOOK_FONT_DIR);
 	faces[FACE_REGULAR] = open_face(FACE_REGULAR, current_size);
-	if (!faces[FACE_REGULAR]) {
-		snprintf(font_dir, sizeof(font_dir), "%s/.local/fonts", sd_root ? sd_root : "");
-		faces[FACE_REGULAR] = open_face(FACE_REGULAR, current_size);
-	}
 	have_regular = faces[FACE_REGULAR] != NULL;
 	if (!have_regular) {
-		fprintf(stderr, "ebook: no %s in %s or %s; reading with the interface font\n", face_files[FACE_REGULAR],
-				japanese ? JAPANESE_FONT_DIR : EBOOK_FONT_DIR, font_dir);
+		fprintf(stderr, "ebook: no %s in %s; reading with the interface font\n", face_files[FACE_REGULAR], font_dir);
 	}
 	return have_regular;
 }
@@ -109,6 +144,7 @@ bool ebookfonts_open(const char *sd_root, int size, bool japanese) {
 void ebookfonts_close(void) {
 	close_faces();
 	font_dir[0] = '\0';
+	filetree_remove(CARD_COPY_DIR);
 }
 
 bool ebookfonts_set_size(int size) {
@@ -154,7 +190,7 @@ static lv_font_t *face_or_load(face_t which) {
 
 const lv_font_t *ebookfonts_face(bool bold, bool italic) {
 	if (!have_regular) {
-		// No Bookerly at all: the interface font, which has no italic of its
+		// No book face at all: the interface font, which has no italic of its
 		// own either. A book is still readable; it is simply not set the way
 		// its publisher set it.
 		return &font_ui_20;

@@ -8,10 +8,10 @@
 // ---------------------------------------------------------------------------
 // The four faces a book is set in, loaded from the card and only while reading
 //
-// Bookerly, in the four real styles rather than one face slanted and
+// Literata, in the four real styles rather than one face slanted and
 // emboldened by the renderer. The firmware ships them in
-// usr/resource/sonix/fonts/ebook; a set in `.local/fonts/` on the card is used
-// when that folder has none.
+// usr/resource/sonix/fonts/ebook; Bookerly in `.local/fonts/` on the card, for
+// who has it, goes first.
 //
 // So: nothing is loaded until the reader opens, the regular face is loaded
 // then, and the other three only when a book actually uses them -- a novel
@@ -24,12 +24,12 @@
 // ---------------------------------------------------------------------------
 
 // Opens the regular face at `size` pixels. False when neither folder has
-// Bookerly -- the reader then falls back to the interface font, which is
+// one -- the reader then falls back to the interface font, which is
 // a worse book but still a book.
 //
 // `japanese` sets the book in the interface's Japanese faces (Zen Kaku Gothic, regular
-// and bold, from the firmware's fonts folder or the card's .local/fonts)
-// instead: Bookerly has no kana or kanji.
+// and bold, from the firmware's fonts folder) instead: Literata has no kana or
+// kanji.
 bool ebookfonts_open(const char *sd_root, int size, bool japanese);
 
 // Everything above, undone. Safe when nothing was opened.
@@ -45,7 +45,7 @@ int ebookfonts_size(void);
 // to italic to bold to regular -- rather than making the book unreadable.
 const lv_font_t *ebookfonts_face(bool bold, bool italic);
 
-// True when Bookerly was found. The settings page says so, because a reader
+// True when a book face was found. The settings page says so, because a reader
 // that quietly uses the interface font looks like a reader with a bug.
 bool ebookfonts_present(void);
 

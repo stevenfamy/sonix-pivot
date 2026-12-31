@@ -61,10 +61,11 @@ you too, you are welcome to it.
   by seilent: Now Playing, the lock screen, the quick panel and the page motion are
   modelled on it. No code was taken from it.
 - **Fonts**: **[Selawik](https://github.com/microsoft/Selawik)** by Microsoft for
-  the Metro look, and [Caveat](https://github.com/googlefonts/caveat) for the
-  cassette's label, and
+  the Metro look and the small text, [Noto Sans](https://github.com/notofonts) for
+  Chinese, Thai, Arabic, Greek and Cyrillic,
   [Zen Kaku Gothic New](https://github.com/googlefonts/zen-kakugothic) for Japanese,
-  all under the SIL Open Font License 1.1 (the `-OFL.txt` files beside the fonts).
+  [Literata](https://github.com/googlefonts/literata) for books, and
+  [Caveat](https://github.com/googlefonts/caveat) for the cassette's label, all under the SIL Open Font License 1.1 (the `-OFL.txt` files beside the fonts).
   Many of the icons are from [Lucide](https://lucide.dev).
 - **Game Boy**: [Gearboy](https://github.com/drhelius/Gearboy) by Ignacio Sánchez.
 - **What comes from the internet**: artist photos from
@@ -266,6 +267,9 @@ with Microsoft or HiBy.
   MP4 freeform tags, the firmware partition size check, OTA and storage
   checks while the card is shared with a computer, the Vancouver time zone,
   better shuffle (xorshift64*), and a Dutch typo.
+- **Free fonts only**: Selawik, Noto Sans and Literata in place of MiSans and
+  Bookerly. Who owns Bookerly can put its four `.ttf` files in `.local/fonts` on the
+  card, and books are set in it.
 - **Cassette** in the song's menu: the song as a tape across the screen, its
   reels turning while it plays. It is Joseph's, and the one of his visualisers
   kept here.
@@ -459,7 +463,7 @@ usr/
         ├── components/
         │   ├── streaming-keys.bin       Podcast Index / Last.fm keys, sealed - see "Streaming keys" below.
         │   └── system-info.json         its device-name picks the player the simulator plays
-        ├── fonts/                       the interface faces, and ebook/ with Bookerly for the EPUB reader
+        ├── fonts/                       the interface faces, and ebook/ with Literata for the EPUB reader
         └── gui/                         some of the .png assets the UI loads at runtime - the rest are inside the binary.
 ```
 
@@ -610,8 +614,8 @@ assets/R1/
 │           │   ├── streaming-keys.bin   Podcast Index / Last.fm keys, sealed - see "Streaming keys" below.
 │           │   ├── system-info.json     required: names the player, and the packer writes to it
 │           │   └── GB*-Database.dat     the Game Boy ROM databases
-│           ├── fonts/               default.otf, bold.otf, then japanese, korean, thai and arabic .otf, each with a -bold;
-│           │                        ebook/ holds Bookerly for the EPUB reader
+│           ├── fonts/               default.otf and bold.otf, then japanese, korean, thai and arabic, each with a -bold;
+│           │                        ebook/ holds Literata for the EPUB reader. Made by tools/fonts.py
 │           └── gui/                 some of the .png assets the UI loads at runtime (the remap pictures,
 │                                    the donation QR codes) - the rest are inside the binary.
 └── module_driver/                   the open-source modules and the changed load scripts
@@ -817,7 +821,7 @@ only the swapped files and `S50sys_server` may differ, and only files from that 
 128 KiB blocks) and holds 88 MB unpacked; the stock kernel 3,731,520 bytes.
 The first Sonix Pivot image: rootfs 43,286,528 bytes (3.9 MB under the
 limit), kernel `kernel/xImage-R1` 2,940,992 bytes, `r1.upt` 46,647,296 bytes.
-The CJK and default fonts are most of the overlay (25 MB of fonts); Selawik,
+The CJK and default fonts are most of the overlay (28 MB of fonts); Selawik,
 the Metro font, is 44 KB.
 
 **Expected warnings.** "no streaming-keys.bin": Podcast Index and

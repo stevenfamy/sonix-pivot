@@ -84,7 +84,7 @@ static void password_eye_refresh(void) {
 	}
 	bool hidden = lv_textarea_get_password_mode(password_field);
 	lv_image_set_src(password_eye_icon, hidden ? &icon_eye : &icon_eye_off);
-	// The tight kerning only applies while the bullets are showing.
+	// The keyboard's layout follows a password.
 	keyboard_refresh_password(password_field);
 }
 

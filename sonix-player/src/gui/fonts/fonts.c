@@ -48,37 +48,26 @@ static const char *const METRO_FONT_FILES[] = FACE_FILES("selawik-light");
 static const char *const METRO_REGULAR_FILES[] = FACE_FILES("selawik-regular");
 static const char *const METRO_BOLD_FILES[] = FACE_FILES("selawik-bold");
 
-// The scripts MiSans has no letters for, one face each, chained behind the
+// The scripts the main face has no letters for, one face each, chained behind the
 // main face so they only answer for what it lacks. The bold file is optional:
 // the regular one stands in at the bold sizes when it is not there.
 typedef struct {
 	const char *name; // for the summary
 	const char *const regular_files[5];
 	const char *const bold_files[5];
-	// Letters drawn this much higher than the file places them, in
-	// thousandths of the size. See ARABIC_RAISE.
-	int raise_per_mille;
 	const char *regular; // the files found, or NULL
 	const char *bold;
 	bool used;
 } script_face_t;
 
-// MiSans Arabic sits lower than MiSans. Its tails, and the dots under them,
-// reach 0.39 em below the baseline, where a line here has room for 0.28 (the
-// main face's descent), and a label cuts off whatever passes its bottom edge:
-// the two dots of a final ya were not drawn at all. Raised by this much, the
-// deepest of the common letters ends where the line does.
-#define ARABIC_RAISE 105
-
 // Zen Kaku Gothic, for Japanese. Chained right behind the main face and silent unless
 // the interface is in Japanese; see japanese_ui below.
-static script_face_t japanese = {"Japanese", FACE_FILES("japanese"), FACE_FILES("japanese-bold"), 0, NULL, NULL,
-								 false};
+static script_face_t japanese = {"Japanese", FACE_FILES("japanese"), FACE_FILES("japanese-bold"), NULL, NULL, false};
 
 static script_face_t scripts[] = {
-	{"Korean", FACE_FILES("korean"), FACE_FILES("korean-bold"), 0, NULL, NULL, false},
-	{"Thai", FACE_FILES("thai"), FACE_FILES("thai-bold"), 0, NULL, NULL, false},
-	{"Arabic", FACE_FILES("arabic"), FACE_FILES("arabic-bold"), ARABIC_RAISE, NULL, NULL, false},
+	{"Korean", FACE_FILES("korean"), FACE_FILES("korean-bold"), NULL, NULL, false},
+	{"Thai", FACE_FILES("thai"), FACE_FILES("thai-bold"), NULL, NULL, false},
+	{"Arabic", FACE_FILES("arabic"), FACE_FILES("arabic-bold"), NULL, NULL, false},
 };
 
 #define SCRIPT_COUNT (sizeof(scripts) / sizeof(scripts[0]))
@@ -306,21 +295,11 @@ const lv_font_t *fonts_metro_row_bold(void) {
 	return metro_face(&face, METRO_BOLD_FILES, 32, &font_ui_32);
 }
 
-// LVGL's FreeType lookup, which every face starts with. A raised face goes
-// through it and then moves the glyph up by the pixels kept in its user_data.
+// LVGL's FreeType lookup, which every face starts with.
 static bool (*freetype_glyph_dsc)(const lv_font_t *, lv_font_glyph_dsc_t *, uint32_t, uint32_t);
 
-static bool raised_glyph_dsc(const lv_font_t *font, lv_font_glyph_dsc_t *dsc, uint32_t letter,
-							 uint32_t letter_next) {
-	if (!freetype_glyph_dsc(font, dsc, letter, letter_next)) {
-		return false;
-	}
-	dsc->ofs_y += (int32_t)(intptr_t)font->user_data;
-	return true;
-}
-
 // With the interface in Japanese, kana, kanji and the CJK punctuation and
-// full-width forms are drawn from Zen Kaku Gothic rather than MiSans, whose kanji are
+// full-width forms are drawn from Zen Kaku Gothic rather than the main face, whose kanji are
 // the Chinese shapes. The main face then passes on those letters, Zen
 // answers them, and a copy of the main face at the end of the chain covers the
 // kanji Zen does not have. In any other language Zen passes on everything
@@ -348,16 +327,6 @@ static bool japanese_glyph_dsc(const lv_font_t *font, lv_font_glyph_dsc_t *dsc, 
 		return false;
 	}
 	return freetype_glyph_dsc(font, dsc, letter, letter_next);
-}
-
-static void raise_face(lv_font_t *face, int size, int per_mille) {
-	int pixels = (size * per_mille + 500) / 1000;
-	if (pixels <= 0) {
-		return;
-	}
-	freetype_glyph_dsc = face->get_glyph_dsc;
-	face->user_data = (void *)(intptr_t)pixels;
-	face->get_glyph_dsc = raised_glyph_dsc;
 }
 
 // One size as the interface draws it: the main face with the other scripts
@@ -406,9 +375,6 @@ static lv_font_t *open_chain(const ui_font_t *ui, int size) {
 			face = open_face(script->regular, size);
 		}
 		if (face) {
-			if (script->raise_per_mille) {
-				raise_face(face, size, script->raise_per_mille);
-			}
 			tail->fallback = face;
 			tail = face;
 			script->used = true;

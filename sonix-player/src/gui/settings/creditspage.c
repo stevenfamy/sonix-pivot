@@ -33,6 +33,8 @@ static const credit_t CREDITS[] = {
 	{"Selawik", NULL, "Microsoft", "github.com/microsoft/Selawik"},
 	{"Caveat", "credits_cassette_label", "The Caveat Project Authors", "github.com/googlefonts/caveat"},
 	{"Zen Kaku Gothic New", "日本語", "The Zen Project Authors", "github.com/googlefonts/zen-kakugothic"},
+	{"Noto Sans", "中文 ไทย العربية", "The Noto Project Authors", "github.com/notofonts"},
+	{"Literata", "books", "The Literata Project Authors", "github.com/googlefonts/literata"},
 	{"Pretendard", "한국어", "Kil Hyung-jin", NULL},
 
 	{.name = "credits_icons"},
