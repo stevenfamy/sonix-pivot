@@ -94,4 +94,7 @@ bool lastfm_play_counts(double length, double listened);
 // True while a request is on the wire, so the Wi-Fi is not parked under it.
 bool lastfm_network_wanted(void);
 
+// A file, or a folder with what is in it, is at `to` now (see pathmove.h).
+void lastfm_paths_moved(const char *from, const char *to);
+
 #endif /* LASTFM_H */

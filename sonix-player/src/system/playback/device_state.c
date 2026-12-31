@@ -11,6 +11,7 @@
 #include "src/system/device/system.h"
 #include "src/system/library/library.h"
 #include "src/system/library/metadata.h"
+#include "src/system/library/pathmove.h"
 #include "src/system/playback/audiobook.h"
 #include "src/system/playback/playhistory.h"
 #include "src/system/playback/mix.h"
@@ -1781,3 +1782,14 @@ int device_state_get_volume_percent(void) { return get_volume_percent(); }
 void device_state_change_volume_percent(int delta) { change_volume_percent(delta); }
 
 void device_state_refresh_battery(void) { sync_battery_from_sysfs(); }
+
+void device_state_paths_moved(const char *from, const char *to) {
+	path_moved(current_metadata_file, sizeof(current_metadata_file), from, to);
+	path_moved(remember.file, sizeof(remember.file), from, to);
+	path_moved(interrupted_file, sizeof(interrupted_file), from, to);
+	path_moved(started_file, sizeof(started_file), from, to);
+	library_album_followed(random_albums.value, sizeof(random_albums.value));
+	for (int i = 0; i < random_albums.depth; i++) {
+		library_album_followed(random_albums.history[i], sizeof(random_albums.history[i]));
+	}
+}

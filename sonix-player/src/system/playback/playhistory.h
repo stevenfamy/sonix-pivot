@@ -28,4 +28,7 @@ void playhistory_resumed(void);
 // next track starts does nothing.
 void playhistory_left(void);
 
+// A file, or a folder with what is in it, is at `to` now (see pathmove.h).
+void playhistory_paths_moved(const char *from, const char *to);
+
 #endif // PLAYHISTORY_H

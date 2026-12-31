@@ -228,4 +228,7 @@ void device_state_remember_note(void);
 void device_state_remember_flush(void);
 void device_state_remember_restored(const char *path, double position);
 
+// A file, or a folder with what is in it, is at `to` now (see pathmove.h).
+void device_state_paths_moved(const char *from, const char *to);
+
 #endif // DEVICE_STATE_H

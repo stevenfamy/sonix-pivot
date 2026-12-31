@@ -10,6 +10,7 @@
 
 #include "src/system/lastfm/lastfm.h"
 #include "src/system/library/library.h"
+#include "src/system/library/pathmove.h"
 
 // A longer step between two calls than this is the device having been asleep,
 // not listening.
@@ -115,5 +116,11 @@ void playcount_note_playback(const playcount_playback_t *now) {
 	note_playback(now);
 	if (play.pending_seconds >= 30 || play.pending_plays || !now->playing)
 		flush_locked();
+	pthread_mutex_unlock(&play_lock);
+}
+
+void playcount_paths_moved(const char *from, const char *to) {
+	pthread_mutex_lock(&play_lock);
+	path_moved(play.file, sizeof(play.file), from, to);
 	pthread_mutex_unlock(&play_lock);
 }

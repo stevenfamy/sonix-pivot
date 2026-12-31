@@ -5,6 +5,7 @@
 #include "src/system/core/lang.h"
 #include "src/system/decode/mp4.h"
 #include "src/system/library/id3chap.h"
+#include "src/system/library/pathmove.h"
 #include "src/system/library/vorbischap.h"
 
 #include <pthread.h>
@@ -294,6 +295,16 @@ void audiobook_track_changed(const char *filepath) {
 	load_chapters_locked(filepath);
 	printf("audiobook: %s (%d chapters, part %d of %d)\n", filepath, chapter_count, part_index + 1, part_count);
 
+	pthread_mutex_unlock(&lock);
+}
+
+void audiobook_paths_moved(const char *from, const char *to) {
+	pthread_mutex_lock(&lock);
+	path_moved(current_path, sizeof(current_path), from, to);
+	path_moved(current_book, sizeof(current_book), from, to);
+	for (int i = 0; i < part_count; i++) {
+		path_moved(parts[i].path, sizeof(parts[i].path), from, to);
+	}
 	pthread_mutex_unlock(&lock);
 }
 

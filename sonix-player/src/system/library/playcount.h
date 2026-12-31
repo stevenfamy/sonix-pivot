@@ -28,4 +28,7 @@ void playcount_note_playback(const playcount_playback_t *now);
 // Flush pending daily statistics before orderly shutdown or SD export.
 void playcount_flush(void);
 
+// A file, or a folder with what is in it, is at `to` now (see pathmove.h).
+void playcount_paths_moved(const char *from, const char *to);
+
 #endif // PLAYCOUNT_H

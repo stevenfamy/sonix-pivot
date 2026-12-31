@@ -309,4 +309,7 @@ static inline playback_mode_t playlist_mode_repeat_next(playback_mode_t mode) {
 	}
 }
 
+// A file, or a folder with what is in it, is at `to` now (see pathmove.h).
+void playlist_paths_moved(const char *from, const char *to);
+
 #endif // PLAYLIST_H

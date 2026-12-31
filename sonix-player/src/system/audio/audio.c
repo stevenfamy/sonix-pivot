@@ -12,6 +12,7 @@
 #include "src/system/audio/decimate.h"
 #include "src/system/audio/fade.h"
 #include "src/system/core/config.h"
+#include "src/system/library/pathmove.h"
 #include "src/system/device/power.h"
 #include "src/system/core/utils.h"
 
@@ -2633,8 +2634,7 @@ static bool retry_track_once(const char *filepath, const char *reason) {
 		return false;
 	}
 	write_fail_retry_used = true;
-	strncpy(current_filepath, filepath, sizeof(current_filepath) - 1);
-	current_filepath[sizeof(current_filepath) - 1] = '\0';
+	// current_filepath as it is: the file may have another name by now.
 	play_request = true;
 	play_request_ms = log_ms();
 	audio_command = AUDIO_CMD_PLAY;
@@ -4648,6 +4648,16 @@ bool audio_take_completion(void) {
 	track_completed = false;
 	pthread_mutex_unlock(&audio_mutex);
 	return completed;
+}
+
+void audio_paths_moved(const char *from, const char *to) {
+	pthread_mutex_lock(&audio_mutex);
+	path_moved(current_filepath, sizeof(current_filepath), from, to);
+	path_moved(restart_fresh_path, sizeof(restart_fresh_path), from, to);
+	pthread_mutex_unlock(&audio_mutex);
+	pthread_mutex_lock(&held_lock);
+	path_moved(cut_off_path, sizeof(cut_off_path), from, to);
+	pthread_mutex_unlock(&held_lock);
 }
 
 void audio_get_current_file(char *out, size_t out_size) {

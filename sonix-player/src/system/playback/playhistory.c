@@ -6,6 +6,7 @@
 
 #include "src/system/device/clock.h"
 #include "src/system/library/library.h"
+#include "src/system/library/pathmove.h"
 
 static pthread_mutex_t live_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct {
@@ -62,4 +63,10 @@ void playhistory_left(void) {
 	// file the entry under a day in 1970.
 	long long when = clock_is_set() ? (long long)time(NULL) : 0;
 	library_history_add(path, title, artist, when);
+}
+
+void playhistory_paths_moved(const char *from, const char *to) {
+	pthread_mutex_lock(&live_lock);
+	path_moved(live.path, sizeof(live.path), from, to);
+	pthread_mutex_unlock(&live_lock);
 }

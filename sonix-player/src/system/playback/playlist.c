@@ -4,6 +4,7 @@
 #include "src/system/library/cue.h"
 #include "src/system/library/folderorder.h"
 #include "src/system/library/library.h"
+#include "src/system/library/pathmove.h"
 
 #include "src/system/core/utils.h"
 
@@ -99,7 +100,10 @@ static const char *entry_path(size_t entry) {
 	}
 	if (entry >= ix_count) {
 		size_t appended = entry - ix_count;
-		return paths ? paths[appended] : NULL;
+		// While its folder is being moved, the file is where it went already.
+		static char now[512];
+		snprintf(now, sizeof(now), "%s", paths ? paths[appended] : "");
+		return library_followed(now, sizeof(now)) ? now : paths ? paths[appended] : NULL;
 	}
 
 	int oldest = 0;
@@ -1265,6 +1269,11 @@ static void refresh_stale_source(void) {
 			snprintf(playing, sizeof(playing), "%s", at);
 		}
 	}
+	// What was moved on the card goes by its new name in the list read again.
+	library_followed(playing, sizeof(playing));
+	if (spec.filter == LIBRARY_FILTER_ALBUM) {
+		library_album_followed(spec.value, sizeof(spec.value));
+	}
 
 	library_index_t *fresh = NULL;
 	if (spec.valid) {
@@ -1825,4 +1834,36 @@ bool playlist_next_folder(const char *root, const char *folder, char *out, size_
 
 	fprintf(stderr, "playlist: %d folders after '%s' and none of them holds a track\n", FOLDER_WALK_MAX, folder);
 	return false;
+}
+
+// ---------------------------------------------------------------------------
+// renamed and moved on the card (see pathmove.h)
+// ---------------------------------------------------------------------------
+
+void playlist_paths_moved(const char *from, const char *to) {
+	refresh_stale_source();
+	for (int i = 0; i < PATH_CACHE_SLOTS; i++) {
+		if (path_cache[i].valid) {
+			path_moved(path_cache[i].path, sizeof(path_cache[i].path), from, to);
+		}
+	}
+	for (size_t i = 0; paths && i < appended_count(); i++) {
+		char now[512];
+		if (snprintf(now, sizeof(now), "%s", paths[i]) < (int)sizeof(now) && path_moved(now, sizeof(now), from, to)) {
+			char *copy = strdup(now);
+			if (copy) {
+				free(paths[i]);
+				paths[i] = copy;
+			}
+		}
+	}
+	if (queue_mix.filter == LIBRARY_FILTER_NONE) {
+		path_moved(queue_mix.value, sizeof(queue_mix.value), from, to);
+	} else if (queue_mix.filter == LIBRARY_FILTER_ALBUM) {
+		library_album_followed(queue_mix.value, sizeof(queue_mix.value));
+	}
+	// Both, as what is written down beside the queue has gone along by itself.
+	library_album_followed(queue_album, sizeof(queue_album));
+	library_album_followed(persisted_album, sizeof(persisted_album));
+	revision++;
 }

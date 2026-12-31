@@ -272,4 +272,7 @@ bool audio_external_begin_yielding(int sample_rate, int channels, int bits, int 
 int audio_external_write(const void *frames, int count);
 void audio_external_end(void);
 
+// A file, or a folder with what is in it, is at `to` now (see pathmove.h).
+void audio_paths_moved(const char *from, const char *to);
+
 #endif // AUDIO_H

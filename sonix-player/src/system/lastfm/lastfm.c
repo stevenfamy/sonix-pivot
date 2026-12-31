@@ -16,6 +16,7 @@
 #include "src/system/core/md5.h"
 #include "src/system/device/system.h"
 #include "src/system/device/usb.h"
+#include "src/system/library/pathmove.h"
 #include "src/system/net/http.h"
 #include "src/system/net/wifi.h"
 #include "src/system/streaming/streamkeys.h"
@@ -1274,6 +1275,8 @@ static void start_play(const lastfm_playback_t *now, double t) {
 	memset(&play.track, 0, sizeof(play.track));
 	take_tags(now);
 }
+
+void lastfm_paths_moved(const char *from, const char *to) { path_moved(play.file, sizeof(play.file), from, to); }
 
 bool lastfm_play_counts(double length, double listened) {
 	if (length < SCROBBLE_MIN_LENGTH) {
