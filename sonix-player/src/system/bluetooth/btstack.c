@@ -70,6 +70,14 @@ static transport_t transports[MAX_TRANSPORTS];
 static int transport_count;
 static unsigned transport_serial;
 
+// Who the agent lets in: a new device only while pairing is open, a paired one
+// always. Kept here because the agent answers on the reader thread, which
+// cannot ask bluez for anything.
+#define MAX_PAIRED 32
+static char paired_addr[MAX_PAIRED][BT_ADDR_MAX];
+static int paired_count;
+static bool pairing_open;
+
 // What the remote player last said it was doing: "playing", "paused",
 // "stopped", or empty when nothing has said. Written both by the signal and by
 // the worker's own reading of the property.
@@ -452,6 +460,46 @@ static void note_change(void) {
 	}
 }
 
+static void paired_note(const char *address, bool paired) {
+	pthread_mutex_lock(&lock);
+	int at = 0;
+	while (at < paired_count && strcasecmp(paired_addr[at], address) != 0) {
+		at++;
+	}
+	if (paired && at == paired_count && paired_count < MAX_PAIRED) {
+		snprintf(paired_addr[paired_count++], BT_ADDR_MAX, "%s", address);
+	} else if (!paired && at < paired_count) {
+		memmove(paired_addr[at], paired_addr[at + 1], (size_t)(paired_count - at - 1) * BT_ADDR_MAX);
+		paired_count--;
+	}
+	pthread_mutex_unlock(&lock);
+}
+
+static bool may_pair(void) {
+	pthread_mutex_lock(&lock);
+	bool open = pairing_open;
+	pthread_mutex_unlock(&lock);
+	return open;
+}
+
+static bool may_connect(const char *device_path) {
+	char address[BT_ADDR_MAX];
+	bool known = address_from_path(device_path, address, sizeof(address));
+	pthread_mutex_lock(&lock);
+	bool allowed = pairing_open;
+	for (int i = 0; known && i < paired_count && !allowed; i++) {
+		allowed = strcasecmp(paired_addr[i], address) == 0;
+	}
+	pthread_mutex_unlock(&lock);
+	return allowed;
+}
+
+void btstack_set_pairing_open(bool open) {
+	pthread_mutex_lock(&lock);
+	pairing_open = open;
+	pthread_mutex_unlock(&lock);
+}
+
 static void on_signal(dbus_conn_t *c, const dbus_msg_t *m, void *user) {
 	(void)c;
 	(void)user;
@@ -561,6 +609,29 @@ static void on_signal(dbus_conn_t *c, const dbus_msg_t *m, void *user) {
 			}
 		}
 
+		// A phone that has just paired connects its services right after, before
+		// the worker has read the list again.
+		char address[BT_ADDR_MAX];
+		if (strcmp(iface, BLUEZ_DEVICE_IFACE) == 0 && address_from_path(m->path, address, sizeof(address))) {
+			dbus_array_iter_t props;
+			if (dbus_r_array_begin(&r, "{sv}", &props)) {
+				while (dbus_r_array_more(&r, &props)) {
+					char key[64], sig[16];
+					if (!dbus_r_string(&r, key, sizeof(key)) || !dbus_r_signature(&r, sig, sizeof(sig))) {
+						break;
+					}
+					bool paired;
+					if (strcmp(key, "Paired") == 0 && strcmp(sig, "b") == 0) {
+						if (dbus_r_bool(&r, &paired)) {
+							paired_note(address, paired);
+						}
+					} else if (!dbus_r_skip(&r, sig)) {
+						break;
+					}
+				}
+			}
+		}
+
 		// What the remote player is doing, which is the one honest answer to
 		// "should this key mean play or pause". bluez announces it the moment it
 		// changes, whichever end caused the change -- a tap here, the space bar
@@ -612,8 +683,9 @@ static void on_signal(dbus_conn_t *c, const dbus_msg_t *m, void *user) {
 // the bring-up stops that one: from here on the player answers for itself.
 //
 // With NoInputNoOutput the only calls that actually arrive are
-// RequestConfirmation (answered by accepting: the user has just tapped this
-// device on the screen, which IS the confirmation) and AuthorizeService. The
+// RequestConfirmation and RequestAuthorization (accepted while the user is
+// pairing or has a page open that is there for it, refused otherwise) and
+// AuthorizeService (accepted from every paired device as well). The
 // rest are implemented because an agent that does not reply leaves bluez
 // waiting for its whole timeout, and a pairing that hangs for thirty seconds is
 // indistinguishable from one that failed.
@@ -627,11 +699,19 @@ static void on_call(dbus_conn_t *c, const dbus_msg_t *m, void *user) {
 		return;
 	}
 
-	// Everything that is answered by simply agreeing. An empty reply is what
-	// bluez reads as "accepted".
-	if (strcmp(m->member, "Release") == 0 || strcmp(m->member, "Cancel") == 0 ||
-		strcmp(m->member, "RequestConfirmation") == 0 || strcmp(m->member, "RequestAuthorization") == 0 ||
-		strcmp(m->member, "DisplayPasskey") == 0 || strcmp(m->member, "DisplayPinCode") == 0) {
+	bool notice = strcmp(m->member, "Release") == 0 || strcmp(m->member, "Cancel") == 0;
+	bool pairing = strcmp(m->member, "RequestConfirmation") == 0 || strcmp(m->member, "RequestAuthorization") == 0 ||
+				   strcmp(m->member, "DisplayPasskey") == 0 || strcmp(m->member, "DisplayPinCode") == 0;
+
+	if (pairing && !may_pair()) {
+		fprintf(stderr, "btstack: agent %s -> refused (nobody is pairing here)\n", m->member);
+		dbus_error(c, m, "org.bluez.Error.Rejected", "not pairing");
+		return;
+	}
+
+	// Answered by simply agreeing. An empty reply is what bluez reads as
+	// "accepted".
+	if (notice || pairing) {
 		fprintf(stderr, "btstack: agent %s -> accepted\n", m->member);
 		dbus_reply_begin(c, m, "");
 		dbus_reply_send(c);
@@ -642,12 +722,17 @@ static void on_call(dbus_conn_t *c, const dbus_msg_t *m, void *user) {
 		// The UUID is logged rather than filtered. A pair of headphones asks to
 		// be allowed A2DP and AVRCP, and often one or two vendor services on
 		// top; refusing those has broken remote-control buttons on real
-		// hardware, and the user authorised this device by tapping it.
+		// hardware. What counts is the device: paired, or being paired now.
 		dbus_reader_t r;
 		dbus_reader_init(&r, m);
 		char path[OBJECT_PATH_MAX] = "", uuid[48] = "";
 		dbus_r_string(&r, path, sizeof(path));
 		dbus_r_string(&r, uuid, sizeof(uuid));
+		if (!may_connect(path)) {
+			fprintf(stderr, "btstack: agent refused %s on %s (not paired)\n", uuid, path);
+			dbus_error(c, m, "org.bluez.Error.Rejected", "not paired");
+			return;
+		}
 		fprintf(stderr, "btstack: agent authorising %s on %s\n", uuid, path);
 		dbus_reply_begin(c, m, "");
 		dbus_reply_send(c);
@@ -1031,6 +1116,7 @@ int btstack_devices(btstack_device_t *out, int max) {
 		if (!dev.address[0] && !address_from_path(path, dev.address, sizeof(dev.address))) {
 			continue;
 		}
+		paired_note(dev.address, dev.paired);
 		if (count < max) {
 			out[count++] = dev;
 		}

@@ -170,7 +170,8 @@ static bool register_profile(bool *already) {
 	dbus_w_dict_variant_begin(w, "Channel", "q");
 	dbus_w_u16(w, RFCOMM_CHANNEL);
 	// A paired phone is enough: nothing asks the user each time it connects.
-	dbus_w_dict_bool(w, "RequireAuthentication", false);
+	// Pairing itself is only taken while the user is at it (btstack.h).
+	dbus_w_dict_bool(w, "RequireAuthentication", true);
 	dbus_w_dict_bool(w, "RequireAuthorization", false);
 	dbus_w_array_end(w, &options);
 

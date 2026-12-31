@@ -73,6 +73,10 @@ bool btstack_wait_service(const char *name, int timeout_ms);
 // register with. Safe to call again -- an agent already registered stays.
 bool btstack_register_agent(void);
 
+// Whether the agent takes a new pairing. Off at the start. Paired devices are
+// let in either way. Any thread.
+void btstack_set_pairing_open(bool open);
+
 // True while the socket is live. Goes false when dbus-daemon exits, which is
 // the signal to open again.
 bool btstack_alive(void);

@@ -117,7 +117,7 @@ typedef enum {
 	JOB_CODECS,		  // re-read what the connected sink offers
 	JOB_LDAC_QUALITY, // restart bluealsa so it reads the new --ldac-quality
 	JOB_RECEIVER_PROFILE, // restart bluealsa with or without the A2DP sink
-	JOB_DISCOVERABLE, // arg_int: 1 visible to everyone, 0 not
+	JOB_DISCOVERABLE, // tell bluez who may see this device and pair with it
 	// The name the adapter answers with. Carried in g_local_name rather than in
 	// the job: a name is longer than `text` holds.
 	JOB_SET_NAME,
@@ -153,6 +153,7 @@ static bool g_enabled;
 static bool g_busy;
 static bool g_scanning;
 static bool g_discoverable; // what the Bluetooth list page asked for, last
+static bool g_pairing;		// the worker is pairing a device the user tapped
 static int g_seen_count;   // device objects bluez held at the last refresh
 static int g_hidden_count; // ...of which nameless and not audio gear
 static bt_state_t g_state = BT_STATE_OFF;
@@ -219,6 +220,29 @@ static bt_stream_t g_rx_stream;
 static unsigned g_rx_serial; // moves every time the worker reads the line above
 
 static void post_job(const job_t *job);
+
+// A new device may pair while the Bluetooth list or the receiver page is open,
+// or while one is being paired from here. The agent is told at once; bluez with
+// the job that follows (apply_visibility). Under `lock`.
+static void update_pairing_open(void) { btstack_set_pairing_open(g_discoverable || g_receiver_profile || g_pairing); }
+
+// Worker only.
+static void apply_visibility(void) {
+	pthread_mutex_lock(&lock);
+	bool visible = g_discoverable;
+	bool pairable = visible || g_receiver_profile || g_pairing;
+	pthread_mutex_unlock(&lock);
+	btstack_set_pairable(pairable);
+	btstack_set_discoverable(visible);
+}
+
+static void set_pairing(bool on) {
+	pthread_mutex_lock(&lock);
+	g_pairing = on;
+	update_pairing_open();
+	pthread_mutex_unlock(&lock);
+	apply_visibility();
+}
 
 // ---------------------------------------------------------------------------
 // small helpers
@@ -903,13 +927,13 @@ static const char *bluealsa_help(void) {
 		asked = true;
 		int fds[2];
 		if (pipe(fds) != 0) {
-			return false;
+			return help;
 		}
 		pid_t pid = fork();
 		if (pid < 0) {
 			close(fds[0]);
 			close(fds[1]);
-			return false;
+			return help;
 		}
 		if (pid == 0) {
 			dup2(fds[1], STDOUT_FILENO);
@@ -2216,6 +2240,9 @@ static bool bring_stack_up(void) {
 	if (!ensure_bluetoothd()) {
 		return false;
 	}
+	// The agent has to know who is paired before the radio lets anybody in.
+	btstack_device_t known[BT_MAX_DEVICES];
+	btstack_devices(known, BT_MAX_DEVICES);
 	btstack_register_agent();
 
 	if (ensure_bluealsa()) {
@@ -2235,22 +2262,18 @@ static bool bring_stack_up(void) {
 	}
 
 	btstack_set_powered(true);
-	// Pairable always; visible only while the Bluetooth list page is open, which
-	// the page asks for itself. A player permanently visible to every phone in
-	// the room is not what anyone asked for.
+	// Visible only while the Bluetooth list page is open, which the page asks for
+	// itself, and pairable there and on the receiver page. A player permanently
+	// visible to every phone in the room is not what anyone asked for.
 	//
 	// The timeout goes to 0 first. bluez counts 180 seconds from the moment
 	// Discoverable turns true and then turns it off again on its own, which from
 	// the other side looks like the player vanishing halfway through a search.
-	btstack_set_pairable(true);
 	btstack_set_discoverable_timeout(0);
 	// Whatever the page last asked for, and not a flat false: turning Bluetooth
 	// on from that page brings the stack up while the page is open, and a false
 	// here would leave it invisible on the one screen where it should not be.
-	pthread_mutex_lock(&lock);
-	bool visible = g_discoverable;
-	pthread_mutex_unlock(&lock);
-	btstack_set_discoverable(visible);
+	apply_visibility();
 
 	read_local_name();
 	pthread_mutex_lock(&lock);
@@ -3045,7 +3068,9 @@ static void *bluetooth_worker(void *arg) {
 				// Pairing and connecting are one step from the user's side: a
 				// device that has just been paired and does nothing is not what
 				// anyone meant by tapping their headphones.
+				set_pairing(true);
 				set_op(pair_and_connect(job.mac) ? BT_OP_OK : BT_OP_FAILED, name);
+				set_pairing(false);
 				refresh_devices();
 				break;
 
@@ -3088,6 +3113,7 @@ static void *bluetooth_worker(void *arg) {
 				break;
 
 			case JOB_RECEIVER_PROFILE: {
+				apply_visibility();
 				bool want = receiver_profile_wanted();
 				if (process_running("bluealsa") && bluealsa_has_sink() != want) {
 					restart_bluealsa(want ? "receiver open" : "receiver closed");
@@ -3099,7 +3125,7 @@ static void *bluetooth_worker(void *arg) {
 			}
 
 			case JOB_DISCOVERABLE:
-				btstack_set_discoverable(job.arg_int != 0);
+				apply_visibility();
 				break;
 
 			case JOB_SET_NAME: {
@@ -3634,6 +3660,7 @@ void bluetooth_set_receiver_profile(bool on) {
 	pthread_mutex_lock(&lock);
 	bool changed = g_receiver_profile != on;
 	g_receiver_profile = on;
+	update_pairing_open();
 	pthread_mutex_unlock(&lock);
 	if (changed) {
 		job_t job = {.type = JOB_RECEIVER_PROFILE};
@@ -3659,11 +3686,12 @@ void bluetooth_set_discoverable(bool on) {
 	pthread_mutex_lock(&lock);
 	bool enabled = g_enabled;
 	g_discoverable = on;
+	update_pairing_open();
 	pthread_mutex_unlock(&lock);
 	if (!enabled) {
 		return; // nothing to tell bluez; bring-up reads the flag
 	}
-	job_t job = {.type = JOB_DISCOVERABLE, .arg_int = on ? 1 : 0};
+	job_t job = {.type = JOB_DISCOVERABLE};
 	post_job(&job);
 }
 
