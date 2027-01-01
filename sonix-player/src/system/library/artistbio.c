@@ -13,7 +13,7 @@
 #include "src/system/net/http.h"
 
 #define BIO_DIR ".local/bios"
-#define BIO_FORMAT "sonix-bio 1"
+#define BIO_FORMAT "sonix-bio 2" // another number, and all that is kept is asked again
 #define BIO_KEEP_SECS (180L * 24 * 3600)
 #define BIO_NONE_SECS (30L * 24 * 3600) // one without a text
 #define BIO_TIMEOUT_SECS 15
@@ -62,9 +62,30 @@ static size_t tag_length(const char *p) {
 	return p[len] == '>' ? len + 1 : 0;
 }
 
+// Whether the text up to `end` is a whole sentence, maybe in quotes or brackets.
+static bool sentence_ends(const char *text, const char *end) {
+	static const char *const stops[] = {".", "!", "?", ":", "\u2026", "\u3002", "\uff01", "\uff1f"};
+	static const char *const closing[] = {"\"", "'", ")", "]", "\u201d", "\u2019", "\u00bb", "\u300d", "\u300f", "\uff09"};
+	for (size_t i = 0; i < sizeof(closing) / sizeof(closing[0]); i++) {
+		size_t len = strlen(closing[i]);
+		if ((size_t)(end - text) > len && memcmp(end - len, closing[i], len) == 0) {
+			end -= len;
+			i = (size_t)-1; // there may be another before it
+		}
+	}
+	for (size_t i = 0; i < sizeof(stops) / sizeof(stops[0]); i++) {
+		size_t len = strlen(stops[i]);
+		if ((size_t)(end - text) >= len && memcmp(end - len, stops[i], len) == 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
 // Plain text out of what should be that already: no tags, no entities, no
 // control characters, one space where there are several, and no more than one
-// line break, which `lines` allows. Cut short it ends in a whole character.
+// line break, which `lines` allows after a sentence: some articles have them in
+// the middle of one. Cut short it ends in a whole character.
 static void clean(char *text, bool lines) {
 	static const struct {
 		const char *entity, *is;
@@ -87,7 +108,7 @@ static void clean(char *text, bool lines) {
 			}
 		}
 		if ((unsigned char)c <= ' ' || c == 0x7F) {
-			if (c == '\n' && lines) {
+			if (c == '\n' && lines && sentence_ends(text, out)) {
 				gap = '\n';
 			} else if (!gap) {
 				gap = ' ';
@@ -101,6 +122,9 @@ static void clean(char *text, bool lines) {
 		*out++ = c;
 	}
 	*out = '\0';
+	if (lines && out - text > 3 && strcmp(out - 3, "...") == 0) {
+		memcpy(out - 3, "\u2026", 3); // one letter: a line may end between two dots
+	}
 	// The first byte of the last character, and how many it should have.
 	char *last = out;
 	while (last > text && ((unsigned char)*--last & 0xC0) == 0x80) {

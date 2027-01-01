@@ -157,6 +157,19 @@ int main(void) {
 	char cut[] = "ab\xE5\xAE", whole[] = "ab\xE5\xAE\x87", tag[] = "a < b > c <i>d</i> &lt;e&gt; <";
 	clean(cut, true), clean(whole, true), clean(tag, true);
 	assert(!strcmp(cut, "ab") && !strcmp(whole, "ab\xE5\xAE\x87") && !strcmp(tag, "a < b > c d <e> <"));
+	// A line break inside a sentence is none of a paragraph.
+	char lines[] = "They are\nan English\nBand (\"pop\").\nSecond!\n\u201cQuoted.\u201d\n\u6b4c\u624b\u3002\n\u5973\u6027";
+	clean(lines, true);
+	assert(!strcmp(lines, "They are an English Band (\"pop\").\nSecond!\n\u201cQuoted.\u201d\n\u6b4c\u624b\u3002\n\u5973\u6027"));
+	// The three dots of a text cut short stay together.
+	char dots[] = "In the US, 5 Seconds...", name[] = "Wait...";
+	clean(dots, true), clean(name, false);
+	assert(!strcmp(dots, "In the US, 5 Seconds\u2026") && !strcmp(name, "Wait..."));
+	// What was kept before namesakes were told apart properly is asked again.
+	kept_path(root, "Linkin Park", path, sizeof path);
+	FILE *before = fopen(path, "wb");
+	fputs("sonix-bio 1\nen\n\n\n\n\n\n\n0\n", before), fclose(before);
+	assert(!artistbio_kept(root, "Linkin Park", "en", &again, &fresh) && !fresh);
 	assert(!strcmp(artistbio_language("Čeština"), "cs") && !strcmp(artistbio_language("Klingon"), "en"));
 
 	// Who is told where this player comes from, and who is not.
