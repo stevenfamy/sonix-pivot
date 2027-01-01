@@ -65,6 +65,11 @@ static pthread_mutex_t settings_lock = PTHREAD_MUTEX_INITIALIZER;
 static void lock(void) { pthread_mutex_lock(&settings_lock); }
 static void unlock(void) { pthread_mutex_unlock(&settings_lock); }
 
+// Another output's settings are in and the pages still show the last one's: a
+// finger that is dragging there must not put its value into them. The four
+// setters a finger drives do nothing until eq_output_seen().
+static bool output_unseen;
+
 // Soundfield: on/off and the stereo width in hundredths (100 = untouched).
 // It sits outside `settings_version` on purpose -- it has no coefficients to
 // rebuild, the audio thread just reads the two numbers per buffer.
@@ -372,7 +377,9 @@ void eq_set_band_tenths(int band, int tenths) {
 		return;
 	}
 	lock();
-	band_set(band, tenths);
+	if (!output_unseen) {
+		band_set(band, tenths);
+	}
 	unlock();
 }
 
@@ -428,8 +435,10 @@ void mseb_set_value(int band, int value) {
 		return;
 	}
 	lock();
-	mseb_value[band] = clamp_int(value, -mseb_range, mseb_range);
-	settings_version++;
+	if (!output_unseen) {
+		mseb_value[band] = clamp_int(value, -mseb_range, mseb_range);
+		settings_version++;
+	}
 	unlock();
 }
 
@@ -703,12 +712,14 @@ void peq_set_band(int index, const peq_band_t *band) {
 	peq_band_t next = *band;
 	peq_clamp_band(&next);
 	lock();
-	peq_bands[index] = next;
+	if (!output_unseen) {
+		peq_bands[index] = next;
 
-	// Version bumped after the value: it is what the audio thread watches to
-	// know there is something new to read.
-	settings_version++;
-	peq_store_band(index);
+		// Version bumped after the value: it is what the audio thread watches to
+		// know there is something new to read.
+		settings_version++;
+		peq_store_band(index);
+	}
 	unlock();
 }
 
@@ -716,9 +727,11 @@ int peq_get_preamp(void) { return peq_preamp_tenths; }
 
 void peq_set_preamp(int tenths) {
 	lock();
-	peq_preamp_tenths = clamp_int(tenths, PEQ_PREAMP_MIN_TENTHS, PEQ_PREAMP_MAX_TENTHS);
-	settings_version++;
-	config_set_int("peq", "preamp", peq_preamp_tenths);
+	if (!output_unseen) {
+		peq_preamp_tenths = clamp_int(tenths, PEQ_PREAMP_MIN_TENTHS, PEQ_PREAMP_MAX_TENTHS);
+		settings_version++;
+		config_set_int("peq", "preamp", peq_preamp_tenths);
+	}
 	unlock();
 }
 
@@ -1662,14 +1675,21 @@ void eq_output_use(const char *pcm) {
 		snprintf(output_now, sizeof(output_now), "%s", id);
 		output_forgotten = false;
 	}
-	moved = moved && own;
+	moved = moved && own && output_cb;
+	output_unseen = output_unseen || moved;
 	unlock();
-	if (moved && output_cb) {
+	if (moved) {
 		output_cb();
 	}
 }
 
 void eq_output_set_cb(void (*changed)(void)) { output_cb = changed; }
+
+void eq_output_seen(void) {
+	lock();
+	output_unseen = false;
+	unlock();
+}
 
 bool eq_output_own(void) { return own; }
 

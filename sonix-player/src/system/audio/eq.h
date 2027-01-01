@@ -281,8 +281,11 @@ void eq_output_use(const char *pcm);
 // The output in use, "" before the first.
 void eq_output_now(char id[EQ_OUTPUT_ID_MAX]);
 
-// Called after the settings have changed hands, on whatever thread that was.
+// Called after the settings have changed hands, on whatever thread that was. From
+// then until eq_output_seen() the values of bands, MSEB and the pre-amplifier
+// cannot be set: what is on screen is the last output's. So it must be called.
 void eq_output_set_cb(void (*changed)(void));
+void eq_output_seen(void);
 
 // The settings of a Bluetooth device that is forgotten go. Saved.
 void eq_output_forget(const char *mac);

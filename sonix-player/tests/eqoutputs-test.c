@@ -91,7 +91,11 @@ static bool in_file(const char *what) {
 }
 
 static int changes;
-static void changed(void) { changes++; }
+static bool pages_slow;
+static void changed(void) {
+	changes++;
+	if (!pages_slow) eq_output_seen();
+}
 
 static void check_switching(void) {
 	fresh("");
@@ -408,6 +412,18 @@ static void check_threads(void) {
 	assert(eq_get_band_tenths(3) == 45 && mseb_get_value(3) == 17);
 	eq_output_use(USB);
 	assert(eq_get_band_tenths(3) == -30 && mseb_get_value(3) == -8);
+
+	// And one more move of it, before the page knows, is not the new output's.
+	pages_slow = true;
+	eq_output_use(JACK);
+	eq_state_t jack = now();
+	peq_band_t b = {true, 1, 500, 70, 200};
+	eq_set_band_tenths(3, -30), mseb_set_value(3, -8), peq_set_band(3, &b), peq_set_preamp(-77);
+	assert(same(now(), jack));
+	eq_output_seen();
+	eq_set_band_tenths(3, 20), mseb_set_value(3, 9), peq_set_band(3, &b), peq_set_preamp(-77);
+	assert(eq_get_band_tenths(3) == 20 && mseb_get_value(3) == 9 && peq_get_preamp() == -77 && peq_bands[3].freq == 500);
+	pages_slow = false;
 }
 
 int main(int argc, char **argv) {

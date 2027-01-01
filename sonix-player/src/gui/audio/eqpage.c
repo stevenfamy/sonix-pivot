@@ -448,16 +448,27 @@ static void output_changed_cb(void *unused) {
 			}
 		}
 	}
+	eq_output_seen();
 	lv_obj_send_event(page, LV_EVENT_REFRESH, NULL);
 }
 
 // On the playback thread, or on this one.
-static void output_changed(void) { gui_post(output_changed_cb, NULL); }
+static void output_changed(void) {
+	if (!gui_post(output_changed_cb, NULL)) {
+		eq_output_seen();
+	}
+}
 
 static void own_cb(lv_event_t *e) {
 	(void)e;
 	eq_output_set_own(lv_obj_has_state(eq.own_sw, LV_STATE_CHECKED));
+	// The line comes or goes at the top of the page; the switch stays under the finger.
+	lv_area_t before, after;
+	lv_obj_get_coords(eq.own_sw, &before);
 	eqpage_paint_outputs();
+	lv_obj_update_layout(eq.screen);
+	lv_obj_get_coords(eq.own_sw, &after);
+	lv_obj_scroll_by_bounded(lv_obj_get_parent(eq.board), 0, before.y1 - after.y1, LV_ANIM_OFF);
 }
 
 // ---------------------------------------------------------------------------
@@ -795,13 +806,13 @@ void eqpage_init(gui_config_t *cfg) {
 	}
 	note(container, "eq_width_note");
 
+	eq.headroom = note(container, NULL);
+	note(container, "eq_page_note");
+
 	settingsrow_toggle(container, "eq_own", &eq.own_sw, own_cb);
 	lv_obj_set_state(eq.own_sw, LV_STATE_CHECKED, eq_output_own());
 	note(container, "eq_own_note");
 	eq_output_set_cb(output_changed);
-
-	eq.headroom = note(container, NULL);
-	note(container, "eq_page_note");
 
 	eq.reset_btn = metrolist_button(eq.screen, cfg, 0, &icon_reset, reset_cb);
 	metrolist_button(eq.screen, cfg, 1, &icon_music_settings, presets_cb);
