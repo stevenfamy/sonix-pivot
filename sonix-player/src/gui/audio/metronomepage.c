@@ -368,8 +368,8 @@ static void beats_cb(lv_event_t *e) {
 // Moves the arm and the lit beat to where the sound is. Stopped, the arm
 // settles back to upright instead of stopping where it was.
 static void frame_cb(lv_timer_t *timer) {
-	(void)timer;
 	if (lv_screen_active() != metronomepage_screen) {
+		lv_timer_pause(timer); // left while the screen was dark; opening the page starts it again
 		return;
 	}
 	bool running = metronome_running();
@@ -551,4 +551,5 @@ void metronomepage_init(gui_config_t *cfg) {
 
 	frame_timer = lv_timer_create(frame_cb, FRAME_MS, NULL);
 	lv_timer_pause(frame_timer);
+	power_pause_in_standby(frame_timer); // the clicks have a thread of their own
 }
