@@ -1752,6 +1752,8 @@ static float mseb_auto_preamp_db(int rate) {
 }
 
 static void filters_rebuild(int rate) {
+	// Read first: a change that arrives from here on is for the next block.
+	const unsigned version = settings_version;
 	bool rate_changed = rate != built_rate;
 	double max_boost = 0;
 	int active = 0;
@@ -1833,7 +1835,7 @@ static void filters_rebuild(int rate) {
 		mseb_pregain = mseb_pregain_target;
 	}
 
-	built_version = settings_version;
+	built_version = version;
 	built_rate = rate;
 	fprintf(stderr, "eq: rebuilt (%d filters at %d Hz, mseb pregain %+.2f dB -> %.4f, geq/peq pregain -> %.3f)\n",
 			active, rate, (double)mseb_pregain_db, (double)mseb_pregain_target, (double)pregain_target);
