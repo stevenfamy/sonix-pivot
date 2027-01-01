@@ -733,7 +733,7 @@ static bool player_is_busy(bool playing, uint32_t input_idle) {
 		   sonixlink_is_connected() || // a phone driving the player, not a switch left on
 		   podcastcache_downloading_id() > 0 || podcastdl_busy() ||
 		   filetree_busy() || // the file manager, copying, moving or deleting
-		   fetchall_busy() || // all missing lyrics or photos being fetched
+		   fetchall_busy() || // all missing lyrics, photos or covers being fetched
 		   ota_busy(); // a firmware update being fetched
 }
 

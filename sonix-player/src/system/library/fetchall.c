@@ -11,6 +11,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "src/gui/nowplaying/albumcover.h"
 #include "src/gui/nowplaying/artistphoto.h"
 #include "src/gui/shell/gui.h"
 #include "src/system/audio/audio.h"
@@ -25,7 +26,6 @@
 #include "src/system/net/http.h"
 #include "src/system/net/wifi.h"
 
-#define NONE_FILE ".local/lyrics.none"
 #define NONE_SECS (30L * 24 * 3600)
 #define ASK_PAUSE_MS 1000  // LRCLIB asks for no more than about 45 questions a minute
 #define BUSY_PAUSE_MS 3000 // between tries at a busy MusicBrainz
@@ -40,14 +40,16 @@
 #define COLLECT_TRIES 5 // a scan changes the library when it starts and when it ends
 
 typedef struct {
-	char *path, *name, *artist; // a song's; an artist has only a name
+	char *path, *name, *artist; // a song's, or an album's with the path of a song; an artist has only a name
 } item_t;
+
+static const char *const KINDS[FETCHALL_KINDS] = {"lyrics", "photos", "covers"};
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 // Under the lock.
 static bool active, counting;
 static bool wanted[FETCHALL_KINDS];
-static fetchall_status_t status[FETCHALL_KINDS] = {{.missing = -1}, {.missing = -1}};
+static fetchall_status_t status[FETCHALL_KINDS] = {{.missing = -1}, {.missing = -1}, {.missing = -1}};
 static unsigned runs; // begun so far
 static void (*ended_cb)(void *kind);
 
@@ -74,13 +76,13 @@ static void set_state(fetchall_kind_t kind, fetchall_state_t state) {
 }
 
 // ---------------------------------------------------------------------------
-// the songs left alone
+// the songs and albums left alone
 // ---------------------------------------------------------------------------
 
 // By its tags as well, so that a song whose tags were put right is asked for
 // again. FNV-1a.
-static uint64_t song_key(const item_t *song) {
-	const char *const parts[] = {song->path, song->name, song->artist};
+static uint64_t item_key(const item_t *item) {
+	const char *const parts[] = {item->path, item->name, item->artist};
 	uint64_t hash = 14695981039346656037ULL;
 	for (int i = 0; i < 3; i++) {
 		const char *p = parts[i];
@@ -96,12 +98,16 @@ static int by_key(const void *a, const void *b) {
 	return x < y ? -1 : x > y;
 }
 
+static void none_path(fetchall_kind_t kind, char *out, size_t size) {
+	snprintf(out, size, "%s/.local/%s.none", storage_sd_root(), KINDS[kind]);
+}
+
 // Those noted within the month, sorted. The clock may have been set since, in
 // either direction.
-static uint64_t *none_read(int *count) {
+static uint64_t *none_read(fetchall_kind_t kind, int *count) {
 	*count = 0;
 	char path[320], line[80];
-	snprintf(path, sizeof(path), "%s/" NONE_FILE, storage_sd_root());
+	none_path(kind, path, sizeof(path));
 	FILE *f = fopen(path, "r");
 	if (!f) {
 		return NULL;
@@ -132,15 +138,15 @@ static uint64_t *none_read(int *count) {
 
 // ponytail: only ever added to, some thirty bytes a song a month; write it anew
 // without the old lines if it ever gets long.
-static void none_note(const item_t *song) {
+static void none_note(fetchall_kind_t kind, const item_t *item) {
 	char path[320];
-	snprintf(path, sizeof(path), "%s/" NONE_FILE, storage_sd_root());
+	none_path(kind, path, sizeof(path));
 	if (!usb_card_hold()) {
 		return;
 	}
 	FILE *f = fopen(path, "a");
 	if (f) {
-		fprintf(f, "%lld %016llx\n", (long long)time(NULL), (unsigned long long)song_key(song));
+		fprintf(f, "%lld %016llx\n", (long long)time(NULL), (unsigned long long)item_key(item));
 		fclose(f);
 	}
 	usb_card_release();
@@ -186,11 +192,16 @@ static bool first_track(const char *name, const char *path, const char *artist, 
 }
 
 static bool is_missing(fetchall_kind_t kind, const item_t *item, const uint64_t *none, int none_count) {
+	uint64_t key = item_key(item);
+	if (none && bsearch(&key, none, (size_t)none_count, sizeof(key), by_key)) {
+		return false;
+	}
 	if (kind == FETCHALL_LYRICS) {
 		char sheet[1024];
-		uint64_t key = song_key(item);
-		return cue_split_path(item->path, sheet, sizeof(sheet)) == 0 && !lyrics_beside(item->path, item->name) &&
-			   !(none && bsearch(&key, none, (size_t)none_count, sizeof(key), by_key));
+		return cue_split_path(item->path, sheet, sizeof(sheet)) == 0 && !lyrics_beside(item->path, item->name);
+	}
+	if (kind == FETCHALL_COVERS) {
+		return albumcover_missing(item->name, item->artist);
 	}
 	if (metadata_various_artists(item->name) || !artistphoto_missing(item->name, NULL)) {
 		return false;
@@ -210,6 +221,7 @@ static bool is_missing(fetchall_kind_t kind, const item_t *item, const uint64_t 
 static int collect_once(fetchall_kind_t kind, list_t *out, bool *stale) {
 	*stale = false;
 	library_list_t rows = kind == FETCHALL_LYRICS	 ? LIBRARY_LIST_TRACKS
+						  : kind == FETCHALL_COVERS	 ? LIBRARY_LIST_ALBUMS
 						  : metadata_track_artist() ? LIBRARY_LIST_ARTISTS
 													 : LIBRARY_LIST_ALBUM_ARTISTS;
 	library_index_t *index = library_index_open(rows, LIBRARY_FILTER_NONE, NULL, LIBRARY_ORDER_DEFAULT, false);
@@ -217,7 +229,7 @@ static int collect_once(fetchall_kind_t kind, list_t *out, bool *stale) {
 		return -1;
 	}
 	int none_count = 0, missing = 0, total = library_index_count(index);
-	uint64_t *none = kind == FETCHALL_LYRICS ? none_read(&none_count) : NULL;
+	uint64_t *none = kind == FETCHALL_PHOTOS ? NULL : none_read(kind, &none_count);
 	for (int at = 0; at < total && missing >= 0; at += WINDOW) {
 		item_t space[WINDOW] = {0};
 		list_t window = {.items = space};
@@ -303,7 +315,7 @@ static fetchall_result_t fetch_lyrics(const item_t *song) {
 	bool carries = own && own[0];
 	free(own);
 	if (carries) {
-		none_note(song);
+		none_note(FETCHALL_LYRICS, song);
 		return FETCHALL_IN_FILE;
 	}
 
@@ -336,17 +348,17 @@ static fetchall_result_t fetch_lyrics(const item_t *song) {
 		free(record.text);
 		return !saved ? FETCHALL_MISSED : record.synced ? FETCHALL_SAVED : FETCHALL_SAVED_PLAIN;
 	}
-	none_note(song);
+	none_note(FETCHALL_LYRICS, song);
 	return result == LRCLIB_INSTRUMENTAL ? FETCHALL_INSTRUMENTAL : FETCHALL_NOT_FOUND;
 }
 
-static bool wait_while_busy(void *unused) { return (void)unused, pause_ms(FETCHALL_PHOTOS, BUSY_PAUSE_MS); }
+static bool wait_while_busy(void *kind) { return pause_ms((fetchall_kind_t)(intptr_t)kind, BUSY_PAUSE_MS); }
 
 static fetchall_result_t fetch_photo(const item_t *artist) {
 	if (!pause_ms(FETCHALL_PHOTOS, ASK_PAUSE_MS)) {
 		return FETCHALL_MISSED;
 	}
-	switch (artistphoto_download(artist->name, wait_while_busy, NULL)) {
+	switch (artistphoto_download(artist->name, wait_while_busy, (void *)FETCHALL_PHOTOS)) {
 	case DEEZER_OK:
 		return FETCHALL_SAVED;
 	case DEEZER_NOT_FOUND:
@@ -356,6 +368,30 @@ static fetchall_result_t fetch_photo(const item_t *artist) {
 	default:
 		return FETCHALL_MISSED;
 	}
+}
+
+static fetchall_result_t fetch_cover(const item_t *album) {
+	if (!pause_ms(FETCHALL_COVERS, ASK_PAUSE_MS)) {
+		return FETCHALL_MISSED;
+	}
+	switch (albumcover_download(album->name, album->artist, wait_while_busy, (void *)FETCHALL_COVERS)) {
+	case ALBUMCOVER_SAVED:
+		return FETCHALL_SAVED;
+	case ALBUMCOVER_IN_SONGS:
+		none_note(FETCHALL_COVERS, album);
+		return FETCHALL_IN_FILE;
+	case ALBUMCOVER_NOT_FOUND:
+		none_note(FETCHALL_COVERS, album);
+		return FETCHALL_NOT_FOUND;
+	case ALBUMCOVER_NETWORK:
+		return SILENT;
+	default:
+		return FETCHALL_MISSED;
+	}
+}
+
+static fetchall_result_t fetch(fetchall_kind_t kind, const item_t *item) {
+	return kind == FETCHALL_LYRICS ? fetch_lyrics(item) : kind == FETCHALL_PHOTOS ? fetch_photo(item) : fetch_cover(item);
 }
 
 // ---------------------------------------------------------------------------
@@ -396,7 +432,7 @@ static void note_looking(fetchall_kind_t kind, const item_t *item) {
 	pthread_mutex_lock(&lock);
 	fetchall_status_t *s = &status[kind];
 	memmove(s->recent + 1, s->recent, sizeof(s->recent) - sizeof(s->recent[0]));
-	snprintf(s->recent[0].name, sizeof(s->recent[0].name), "%s", item->name);
+	library_album_title(item->name, s->recent[0].name, sizeof(s->recent[0].name)); // a name without a key stays as it is
 	s->recent[0].result = FETCHALL_LOOKING;
 	if (s->recent_count < FETCHALL_RECENT) {
 		s->recent_count++;
@@ -444,7 +480,7 @@ static fetchall_end_t run(fetchall_kind_t kind) {
 		struct timespec before, after;
 		clock_gettime(CLOCK_MONOTONIC, &before);
 		note_looking(kind, &list.items[i]);
-		fetchall_result_t result = kind == FETCHALL_LYRICS ? fetch_lyrics(&list.items[i]) : fetch_photo(&list.items[i]);
+		fetchall_result_t result = fetch(kind, &list.items[i]);
 		if (!still_wanted(kind) && (result == SILENT || result == FETCHALL_MISSED)) {
 			end = FETCHALL_STOPPED;
 			break;
@@ -489,12 +525,20 @@ static fetchall_end_t run(fetchall_kind_t kind) {
 	return end;
 }
 
+// The first that is wanted, FETCHALL_KINDS for none. Under the lock.
+static fetchall_kind_t next_kind(void) {
+	int kind = 0;
+	while (kind < FETCHALL_KINDS && !wanted[kind]) {
+		kind++;
+	}
+	return (fetchall_kind_t)kind;
+}
+
 static void *worker_main(void *unused) {
 	(void)unused;
 	thread_be_background("download all");
 	pthread_mutex_lock(&lock);
-	while (wanted[FETCHALL_LYRICS] || wanted[FETCHALL_PHOTOS]) {
-		fetchall_kind_t kind = wanted[FETCHALL_LYRICS] ? FETCHALL_LYRICS : FETCHALL_PHOTOS;
+	for (fetchall_kind_t kind; (kind = next_kind()) != FETCHALL_KINDS;) {
 		pthread_mutex_unlock(&lock);
 		fetchall_end_t end = run(kind);
 		pthread_mutex_lock(&lock);
@@ -506,7 +550,7 @@ static void *worker_main(void *unused) {
 		status[kind].end = end;
 		void (*tell)(void *) = end == FETCHALL_STOPPED ? NULL : ended_cb;
 		pthread_mutex_unlock(&lock);
-		fprintf(stderr, "fetchall: %s ended (%d)\n", kind == FETCHALL_LYRICS ? "lyrics" : "photos", (int)end);
+		fprintf(stderr, "fetchall: %s ended (%d)\n", KINDS[kind], (int)end);
 		if (tell) {
 			gui_post(tell, (void *)(intptr_t)kind);
 		}

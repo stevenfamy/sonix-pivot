@@ -5,8 +5,8 @@
 
 #include "lvgl/lvgl.h"
 
-// "Downloads", in More: the lyrics and the artist photos that are missing, all
-// fetched at once (fetchall.h). One word for each of the two.
+// "Downloads", in More: the lyrics, the artist photos and the album covers that are
+// missing, all fetched at once (fetchall.h). One word for each kind.
 
 extern lv_obj_t *downloadpage_screen;
 
