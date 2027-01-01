@@ -69,8 +69,10 @@ you too, you are welcome to it.
   Many of the icons are from [Lucide](https://lucide.dev).
 - **Game Boy**: [Gearboy](https://github.com/drhelius/Gearboy) by Ignacio Sánchez.
 - **What comes from the internet**: artist photos from
-  [Deezer](https://www.deezer.com) and [TheAudioDB](https://www.theaudiodb.com), artists'
-  other names from [MusicBrainz](https://musicbrainz.org), lyrics from
+  [Deezer](https://www.deezer.com) and [TheAudioDB](https://www.theaudiodb.com), album
+  covers from Deezer, artists' other names from [MusicBrainz](https://musicbrainz.org),
+  biographies from [Wikipedia](https://www.wikipedia.org) (CC BY-SA 4.0), found through
+  MusicBrainz and [Wikidata](https://www.wikidata.org), lyrics from
   [LRCLIB](https://lrclib.net), radio stations from
   [Radio Browser](https://www.radio-browser.info), podcasts from Apple Podcasts, and
   headphone corrections from [AutoEq](https://github.com/jaakkopasanen/AutoEq).
@@ -114,6 +116,8 @@ with Microsoft or HiBy.
   offline, from the tags alone.
 - **When the queue ends**, the player stops, goes on with the next album or folder, or
   goes on with similar songs, chosen as a mix is.
+- **Pick an album**, in more, shows four covers from the third of the library played
+  least recently. Tap one to play it, hold it to open it, or ask for **four others**.
 - **DJ blend** (off at first) lets one song run into the next while both play, with
   the beats lined up when their tempos are close, also when their sample rates
   differ. It uses more CPU and battery. The quick panel can have a button for it.
@@ -122,6 +126,8 @@ with Microsoft or HiBy.
   a flat keyboard whose keys leave no gaps between them.
 - **equaliser**: the presets are words across the top, with the one in use lit, also
   after a restart. The curve fills the width: drag a point, or tap it and use - and +.
+  With **own equaliser for each output** (a switch on that page, off at first), the
+  headphone jack, USB-C and each Bluetooth device keep their own equaliser, PEQ and MSEB.
 - **more** is a list of large words, with two words across the top: **apps**, and
   **streaming** for radio and podcasts. The arrows button beside the heading puts
   everything in order, there and on Home, or hides it.
@@ -169,8 +175,9 @@ with Microsoft or HiBy.
 - **Lyrics search** lists the lyrics with the song's length first, then the others;
   tap one to read it before applying it.
 - **downloads**, in more, fetches everything that is missing at once: the lyrics of
-  every song without any, from LRCLIB, and a photo of every artist without one, from
-  Deezer. One at a time, in the background, also while music plays and with the screen
+  every song without any, from LRCLIB, and a photo of every artist and the cover of
+  every album without one, from Deezer. A cover is saved as `cover.jpg` beside the
+  songs; folders with songs of several albums are left alone. One at a time, in the background, also while music plays and with the screen
   off. It waits when Wi-Fi drops, stops on a low battery, and starts again where it
   was. A song is asked about once, by its title, artist and length; one that is not
   found is left alone for a month, and so are the songs that carry their own words.
@@ -179,7 +186,20 @@ with Microsoft or HiBy.
   **all** are the words across the top. Tap one, or swipe left and right between
   them. Each is one page to scroll: the listening time, a chart (a square for
   every day in **year**), and your top artists, albums and tracks. Tap a section's
-  title for its top 50, or a row to open it.
+  title for its top 50, or a row to open it. The arrows beside the dates go to earlier
+  weeks, months and years, in the full lists too; the lit word comes back to now.
+- **An artist's page** has their photo behind the name and three words: **albums**,
+  **tracks** and **about**. About shows what is on the card, how often and when it was
+  last played, and a short biography from Wikipedia, in the player's language or in
+  English. It is looked up when About is opened, with Artist photos and Wi-Fi on, and
+  kept on the card. When several artists share a name and the albums do not tell which
+  one it is, none is shown.
+- **Battery**, in settings under power, shows the level, about how long it will last, a
+  chart since the last charge, and how much of that time was playing, screen on and
+  standby.
+- **The side buttons** can also mark the song as a favourite, start a mix, start or end
+  the sleep timer, or go to the next album, with a press or a double click, and with the
+  screen dark.
 - **settings** is one page with two words, **system** and **music**: tap one or
   swipe between them. Settings on Home opens *system*; the last word in Music and
   the player's menu open *music*. Every option page is drawn the same way: no
@@ -540,6 +560,7 @@ The device's buttons are on the keyboard:
 | `SONIX_LANG_DIR` | the language directory, instead of the resource tree |
 | `SONIX_LOG` | write the log to a file |
 | `SONIX_BATTERY_CAPACITY`, `SONIX_BATTERY_STATUS` | two files to fake a battery |
+| `SONIX_POWER_SUPPLY` | a folder laid out like `/sys/class/power_supply`, to fake the gauge and the charger |
 | `SONIX_NO_MOUNT`, `SONIX_NO_SYSSERVER` | leave the host's own system alone |
 | `SONIX_GBDB_DIR` | where the Game Boy ROM databases are read from |
 | `SONIX_AIRPODS_FAKE` | a pair of AirPods to show without any Bluetooth: model, three battery levels and the noise mode |
@@ -1045,7 +1066,7 @@ sonix-player/
 │   │   │   ├── input/               key mapping, keyboard layouts, Japanese kana and kanji input
 │   │   │   ├── lastfm/              scrobbling
 │   │   │   ├── library/             index, tag reading, cover art, playlists, audiobooks, lyrics and
-│   │   │   │                        LRCLIB, artist photos, downloading all that is missing, play counts
+│   │   │   │                        LRCLIB, artist photos and biographies, downloading all that is missing, play counts
 │   │   │   ├── net/                 HTTP, TLS, HLS, mDNS, transfer page
 │   │   │   ├── playback/            queue, mixes, play history, device state, audiobooks, sleep timers
 │   │   │   ├── remote/              AirPlay, DLNA, SonixLink

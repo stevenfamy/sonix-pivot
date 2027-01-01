@@ -22,7 +22,7 @@ This is everything Sonix Pivot can do today, on the **HiBy R1**.
 
 > Scan the library from Settings > Music. You choose which folders of the card are scanned.
 
-- **Home Stats** - Listening time, qualifying plays and charts by week, month, year or all time, plus top artists, albums and tracks. Swipe or tap between the periods. Play counts from before are kept; stats by date start with this firmware.
+- **Home Stats** - Listening time, qualifying plays and charts by week, month, year or all time, plus top artists, albums and tracks. Swipe or tap between the periods. Arrows beside the dates go back to earlier weeks, months and years. Play counts from before are kept; stats by date start with this firmware.
 - **Sections** - All tracks, Albums, Artists, Album artists, Genres, Years, Favourites, Most played, Playlists and Browse are the words across the top of Music: tap one or swipe. You can put them in order and hide the ones you don't use.
 - **Album view** - covers four across, or a list.
 - **Browse** - go through the folders of the card as they are.
@@ -35,7 +35,8 @@ This is everything Sonix Pivot can do today, on the **HiBy R1**.
 - **Join albums** - tracks of the same album in the same folder become one album, even if the artists are different. **Merge albums by name** does it across folders.
 - **Detect changes** - new tracks are added by themselves when the player starts, when the microSD goes back in, after USB or after Wi-Fi transfer. It can also pick up tracks you retagged. A song you renamed or moved outside the player, from a computer over USB or an app on the phone, keeps its favourites, play counts, history, pins and places in playlists, as long as it is the same file with the same tags and there is only one of it.
 - **Album page** - the artist and album in capitals over the cover, with the year, number of tracks and length beside it and round Play and Shuffle buttons, then the numbered tracks with their length and play count.
-- **Tapping an artist, a genre or a year** can open its albums instead of its tracks.
+- **Artist page** - their photo behind the name, and albums, tracks and about to swipe between. About shows what is on the card, how often and when it was last played, and a short biography from Wikipedia in the player's language or English. It is looked up only when About is opened, with Artist photos and Wi-Fi on, and kept on the card. When several artists share a name and the albums do not tell which, none is shown.
+- **Tapping a genre or a year** can open its albums instead of its tracks.
 - **Show artist** under the title in the lists you choose.
 - **Quality badge** and **play count** under the title, each one optional.
 - **Go to current track** - the lists open on what is playing.
@@ -44,6 +45,7 @@ This is everything Sonix Pivot can do today, on the **HiBy R1**.
 - **Selection** - long press a track, album or artist to select more, then add them all to the queue, to the favourites or to a playlist, or remove them from a playlist.
 - **Delete tracks** from the card, after asking (turn it on in the settings first).
 - **Playlists** - one of the words of the Music page, each with the covers of its first four albums. Create, rename, reorder and delete. An empty one says how to fill it. You can back them up to the card as `.m3u` files that other players can read, and import `.m3u` playlists back, even when some files were moved.
+- **Pick an album** - More > pick an album shows four albums you have not played for long, to play with a tap. "Four others" deals again, and it can stand on Home.
 - **Smart playlists** - playlists made of rules instead of songs, above your own. The rules read as a sentence: tap the coloured words to choose genres, artists, years, a word in the name of the folder, favourites, sound quality, when a song was last played or added, the order and the most songs, and see how many match. They are up to date every time you open one. Four come with the player: recently added, never played, not played lately and forgotten favourites. Change or delete them as you like. What was played is what this player has counted.
 
 ## Playback
@@ -85,6 +87,7 @@ This is everything Sonix Pivot can do today, on the **HiBy R1**.
 - **Parametric EQ (PEQ)** - 10 bands, each with its own frequency, gain, Q and shape (peak, low shelf, high shelf, low pass, high pass), plus a preamp. The graph shows the real curve. Tap a number to type it on a keypad.
   > PEQ presets are `.txt` files in the `PEQ` folder of the card, in the Equalizer APO format.
 - **AutoEq** - type the name of your headphones and the player downloads their correction over Wi-Fi.
+- **Own equaliser for each output** - with this switch on the equaliser page (off at first), the headphone jack, USB-C and each Bluetooth device (up to 16) keep their own EQ, PEQ and MSEB. A new output starts with what is set now, the pages say which output they are for, and forgetting a Bluetooth device forgets its settings.
 - **MSEB** - the same sound tuning as the stock HiBy player, with 10 sliders (Temperature, Extended bass, Bass texture, Note thickness, Vocals, Female overtones, Male vocal, Female vocal, Instruments, Air).
 - **Bit-perfect** - one switch that holds off ReplayGain, the EQ, PEQ and MSEB, the effects, the fade and the DJ blend, and puts them back as they were.
 - **Soundfield** - make the stereo image narrower (down to mono) or wider.
@@ -158,7 +161,7 @@ This is everything Sonix Pivot can do today, on the **HiBy R1**.
 - **File manager** - browse the card, create folders, rename, move, copy and delete. It never writes over a file. A song, album or folder that is renamed or moved here keeps its favourites, play counts, history, pins and places in playlists, and what plays goes on playing. Lyrics files and CUE sheets go along. Pictures and text files open right there.
 - **Metronome** - 30 to 250 BPM, up to 7 beats per bar, and tap tempo.
 - **Stopwatch** - with up to 99 laps.
-- **Downloads** - all the missing lyrics or artist photos in one go, in the background, while you listen or with the screen off.
+- **Downloads** - all the missing lyrics, artist photos or album covers in one go, in the background, while you listen or with the screen off. Deezer is asked for every album that has no picture, with the artist and the album title only, and the cover is saved as `cover.jpg` beside the songs. A file that is already there is never replaced, folders with songs of several albums are left alone, and what is not found is not looked up again for a month.
 - **Game Boy** (Gearboy) - plays Game Boy and Game Boy Color games, with their real names, save states, five palettes, shaders and color correction. What a game saves reaches the card by itself, the screen stays on while you play, and the power button pauses.
   > ROMs go in `Games/GB` and `Games/GBC`. The boot ROMs (optional) go in `Games/Bios`: `dmg_boot.bin` and `cgb_boot.bin`. Saves are in `Games/Saves`, a file for each ROM: `Games/GB/Zelda.gb` has `GB/Zelda.gb.sav`. A `Zelda.sav` put there is where a game without a save of its own starts from.
 
@@ -183,7 +186,7 @@ This is everything Sonix Pivot can do today, on the **HiBy R1**.
 
 ## Buttons and remotes
 
-- **Remap buttons** - give each media and volume button another action.
+- **Remap buttons** - give each media and volume button another action: playback, volume, or mark the song as a favourite, start a mix from it, start or end the sleep timer, go to the next album. They work with the screen dark as well.
 - **Double click** - two quick presses of a button do the action you choose.
 - **In-line remote** - on wired headphones: one click play/pause, two clicks next, three clicks previous. USB-C headphones with buttons work too.
 - **Lock the buttons** with the screen off: volume down + power. The power button and the remote always work.
@@ -203,6 +206,7 @@ This is everything Sonix Pivot can do today, on the **HiBy R1**.
 
 ## Power and battery
 
+- **Battery page** - Settings > Power > Battery shows the level, about how long it will last, a chart since the last charge (up to 48 hours), and how much of that time was playing, screen on and standby.
 - **Standby** after the time you choose, and **auto power-off** when nothing is playing.
 - **Battery screen when off** - plug in the charger with the player off and you see the battery level. Press the power button to see it again, hold it to start the player.
 - **Charge limit** - stop charging at about 80% to make the battery last longer. You can also limit the charging current to 500 mA.
