@@ -20,8 +20,11 @@
 //   arabic.ttf    Noto Sans Arabic, raised to end where the line does
 //   japanese.otf  Zen Kaku Gothic New, for kana, kanji and CJK punctuation when the
 //                 interface is in Japanese
+//   light-*       Noto Sans SC Light (common characters), Noto Sans Light and Noto
+//                 Sans Thai Light, for what Selawik Light lacks; the faces above
+//                 answer for the rest
 //
-// The last four each have a -bold file for the bold sizes, optional like
+// Korean, Thai, Arabic and Japanese each have a -bold file for the bold sizes, optional like
 // bold.otf. fonts_init() opens them once and builds one fallback chain per
 // size: default answers first, Korean, Thai and Arabic fill in what it lacks.
 // In Japanese, Zen Kaku Gothic answers the CJK letters ahead of default (see fonts.c).

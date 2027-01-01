@@ -271,6 +271,9 @@ with Microsoft or HiBy.
   MP4 freeform tags, the firmware partition size check, OTA and storage
   checks while the card is shared with a computer, the Vancouver time zone,
   better shuffle (xorshift64*), and a Dutch typo.
+- **Light letters in every script**: Chinese, Cyrillic, Greek, Vietnamese and Thai
+  are as thin as the Selawik Light beside them. Rare Chinese characters (outside
+  GB 2312 and the first levels of Big5 and JIS), Korean and Arabic have the normal weight.
 - **Free fonts only**: Selawik, Noto Sans and Literata in place of MiSans and
   Bookerly. Who owns Bookerly can put its four `.ttf` files in `.local/fonts` on the
   card, and books are set in it.
@@ -619,7 +622,7 @@ assets/R1/
 │           │   ├── system-info.json     required: names the player, and the packer writes to it
 │           │   └── GB*-Database.dat     the Game Boy ROM databases
 │           ├── fonts/               default.otf and bold.otf, then japanese, korean, thai and arabic, each with a -bold;
-│           │                        ebook/ holds Literata for the EPUB reader. Made by tools/fonts.py
+│           │                        light-* for what Selawik Light lacks; ebook/ holds Literata for the EPUB reader. Made by tools/fonts.py
 │           └── gui/                 some of the .png assets the UI loads at runtime (the remap pictures,
 │                                    the donation QR codes) - the rest are inside the binary.
 └── module_driver/                   the open-source modules and the changed load scripts
@@ -825,7 +828,7 @@ only the swapped files and `S50sys_server` may differ, and only files from that 
 128 KiB blocks) and holds 88 MB unpacked; the stock kernel 3,731,520 bytes.
 The first Sonix Pivot image: rootfs 43,286,528 bytes (3.9 MB under the
 limit), kernel `kernel/xImage-R1` 2,940,992 bytes, `r1.upt` 46,647,296 bytes.
-The CJK and default fonts are most of the overlay (28 MB of fonts); Selawik,
+The CJK and default fonts are most of the overlay (31 MB of fonts, of which the light ones are 2.8 MB, 2.5 MB packed); Selawik,
 the Metro font, is 44 KB.
 
 **Expected warnings.** "no streaming-keys.bin": Podcast Index and
@@ -988,7 +991,7 @@ sonix-player/
 ├── sonix-player/                    
 │   ├── assets/                      
 │   │   ├── gui/                     some of the .png assets the UI loads at runtime - the rest are inside the binary.
-│   │   ├── fonts/                   the faces: default, bold, Japanese, Korean (Hangul from Pretendard, OFL), Thai, Arabic
+│   │   ├── fonts/                   the faces: default, bold, Japanese, Korean (Hangul from Pretendard, OFL), Thai, Arabic, light-*
 │   │   └── icons/                   177 SVGs and PNGs, baked into src/gui/shell/icons.c
 │   │   
 │   │

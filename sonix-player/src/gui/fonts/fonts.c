@@ -45,6 +45,10 @@ static const char *const FONT_DEFAULT_FILES[] = FACE_FILES("default");
 static const char *const FONT_BOLD_FILES[] = FACE_FILES("bold");
 static const char *const CASSETTE_FONT_FILES[] = FACE_FILES("caveat");
 static const char *const METRO_FONT_FILES[] = FACE_FILES("selawik-light");
+// What Selawik Light lacks, as thin as it is.
+static const char *const LIGHT_LETTERS_FILES[] = FACE_FILES("light-letters");
+static const char *const LIGHT_CJK_FILES[] = FACE_FILES("light-cjk");
+static const char *const LIGHT_THAI_FILES[] = FACE_FILES("light-thai");
 static const char *const METRO_REGULAR_FILES[] = FACE_FILES("selawik-regular");
 static const char *const METRO_BOLD_FILES[] = FACE_FILES("selawik-bold");
 
@@ -163,12 +167,19 @@ static bool set_built[2];
 static const char *regular_file;
 static const char *bold_file;
 
+// LVGL's FreeType lookup, which every face starts with.
+static bool (*freetype_glyph_dsc)(const lv_font_t *, lv_font_glyph_dsc_t *, uint32_t, uint32_t);
+
 static lv_font_t *open_face(const char *path, int size) {
 	if (access(path, R_OK) != 0) {
 		return NULL;
 	}
-	return lv_freetype_font_create(path, LV_FREETYPE_FONT_RENDER_MODE_BITMAP, (uint32_t)size,
-								   LV_FREETYPE_FONT_STYLE_NORMAL);
+	lv_font_t *font = lv_freetype_font_create(path, LV_FREETYPE_FONT_RENDER_MODE_BITMAP, (uint32_t)size,
+											  LV_FREETYPE_FONT_STYLE_NORMAL);
+	if (font) {
+		freetype_glyph_dsc = font->get_glyph_dsc;
+	}
+	return font;
 }
 
 const lv_font_t *fonts_cassette_label(bool title) {
@@ -192,52 +203,8 @@ const lv_font_t *fonts_cassette_label(bool title) {
 				   (artist_face ? artist_face : &font_ui_24);
 }
 
-static lv_font_t *metro_title_face, *metro_fit_face, *metro_row_face, *metro_subtitle_face;
-
-static void open_metro_faces(void) {
-	static bool tried;
-	if (tried) {
-		return;
-	}
-	tried = true;
-	const char *file = first_present(METRO_FONT_FILES);
-	if (file) {
-		metro_title_face = open_face(file, 80);
-		metro_fit_face = open_face(file, 60);
-		metro_row_face = open_face(file, 32);
-		metro_subtitle_face = open_face(file, 18);
-		// Selawik is a small Latin face: anything it lacks comes from the
-		// interface's own chain.
-		if (metro_title_face) {
-			metro_title_face->fallback = &font_ui_72;
-		}
-		if (metro_fit_face) {
-			metro_fit_face->fallback = &font_ui_48;
-		}
-		if (metro_row_face) {
-			metro_row_face->fallback = &font_ui_28;
-		}
-		if (metro_subtitle_face) {
-			metro_subtitle_face->fallback = &font_ui_18;
-		}
-	}
-}
-
-const lv_font_t *fonts_metro(bool title) {
-	open_metro_faces();
-	if (title) {
-		return metro_title_face ? metro_title_face : &font_ui_72;
-	}
-	return metro_subtitle_face ? metro_subtitle_face : &font_ui_18;
-}
-
-const lv_font_t *fonts_metro_fit(void) {
-	open_metro_faces();
-	return metro_fit_face ? metro_fit_face : &font_ui_48;
-}
-
-// The now-playing page has weights of its own, opened by the first page that
-// needs them.
+// The Metro faces, each opened by the first page that needs it. Selawik is a small
+// Latin face: anything it lacks comes from the interface's own chain.
 static const lv_font_t *metro_face(lv_font_t **face, const char *const *files, int size, lv_font_t *fallback) {
 	if (!*face) {
 		const char *file = first_present(files);
@@ -248,6 +215,49 @@ static const lv_font_t *metro_face(lv_font_t **face, const char *const *files, i
 		(*face)->fallback = fallback;
 	}
 	return *face;
+}
+
+static bool main_glyph_dsc(const lv_font_t *font, lv_font_glyph_dsc_t *dsc, uint32_t letter, uint32_t letter_next);
+
+// Selawik Light with light faces between it and the chain, which is as heavy as
+// text of its own size wants: the other letters as large as Selawik's, Chinese and
+// Thai in the chain's size.
+static const lv_font_t *light_face(lv_font_t **face, int size, lv_font_t *fallback, int fallback_size) {
+	if (*face || metro_face(face, METRO_FONT_FILES, size, fallback) == fallback) {
+		return *face ? *face : fallback;
+	}
+	const struct {
+		const char *const *files;
+		int size;
+		bool (*lookup)(const lv_font_t *, lv_font_glyph_dsc_t *, uint32_t, uint32_t);
+	} behind[] = {
+		{LIGHT_LETTERS_FILES, size, NULL},
+		{LIGHT_CJK_FILES, fallback_size, main_glyph_dsc}, // in Japanese they are Zen's, further on
+		{LIGHT_THAI_FILES, fallback_size, NULL},
+	};
+	lv_font_t *tail = *face;
+	for (size_t i = 0; i < sizeof(behind) / sizeof(behind[0]); i++) {
+		lv_font_t *light = NULL;
+		metro_face(&light, behind[i].files, behind[i].size, fallback);
+		if (light) {
+			if (behind[i].lookup) {
+				light->get_glyph_dsc = behind[i].lookup;
+			}
+			tail->fallback = light;
+			tail = light;
+		}
+	}
+	return *face;
+}
+
+const lv_font_t *fonts_metro(bool title) {
+	static lv_font_t *word, *subtitle;
+	return title ? light_face(&word, 80, &font_ui_72, 72) : light_face(&subtitle, 18, &font_ui_18, 18);
+}
+
+const lv_font_t *fonts_metro_fit(void) {
+	static lv_font_t *face;
+	return light_face(&face, 60, &font_ui_48, 48);
 }
 
 const lv_font_t *fonts_metro_name(bool artist) {
@@ -277,26 +287,23 @@ const lv_font_t *fonts_metro_clock(void) {
 
 const lv_font_t *fonts_metro_heading(void) {
 	static lv_font_t *face;
-	return metro_face(&face, METRO_FONT_FILES, 130, &font_ui_72);
+	return light_face(&face, 130, &font_ui_72, 72);
 }
 
 const lv_font_t *fonts_metro_heading_least(void) {
 	static lv_font_t *face;
-	return metro_face(&face, METRO_FONT_FILES, 48, &font_ui_32);
+	return light_face(&face, 48, &font_ui_32, 32);
 }
 
 const lv_font_t *fonts_metro_row(void) {
-	open_metro_faces();
-	return metro_row_face ? metro_row_face : &font_ui_28;
+	static lv_font_t *face;
+	return light_face(&face, 32, &font_ui_28, 28);
 }
 
 const lv_font_t *fonts_metro_row_bold(void) {
 	static lv_font_t *face;
 	return metro_face(&face, METRO_BOLD_FILES, 32, &font_ui_32);
 }
-
-// LVGL's FreeType lookup, which every face starts with.
-static bool (*freetype_glyph_dsc)(const lv_font_t *, lv_font_glyph_dsc_t *, uint32_t, uint32_t);
 
 // With the interface in Japanese, kana, kanji and the CJK punctuation and
 // full-width forms are drawn from Zen Kaku Gothic rather than the main face, whose kanji are
@@ -347,7 +354,6 @@ static lv_font_t *open_chain(const ui_font_t *ui, int size) {
 		return NULL;
 	}
 
-	freetype_glyph_dsc = head->get_glyph_dsc;
 	lv_font_t *tail = head;
 
 	lv_font_t *zen = NULL;
@@ -413,7 +419,7 @@ static bool build_set(bool large) {
 		lv_font_t *head = NULL;
 		if (ui->font == &font_ui_24_light) {
 			// The Metro face, which leaves what it lacks to the size beside it.
-			metro_face(&head, METRO_FONT_FILES, size, &font_ui_24);
+			light_face(&head, size, &font_ui_24, size);
 		}
 		if (!head) {
 			head = open_chain(ui, size);

@@ -3,7 +3,7 @@ Copyright 2022 The Noto Project Authors (https://github.com/notofonts/thai)
 Copyright 2022 The Noto Project Authors (https://github.com/notofonts/arabic)
 Copyright 2014-2021 Adobe (http://www.adobe.com/), Noto Sans SC
 
-default.otf, bold.otf and arabic*.ttf are modified versions, made by sonix-player/tools/fonts.py;
+default.otf, bold.otf, arabic*.ttf and light-* are modified versions, made by sonix-player/tools/fonts.py;
 default.otf and bold.otf also hold the letters of Selawik, see selawik-OFL.txt.
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.

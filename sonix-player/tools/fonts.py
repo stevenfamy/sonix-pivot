@@ -3,12 +3,17 @@
 
     fonts.py IN SELAWIK OUT
 
-IN holds the official NotoSansSC (subset OTF), NotoSans, NotoSansArabic and
-Literata files (thai*.ttf is NotoSansThai as it comes), SELAWIK the folder with selawik-regular.ttf and -bold.ttf.
+IN holds the official NotoSansSC (subset OTF), NotoSans, NotoSansThai,
+NotoSansArabic and Literata files (thai.ttf and thai-bold.ttf are NotoSansThai as
+it comes), SELAWIK the folder with selawik-regular.ttf and -bold.ttf.
 
 default.otf / bold.otf   Selawik's letters, Noto Sans for the Latin, Greek and
                          Cyrillic Selawik lacks, Noto Sans SC for the rest
 arabic[-bold].ttf        Noto Sans Arabic, smaller and higher
+light-cjk.otf            Noto Sans SC Light with the common characters only
+light-letters.ttf        Noto Sans Light: the Latin, Greek and Cyrillic that
+                         Selawik Light lacks, as large as its letters
+light-thai.ttf           Noto Sans Thai Light, a little smaller
 Literata-*.ttf           with a line as high as the reader's pages are made for
 """
 import sys
@@ -27,6 +32,8 @@ ASCENT, DESCENT = 1044, -282
 SELAWIK, NOTO = 740 / 700, 0.97
 # The tails of Arabic end where the line does, or a label would cut their dots off.
 ARABIC, ARABIC_UP = 0.94, 114
+# As large as Selawik Light; and Thai with room in the line for a tone mark over an upper vowel.
+LIGHT, LIGHT_THAI = 0.92, 0.95
 OFL = "This Font Software is licensed under the SIL Open Font License, Version 1.1. " \
       "This license is available with a FAQ at: https://openfontlicense.org"
 
@@ -107,11 +114,9 @@ def interface(folder, selawik, style):
     return font
 
 
-def arabic(folder, style):
-    font = TTFont(f"{folder}/NotoSansArabic-{style}.ttf")
-    only(font, set(font.getBestCmap()))
+def rescale(font, scale, up=0):
     glyphs, table = font.getGlyphSet(), {}
-    move = Transform(ARABIC, 0, 0, ARABIC, 0, ARABIC_UP)
+    move = Transform(scale, 0, 0, scale, 0, up)
     for name in font.getGlyphOrder():
         pen = TTGlyphPen(None)
         outline(glyphs, name, pen, move)
@@ -119,17 +124,65 @@ def arabic(folder, style):
     for name, glyph in table.items():
         font["glyf"][name] = glyph
         glyph.recalcBounds(font["glyf"])
-        font["hmtx"][name] = (round(font["hmtx"][name][0] * ARABIC), getattr(glyph, "xMin", 0))
+        font["hmtx"][name] = (round(font["hmtx"][name][0] * scale), getattr(glyph, "xMin", 0))
     for hints in ("fpgm", "prep", "cvt ", "gasp"):
         if hints in font:
             del font[hints]
+
+
+def arabic(folder, style):
+    font = TTFont(f"{folder}/NotoSansArabic-{style}.ttf")
+    only(font, set(font.getBestCmap()))
+    rescale(font, ARABIC, ARABIC_UP)
     line_height(font, ASCENT, DESCENT)
     call(font, "Sonix Arabic", style, "Copyright 2022 The Noto Project Authors (https://github.com/notofonts/arabic). "
          "Modified for Sonix Pivot: rescaled, raised.")
     return font
 
 
+def common():
+    """The characters of everyday Chinese, simplified and traditional, and Japanese: what the
+    national standards put first, and what Cantonese is written with besides."""
+    def table(codec, rows, cells):
+        for row in rows:
+            for cell in cells:
+                try:
+                    yield ord(bytes((row, cell)).decode(codec))
+                except (UnicodeDecodeError, TypeError):
+                    pass
+    letters = set(table("gb2312", range(0xA1, 0xF8), range(0xA1, 0xFF)))
+    letters |= set(table("big5", range(0xA1, 0xC7), range(0x40, 0xFF)))
+    letters |= set(table("euc_jp", range(0xA1, 0xD0), range(0xA1, 0xFF)))
+    return letters | {ord(c) for c in "嘅咗喺嘢冇唔佢哋啲嗰嚟咁噉咩乜嘥攞揸瞓掟諗嬲孭冚曱甴嗌嚿啱嘞喎嗱囉噃咪掂搵揾睇畀俾攰嘔嗮晒嚇"}
+
+
+def light(folder, out):
+    font = TTFont(f"{folder}/NotoSansSC-Light.otf")
+    only(font, {c for c in common() & set(font.getBestCmap()) if c >= 0x2E80})
+    line_height(font, ASCENT, DESCENT)
+    call(font, "Sonix CJK", "Light", "(c) 2014-2021 Adobe. Modified for Sonix Pivot: common characters only.")
+    font.save(f"{out}/light-cjk.otf")
+
+    font = TTFont(f"{folder}/NotoSans-Light.ttf")
+    only(font, {c for c in font.getBestCmap() if 0xA0 <= c < 0x530 or 0x1E00 <= c < 0x2000})
+    rescale(font, LIGHT)
+    line_height(font, ASCENT, DESCENT)
+    call(font, "Sonix Letters", "Light", "Copyright 2022 The Noto Project Authors "
+         "(https://github.com/notofonts/latin-greek-cyrillic). Modified for Sonix Pivot: rescaled.")
+    font.save(f"{out}/light-letters.ttf")
+
+    font = TTFont(f"{folder}/NotoSansThai-Light.ttf")
+    ascent, descent = font["hhea"].ascent, font["hhea"].descent
+    only(font, set(font.getBestCmap()))
+    rescale(font, LIGHT_THAI)
+    line_height(font, round(ascent * LIGHT_THAI), round(descent * LIGHT_THAI))
+    call(font, "Sonix Thai", "Light", "Copyright 2022 The Noto Project Authors (https://github.com/notofonts/thai). "
+         "Modified for Sonix Pivot: rescaled.")
+    font.save(f"{out}/light-thai.ttf")
+
+
 def main(folder, selawik, out):
+    light(folder, out)
     for style, ours, end in (("Regular", "default", ""), ("Bold", "bold", "-bold")):
         interface(folder, selawik, style).save(f"{out}/{ours}.otf")
         arabic(folder, style).save(f"{out}/arabic{end}.ttf")
