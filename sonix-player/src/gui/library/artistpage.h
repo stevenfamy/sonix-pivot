@@ -17,9 +17,9 @@
 #define ARTISTPAGE_LOWER 40 // the name is below the buttons, not beside them
 
 // Puts the top on `screen`, over `list`, which holds the artist's albums or else
-// their tracks. `opened` when the list has just been opened, and not come back to.
+// their tracks. About stays open when the page is already there, as after a scan.
 void artistpage_show(lv_obj_t *screen, lv_obj_t *list, gui_config_t *cfg, const char *name, library_filter_t filter,
-					 bool albums, bool opened);
+					 bool albums);
 
 // Looks for the photo, and for the user's own from `track`, one of the artist's.
 // Once per artist: none is looked for again when the page is opened again.

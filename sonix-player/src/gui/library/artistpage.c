@@ -375,11 +375,11 @@ static void build(lv_obj_t *screen, gui_config_t *cfg) {
 }
 
 void artistpage_show(lv_obj_t *screen, lv_obj_t *list, gui_config_t *cfg, const char *name, library_filter_t filter,
-					 bool albums, bool opened) {
+					 bool albums) {
 	if (!head.strip) build(screen, cfg);
 	bool there = on_screen(screen) && lv_screen_active() == screen;
 	bool same = strcmp(name, artist) == 0 && filter == artist_filter;
-	if (artist_list && (opened || list != artist_list || !same)) about_show(false); // gives that list back
+	if (artist_list && (!there || list != artist_list || !same)) about_show(false); // gives that list back
 	if (lv_obj_get_parent(photo) != screen) {
 		lv_obj_set_parent(photo, screen);
 		lv_obj_set_parent(about, screen);
@@ -397,7 +397,7 @@ void artistpage_show(lv_obj_t *screen, lv_obj_t *list, gui_config_t *cfg, const 
 	}
 	pivothead_set_hidden(&head, false);
 	light(there);
-	if (on_about && !opened) about_load(); // come back to: it may have been played since
+	if (on_about) about_load(); // it may have been played since
 }
 
 void artistpage_hide(lv_obj_t *screen) {

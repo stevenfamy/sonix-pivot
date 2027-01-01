@@ -4467,7 +4467,7 @@ static void corner_place(panel_t *p) {
 // Puts the section names over the list, or the top of an artist's page, or takes
 // them away, and moves the list to fit. With them there the lit word is the
 // heading, or the artist's name is.
-static void pivot_place(panel_t *p, bool opened) {
+static void pivot_place(panel_t *p) {
 	// The section is the list of playlists (playlistpage.c), and not one of them.
 	bool want = !p->from_paths && p->filter == LIBRARY_FILTER_NONE && p->kind != LIBRARY_LIST_PLAYLIST &&
 				musicpivot_has(p->kind);
@@ -4483,7 +4483,7 @@ static void pivot_place(panel_t *p, bool opened) {
 		musicpivot_show(p->screen, p->cfg, p->kind);
 	} else if (artist) {
 		musicpivot_hide(p->screen);
-		artistpage_show(p->screen, p->list, p->cfg, p->filter_value, p->filter, p == &panel_artist_albums, opened);
+		artistpage_show(p->screen, p->list, p->cfg, p->filter_value, p->filter, p == &panel_artist_albums);
 	} else {
 		artistpage_hide(p->screen);
 		musicpivot_hide(p->screen);
@@ -4504,7 +4504,7 @@ static void artist_photo(panel_t *p) {
 // plain heading when it is no longer one: the theme was changed, or its tile was
 // hidden.
 static void pivot_refresh(panel_t *p) {
-	pivot_place(p, false);
+	pivot_place(p);
 	if (p->artist) {
 		artist_photo(p);
 	} else if (!p->pivot) {
@@ -5074,7 +5074,7 @@ static void medialist_open_list(const char *title, library_list_t kind, library_
 	snprintf(p->signature, sizeof(p->signature), "%s", signature);
 
 	lv_label_set_text(p->title_label, p->title);
-	pivot_place(p, true);
+	pivot_place(p);
 
 	// Which of the corner buttons this list has a use for.
 	//
@@ -5282,7 +5282,7 @@ void medialist_open_paths(const char *title, const char *const *paths, const cha
 	// No album head and no disc headings on a list handed in.
 	album_extras_clear(p);
 	lv_label_set_text(p->title_label, title ? title : "");
-	pivot_place(p, true);
+	pivot_place(p);
 	show_corner(p->search_btn, false);
 
 	// A list handed in as paths has an order of its own -- the one whoever
