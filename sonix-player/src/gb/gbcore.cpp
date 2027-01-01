@@ -6,20 +6,20 @@
 
 #include "gbcore.h"
 
-#include <fstream>
-#include <iterator>
 #include <new>
 #include <sstream>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <string>
+#include <sys/stat.h>
 
 #include "core/Cartridge.h"
 #include "core/GearboyCore.h"
 #include "core/Memory.h"
 #include "core/MemoryRule.h"
 #include "core/definitions.h"
+#include "core/memory_stream.h"
 
 // Gearboy expects the host program to define this: its Log_func() checks it to
 // decide whether to stay quiet. True here because the player has no console to
@@ -132,29 +132,62 @@ static MemoryRule *battery_rule(gb_core_t *wrap) {
 	return kept ? rule : NULL;
 }
 
+// A whole file, in a buffer to free(): NULL unless it is a regular one, not
+// empty, of `largest` bytes at the most, and read to its end. The size is asked
+// before anything is read or allocated: what lies on the card under the name of
+// a save can be anything.
+static uint8_t *read_file(const char *path, size_t largest, size_t *size) {
+	struct stat st;
+	if (stat(path, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0 || (uint64_t)st.st_size > largest) {
+		return NULL;
+	}
+	*size = (size_t)st.st_size;
+	uint8_t *data = static_cast<uint8_t *>(malloc(*size));
+	FILE *f = data ? fopen(path, "rb") : NULL;
+	bool ok = f && fread(data, 1, *size, f) == *size;
+	if (f) {
+		fclose(f);
+	}
+	if (!ok) {
+		free(data);
+		data = NULL;
+	}
+	return data;
+}
+
+// The most RAM a header can declare, and more than any clock saved after it.
+#define RAM_DECLARED_MAX 0x20000
+#define RAM_CLOCK_MAX 64
+
 // Read here rather than by GearboyCore::LoadRam(), for the size. A cartridge can
 // declare more RAM than its mapper has (Cartridge.cpp keeps to what is there),
 // and its .sav is then as large as declared, here in the past and in other
 // emulators: what the mapper has no room for is left out, and a clock after it
 // kept. The rules refuse a file of any other size than theirs.
-void gb_core_load_ram(gb_core_t *wrap, const char *path) {
+//
+// The largest save is as much RAM as a header can declare and a clock, or for
+// the MBC6, which keeps its flash as well, all that its rule has.
+bool gb_core_load_ram(gb_core_t *wrap, const char *path) {
 	MemoryRule *rule = battery_rule(wrap);
-	std::ifstream file(path, std::ios::in | std::ios::binary);
-	if (!rule || !file) {
-		return;
+	if (!rule) {
+		return false;
 	}
-	std::string bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+	size_t room = rule->GetRamSize(), size = 0;
+	uint8_t *data = read_file(path, MAX(room, (size_t)RAM_DECLARED_MAX) + RAM_CLOCK_MAX, &size);
+	if (!data) {
+		return false;
+	}
 
 	int header = wrap->core->GetCartridge()->GetRAMSize();
-	size_t declared = header == 0x04 ? 0x20000 : header == 0x05 ? 0x10000 : 0;
-	size_t room = rule->GetRamSize();
-	if (declared > room && bytes.size() >= declared) {
-		bytes.erase(room, declared - room);
+	size_t declared = header == 0x04 ? RAM_DECLARED_MAX : header == 0x05 ? 0x10000 : 0;
+	if (declared > room && size >= declared) {
+		memmove(data + room, data + declared, size - declared);
+		size -= declared - room;
 	}
-	if (!bytes.empty()) {
-		std::istringstream stream(bytes);
-		rule->LoadRam(stream, static_cast<s32>(bytes.size()));
-	}
+	memory_input_stream stream(reinterpret_cast<const char *>(data), size);
+	bool ok = rule->LoadRam(stream, static_cast<s32>(size));
+	free(data);
+	return ok;
 }
 
 // Into memory rather than through GearboyCore::SaveRam(), which empties the
@@ -217,39 +250,19 @@ uint8_t *gb_core_state_image(gb_core_t *wrap, size_t *size) {
 }
 
 // The same in reverse: the file is read in one go and handed to the core,
-// rather than letting it read a field at a time off the card.
+// rather than letting it read a field at a time off the card. Gearboy's own
+// states may carry a picture of the screen, for which there is room on top of
+// what this core saves.
+#define STATE_PICTURE_MAX 0x20000
+
 bool gb_core_load_state(gb_core_t *wrap, const char *path) {
-	if (!wrap || !wrap->core->GetCartridge()) {
+	size_t size = 0;
+	if (!wrap || !wrap->core->GetCartridge() || !wrap->core->SaveState(NULL, size, false)) {
 		return false;
 	}
-
-	FILE *f = fopen(path, "rb");
-	if (!f) {
-		return false;
-	}
-
-	fseek(f, 0, SEEK_END);
-	long size = ftell(f);
-	fseek(f, 0, SEEK_SET);
-	if (size <= 0) {
-		fclose(f);
-		return false;
-	}
-
-	u8 *buffer = new (std::nothrow) u8[(size_t)size];
-	if (!buffer) {
-		fclose(f);
-		return false;
-	}
-
-	bool ok = fread(buffer, 1, (size_t)size, f) == (size_t)size;
-	fclose(f);
-
-	if (ok) {
-		ok = wrap->core->LoadState(buffer, (size_t)size);
-	}
-
-	delete[] buffer;
+	uint8_t *data = read_file(path, size + STATE_PICTURE_MAX, &size);
+	bool ok = data && wrap->core->LoadState(data, size);
+	free(data);
 	return ok;
 }
 

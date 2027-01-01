@@ -81,11 +81,12 @@ bool gb_core_is_color(gb_core_t *core);
 // which one is a ROM's own.
 //
 // On a cartridge without a battery this does nothing, which is fine: the core
-// knows and needs no asking.
+// knows and needs no asking. False when nothing was loaded: that, no file, or
+// one that cannot be read or is not for this cartridge.
 //
 // This and everything below reads or writes the core's state: only on the
 // emulator thread, while no frame is running.
-void gb_core_load_ram(gb_core_t *core, const char *path);
+bool gb_core_load_ram(gb_core_t *core, const char *path);
 
 // What the `.sav` has to hold now, the cartridge's clock included, in a buffer
 // for the caller to free(). NULL on a cartridge without a battery, or without

@@ -387,6 +387,28 @@ static void look_at_ram(gb_core_t *core) {
 	}
 }
 
+// The game starts a save of its own in a moment. One that is there and would not
+// load, on a card that fails or from another program, is kept under the first
+// name that is free. Where that cannot be done the game saves nothing.
+static void keep_unloadable_save(void) {
+	if (access(sav_path, F_OK) != 0) {
+		return;
+	}
+	char aside[sizeof(sav_path) + 16];
+	for (int n = 1; n < 100; n++) {
+		snprintf(aside, sizeof(aside), "%s.bad%d", sav_path, n);
+		if (access(aside, F_OK) != 0) {
+			if (rename(sav_path, aside) == 0) {
+				fprintf(stderr, "gearboy: a save does not load; kept as %s\n", aside);
+				return;
+			}
+			break;
+		}
+	}
+	fprintf(stderr, "gearboy: %s does not load and cannot be kept aside; not saving\n", sav_path);
+	sav_path[0] = '\0';
+}
+
 static bool save_state(gb_core_t *core) {
 	size_t size = 0;
 	uint8_t *image = gb_core_state_image(core, &size);
@@ -571,7 +593,9 @@ static void *emu_worker(void *unused) {
 	// Cartridge RAM from the .sav in Games/Saves. On a cartridge without a
 	// battery this does nothing, and that is not an error.
 	find_save_paths();
-	gb_core_load_ram(core, path_to_read(sav_path, "sav", shared, sizeof(shared)));
+	if (!gb_core_load_ram(core, path_to_read(sav_path, "sav", shared, sizeof(shared)))) {
+		keep_unloadable_save();
+	}
 	on_card.data = gb_core_ram_image(core, &on_card.size);
 	ram_seen = gb_core_ram_sum(core);
 	unsaved = ram_dirty = false;

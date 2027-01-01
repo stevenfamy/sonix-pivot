@@ -50,6 +50,16 @@ long config_get_int(const char *section, const char *key, long otherwise) {
 	return otherwise;
 }
 
+// Every malloc() and new, through AddressSanitizer.
+static volatile unsigned long largest_allocation;
+void __sanitizer_malloc_hook(const volatile void *data, size_t size);
+void __sanitizer_malloc_hook(const volatile void *data, size_t size) {
+	(void)data;
+	if (size > largest_allocation) {
+		largest_allocation = size;
+	}
+}
+
 // --- the card ---
 
 static char root[256];
@@ -333,6 +343,44 @@ static void test_one_name(void) {
 	CHECK(file_size("Games/Saves/GBC/Zelda.gb.state1") == -1);
 }
 
+// A save the cartridge does not take is not written over by the next one.
+static void test_unreadable(void) {
+	put_rom("Games/GB/c.gb");
+	put("Games/Saves/GB/c.gb.sav", "not 8 KB", 8);
+	start("Games/GB/c.gb");
+	press(GB_KEY_A);
+	gearboy_stop();
+	CHECK(first_byte("Games/Saves/GB/c.gb.sav", RAM) == 0x42);
+	CHECK(first_byte("Games/Saves/GB/c.gb.sav.bad1", 8) == 'n');
+
+	// Nor one no cartridge can have, which is not even read: 3 GB, all hole.
+	unlink(at("Games/Saves/GB/c.gb.sav"));
+	put("Games/Saves/GB/c.gb.sav", "", 0);
+	CHECK(truncate(at("Games/Saves/GB/c.gb.sav"), 3000000000L) == 0);
+	put("Games/Saves/GB/c.gb.state1", "", 0);
+	CHECK(truncate(at("Games/Saves/GB/c.gb.state1"), 3000000000L) == 0);
+	unsigned long before = largest_allocation;
+	start("Games/GB/c.gb");
+	press(GB_KEY_B);
+	gearboy_set_paused(true);
+	CHECK(state(gearboy_request_loadstate) == -2);
+	gearboy_stop();
+	CHECK(before < 0x1000000 && largest_allocation < 0x1000000);
+	CHECK(first_byte("Games/Saves/GB/c.gb.sav", RAM) == 0x43);
+	CHECK(file_size("Games/Saves/GB/c.gb.sav.bad2") == 3000000000L);
+	CHECK(first_byte("Games/Saves/GB/c.gb.sav.bad1", 8) == 'n');
+
+	// A folder of that name.
+	put_rom("Games/GB/d.gb");
+	mkdir(at("Games/Saves/GB/d.gb.sav"), 0777);
+	start("Games/GB/d.gb");
+	press(GB_KEY_A);
+	gearboy_stop();
+	CHECK(first_byte("Games/Saves/GB/d.gb.sav", RAM) == 0x42);
+	struct stat st;
+	CHECK(stat(at("Games/Saves/GB/d.gb.sav.bad1"), &st) == 0 && S_ISDIR(st.st_mode));
+}
+
 // The old save is in the cartridge, not only beside it: with a save state taken
 // from it the byte is seen without the game writing anything.
 static void test_old_taken_over(void) {
@@ -383,6 +431,7 @@ int main(int argc, char **argv) {
 	test_state();
 	test_one_name();
 	test_old_taken_over();
+	test_unreadable();
 
 	printf(failures ? "gbsave: %d FAILED\n" : "gbsave: ok\n", failures);
 	return failures != 0;
