@@ -63,10 +63,7 @@ typedef struct gb_core gb_core_t;
 gb_core_t *gb_core_create(void);
 void gb_core_destroy(gb_core_t *core);
 
-// Loads a ROM from its file. A path rather than a buffer on purpose: this way
-// the core knows where the cartridge came from, and SaveRam()/LoadRam() write
-// the .sav next to the ROM by themselves, which is where anyone expects to find
-// it.
+// Loads a ROM from its file.
 //
 // `force_dmg` forces original Game Boy mode even for a colour cartridge.
 // Normally false: the cartridge header already says.
@@ -80,23 +77,15 @@ bool gb_core_is_color(gb_core_t *core);
 
 // The battery-backed RAM, that is, the game's saves.
 //
-// `dir` is the directory to put the file in; it is named after the ROM with the
-// extension changed to `.sav`. NULL means "next to the ROM", which is what
-// Gearboy does by itself; the player always passes <card>/Games/Saves, so the
-// ROM folders stay exactly as whoever copied them left them and the saves can
-// be carried off together.
+// `path` is the whole path of the file, ending in `.sav`; gbdb_save_path() says
+// which one is a ROM's own.
 //
 // On a cartridge without a battery they do nothing, which is fine: the core
 // knows and needs no asking.
-void gb_core_load_ram(gb_core_t *core, const char *dir);
-void gb_core_save_ram(gb_core_t *core, const char *dir);
+void gb_core_load_ram(gb_core_t *core, const char *path);
+void gb_core_save_ram(gb_core_t *core, const char *path);
 
-// Save states: the whole machine frozen, not just the cartridge battery. Same
-// `dir`, and the file is named after the ROM with extension `.state<index>`.
-//
-// One slot for now (index 1), because the menu offers one. The number is there
-// anyway: adding more is a line in the menu, not a change to the format of
-// files already written.
+// Save states: the whole machine frozen, not just the cartridge battery.
 //
 // Must be called on the emulator thread: they read and write the core state
 // while no frame is running.
@@ -105,8 +94,8 @@ void gb_core_save_ram(gb_core_t *core, const char *dir);
 // std::ofstream Gearboy would use: serialization is made of hundreds of small
 // writes, and hundreds of round trips to a microSD are noticeable. See
 // gbcore.cpp.
-bool gb_core_save_state(gb_core_t *core, const char *dir, int index);
-bool gb_core_load_state(gb_core_t *core, const char *dir, int index);
+bool gb_core_save_state(gb_core_t *core, const char *path);
+bool gb_core_load_state(gb_core_t *core, const char *path);
 
 // The state of all keys at once, as a mask of GB_KEY_*. The whole state rather
 // than individual events because the other side is a sheet of glass: fingers

@@ -20,8 +20,10 @@
 
 // Where what a game produces ends up: battery-backed RAM (.sav) and save
 // states (.state1). One directory for all of them, beside the ROMs rather than
-// inside their folders, so saves can be copied off in one go and the same
-// cartridge present in both GB and GBC does not collide on a file name.
+// inside their folders, so saves can be copied off in one go. In it a folder
+// for each ROM folder, and the whole file name of the ROM in the name of the
+// save: Zelda.gb and Zelda.gbc, in Games/GB or in Games/GBC, are four games
+// with four saves. See gbdb_save_path().
 #define DIR_SAVES "Games/Saves"
 
 #define CACHE_DIR ".local/gearboy-cache"
@@ -60,20 +62,6 @@ const char *gbdb_bios_dir(void) {
 	return path;
 }
 
-const char *gbdb_saves_dir(void) {
-	// Deliberately wider than a root path: the root may itself be as long as a
-	// full path, and "/Games/Saves" still has to fit after it.
-	static char path[GBROM_PATH_MAX + 32];
-	pthread_mutex_lock(&root_lock);
-	if (root_path[0]) {
-		snprintf(path, sizeof(path), "%s/%s", root_path, DIR_SAVES);
-	} else {
-		path[0] = '\0';
-	}
-	pthread_mutex_unlock(&root_lock);
-	return path;
-}
-
 static bool card_root(char *out, size_t size) {
 	pthread_mutex_lock(&root_lock);
 	bool have = root_path[0] != '\0';
@@ -82,6 +70,28 @@ static bool card_root(char *out, size_t size) {
 	}
 	pthread_mutex_unlock(&root_lock);
 	return have;
+}
+
+bool gbdb_save_path(const char *rom, const char *ext, bool shared, char *out, size_t size) {
+	char root[GBROM_PATH_MAX];
+	const char *file = strrchr(rom, '/');
+	if (!file || !card_root(root, sizeof(root))) {
+		return false;
+	}
+	const char *folder = file;
+	while (folder > rom && folder[-1] != '/') {
+		folder--;
+	}
+
+	int length;
+	if (shared) {
+		const char *dot = strrchr(file, '.');
+		length = snprintf(out, size, "%s/%s%.*s.%s", root, DIR_SAVES, (int)(dot ? dot - file : (int)strlen(file)), file,
+						  ext);
+	} else {
+		length = snprintf(out, size, "%s/%s/%s.%s", root, DIR_SAVES, folder, ext);
+	}
+	return length > 0 && (size_t)length < size;
 }
 
 // ---------------------------------------------------------------------------

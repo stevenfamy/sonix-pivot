@@ -9,7 +9,6 @@
 #include <new>
 #include <stdio.h>
 #include <string.h>
-#include <string>
 
 #include "core/Cartridge.h"
 #include "core/GearboyCore.h"
@@ -116,44 +115,18 @@ const char *gb_core_rom_name(gb_core_t *wrap) { return wrap ? wrap->name : ""; }
 
 bool gb_core_is_color(gb_core_t *wrap) { return wrap ? wrap->core->IsCGB() : false; }
 
-// Gearboy tells a directory from a full path with a boolean: with fullPath
-// false it appends the cartridge's file name to whatever it is given, which is
-// the behaviour wanted here. NULL falls back to its default, the file next to
-// the ROM.
-void gb_core_load_ram(gb_core_t *wrap, const char *dir) {
+// The last argument says that the path is the whole one. Gearboy still puts
+// "sav" in place of its extension, which changes nothing in a path ending so.
+void gb_core_load_ram(gb_core_t *wrap, const char *path) {
 	if (wrap) {
-		wrap->core->LoadRam(dir && dir[0] ? dir : NULL, false);
+		wrap->core->LoadRam(path, true);
 	}
 }
 
-void gb_core_save_ram(gb_core_t *wrap, const char *dir) {
+void gb_core_save_ram(gb_core_t *wrap, const char *path) {
 	if (wrap) {
-		wrap->core->SaveRam(dir && dir[0] ? dir : NULL, false);
+		wrap->core->SaveRam(path, true);
 	}
-}
-
-// The save-state path. Gearboy can build it itself, but only inside its own
-// writing functions; it is needed outside them here because the file is opened
-// by this code.
-static std::string state_path(GearboyCore *core, const char *dir, int index) {
-	std::string path;
-	if (dir && dir[0]) {
-		path = dir;
-		path += "/";
-		path += core->GetCartridge()->GetFileName();
-	} else {
-		path = core->GetCartridge()->GetFilePath();
-	}
-
-	std::string::size_type dot = path.rfind('.');
-	if (dot != std::string::npos) {
-		path.replace(dot + 1, path.length() - dot - 1, "state");
-	}
-
-	char suffix[16];
-	snprintf(suffix, sizeof(suffix), "%d", index);
-	path += suffix;
-	return path;
 }
 
 // The state is serialised through a memory buffer instead of the std::ofstream
@@ -172,7 +145,7 @@ static std::string state_path(GearboyCore *core, const char *dir, int index) {
 //
 // The last argument is the embedded thumbnail: false, since it is another 92 KB
 // per state and this menu does not show it.
-bool gb_core_save_state(gb_core_t *wrap, const char *dir, int index) {
+bool gb_core_save_state(gb_core_t *wrap, const char *path) {
 	if (!wrap || !wrap->core->GetCartridge()) {
 		return false;
 	}
@@ -189,8 +162,7 @@ bool gb_core_save_state(gb_core_t *wrap, const char *dir, int index) {
 
 	bool ok = wrap->core->SaveState(buffer, size, false);
 	if (ok) {
-		std::string path = state_path(wrap->core, dir, index);
-		FILE *f = fopen(path.c_str(), "wb");
+		FILE *f = fopen(path, "wb");
 		if (f) {
 			ok = fwrite(buffer, 1, size, f) == size;
 			// The close matters as much as the write: without checking it, a
@@ -210,13 +182,12 @@ bool gb_core_save_state(gb_core_t *wrap, const char *dir, int index) {
 
 // The same in reverse: the file is read in one go and handed to the core,
 // rather than letting it read a field at a time off the card.
-bool gb_core_load_state(gb_core_t *wrap, const char *dir, int index) {
+bool gb_core_load_state(gb_core_t *wrap, const char *path) {
 	if (!wrap || !wrap->core->GetCartridge()) {
 		return false;
 	}
 
-	std::string path = state_path(wrap->core, dir, index);
-	FILE *f = fopen(path.c_str(), "rb");
+	FILE *f = fopen(path, "rb");
 	if (!f) {
 		return false;
 	}

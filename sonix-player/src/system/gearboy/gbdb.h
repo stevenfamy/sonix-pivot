@@ -62,16 +62,23 @@ void gbdb_set_root(const char *sd_root);
 // Returns how many were found, or -1 when there is no root.
 int gbdb_scan(gbrom_t **out, bool (*progress)(int done, int total, void *user), void *user);
 
-// <card>/Games/Saves, where the games' battery-backed RAM and save states go.
-// Empty string when there is no card. The pointer is to a static buffer: use it
-// at once, do not keep it.
+// Where a ROM keeps what it saves, `ext` being "sav" for its battery-backed RAM
+// and "state1" for its save state: Games/GB/Zelda.gbc has
+// <card>/Games/Saves/GB/Zelda.gbc.sav, a file no other ROM has.
+//
+// `shared` asks for the older name, <card>/Games/Saves/Zelda.sav, which every
+// Zelda.gb and Zelda.gbc had in common. It is there to be read by a ROM with no
+// file of its own yet, and never written: what it holds may be another ROM's.
+//
+// False when there is no card, or the path does not fit.
 //
 // It lives here rather than in gearboy.c because it is part of the card's
 // layout, like Games/GB and Games/GBC, and this file owns that layout.
-const char *gbdb_saves_dir(void);
+bool gbdb_save_path(const char *rom, const char *ext, bool shared, char *out, size_t size);
 
 // <card>/Games/Bios, where the real boot ROMs (dmg_boot.bin and cgb_boot.bin)
-// live for the show-boot-rom option. Empty string without a card, as above.
+// live for the show-boot-rom option. Empty string without a card. The pointer is
+// to a static buffer: use it at once, do not keep it.
 const char *gbdb_bios_dir(void);
 
 // A file's CRC32, or 0 when it cannot be read.

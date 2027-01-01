@@ -33,6 +33,7 @@ void gearboy_refresh_video_settings(void) {}
 
 #else
 
+#include <errno.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -62,9 +63,8 @@ void gearboy_refresh_video_settings(void) {}
 // the running one and resuming finds the buffer neither empty nor full.
 #define PAUSE_FRAMES 738
 
-// The only savestate slot the menu offers. See gbcore.h for why the number
-// exists at all.
-#define STATE_SLOT 1
+// The extension of the only savestate slot the menu offers.
+#define STATE_EXT "state1"
 
 static pthread_t worker;
 static bool thread_live;
@@ -121,6 +121,11 @@ static volatile int state_result;
 
 static char rom_path[512];
 static char title[GEARBOY_TITLE_MAX];
+
+// Where this game's battery RAM and save state are written; empty without a
+// card. The emulator thread's own.
+static char sav_path[GBROM_PATH_MAX + 64];
+static char state_path[GBROM_PATH_MAX + 64];
 
 // ---------------------------------------------------------------------------
 // video settings
@@ -220,27 +225,38 @@ int gearboy_take_state_result(void) {
 	return r;
 }
 
-// The saves directory, created on first use. Returns an empty string, which
-// gbcore reads as "next to the ROM", when there is no card: without a card
-// there would be no ROM either, and an invented path is worse than none.
-static const char *saves_dir(void) {
-	static char path[512];
-	const char *dir = gbdb_saves_dir();
-	if (!dir || !dir[0]) {
-		return "";
-	}
-	snprintf(path, sizeof(path), "%s", dir);
+// ---------------------------------------------------------------------------
+// what a game saves
+// ---------------------------------------------------------------------------
 
-	// Two levels by hand instead of a recursive mkdir: there are only two, both
-	// known, and "Games" always exists already since the ROMs live in it.
-	char *last = strrchr(path, '/');
-	if (last) {
-		*last = '\0';
-		mkdir(path, 0777);
-		*last = '/';
+// The game's two paths, and the folders they are in. Games is there already,
+// since the ROM came out of it. Only when a game starts: with the card pulled
+// out later the same mkdir would make them on whatever lies under it.
+static void find_save_paths(void) {
+	if (!gbdb_save_path(rom_path, "sav", false, sav_path, sizeof(sav_path)) ||
+		!gbdb_save_path(rom_path, STATE_EXT, false, state_path, sizeof(state_path))) {
+		sav_path[0] = state_path[0] = '\0';
+		return;
 	}
-	mkdir(path, 0777);
-	return path;
+	char dir[sizeof(sav_path)];
+	snprintf(dir, sizeof(dir), "%s", sav_path);
+	*strrchr(dir, '/') = '\0';
+	char *folder = strrchr(dir, '/');
+	*folder = '\0';
+	mkdir(dir, 0777);
+	*folder = '/';
+	mkdir(dir, 0777);
+}
+
+// The file to read: the game's own, or while it has none the one ROMs of its
+// name used to share (gbdb_save_path). That one is only read, so each of them
+// starts from it and goes on in a file of its own. A file that is there and
+// does not open is not the same as none.
+static const char *path_to_read(const char *own, const char *ext, char *shared, size_t size) {
+	if (access(own, F_OK) != 0 && errno == ENOENT && gbdb_save_path(rom_path, ext, true, shared, size)) {
+		return shared;
+	}
+	return own;
 }
 
 // ---------------------------------------------------------------------------
@@ -350,9 +366,7 @@ static void publish_frame(void) {
 static void *emu_worker(void *unused) {
 	(void)unused;
 
-	// Declared before the two gotos to `done` so neither jumps over an
-	// initialisation.
-	const char *saves = "";
+	char shared[sizeof(sav_path)];
 
 	gb_core_t *core = gb_core_create();
 	if (!core) {
@@ -396,8 +410,8 @@ static void *emu_worker(void *unused) {
 
 	// Cartridge RAM from the .sav in Games/Saves. On a cartridge without a
 	// battery this does nothing, and that is not an error.
-	saves = saves_dir();
-	gb_core_load_ram(core, saves);
+	find_save_paths();
+	gb_core_load_ram(core, path_to_read(sav_path, "sav", shared, sizeof(shared)));
 
 	printf("gearboy: %s (%s) -- %s\n", title, gb_core_rom_name(core), gb_core_is_color(core) ? "colour" : "DMG");
 
@@ -429,11 +443,11 @@ static void *emu_worker(void *unused) {
 			// core is stopped with no frame in flight through it.
 			if (want_savestate) {
 				want_savestate = false;
-				state_result = gb_core_save_state(core, saves, STATE_SLOT) ? 1 : -1;
+				state_result = gb_core_save_state(core, state_path) ? 1 : -1;
 			}
 			if (want_loadstate) {
 				want_loadstate = false;
-				bool ok = gb_core_load_state(core, saves, STATE_SLOT);
+				bool ok = gb_core_load_state(core, path_to_read(state_path, STATE_EXT, shared, sizeof(shared)));
 				state_result = ok ? 2 : -2;
 				if (ok) {
 					// The loaded state lives inside the core; the frame buffers
@@ -479,7 +493,7 @@ static void *emu_worker(void *unused) {
 
 	// Flush cartridge RAM before dropping the core, or the player's progress is
 	// lost.
-	gb_core_save_ram(core, saves);
+	gb_core_save_ram(core, sav_path);
 
 done:
 	if (core) {
