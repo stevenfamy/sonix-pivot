@@ -22,6 +22,7 @@
 #include "src/system/audio/audio.h"
 #include "src/system/audio/usbaudio.h"
 #include "src/system/bluetooth/bluetooth.h"
+#include "src/system/device/batterylog.h"
 #include "src/system/device/clock.h"
 #include "src/system/core/config.h"
 #include "src/system/playback/device_state.h"
@@ -29,6 +30,7 @@
 #include "src/system/device/led.h"
 #include "src/system/streaming/podcastcache.h"
 #include "src/system/device/power.h"
+#include "src/system/device/system.h"
 #include "src/system/remote/sonixlink.h"
 #include "src/system/device/usb.h"
 #include "src/system/audio/usbdac.h"
@@ -315,6 +317,13 @@ static void jack_timer_cb(lv_timer_t *timer) {
 	device_state_t state;
 	device_state_get(&state);
 	int percent = parse_percent(state.battery_percent);
+
+	// What the battery page tells, from the same reading.
+	airplay_state_t air;
+	airplay_get_state(&air);
+	batterylog_note(percent, read_battery_cable(),
+					state.status == AUDIO_STATUS_PLAYING || air.playing || btreceiver_is_streaming(),
+					power_screen_is_on());
 
 	// "Charging" out of the power supplies means a cable that is supplying,
 	// which stays true long after the battery has stopped taking anything. What

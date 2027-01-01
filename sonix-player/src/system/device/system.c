@@ -93,7 +93,17 @@ static const char *storage_device_name(const char *device_path) {
 //   type == "Mains" or "USB"   -> online, i.e. is a charger plugged in
 // ---------------------------------------------------------------------------
 
+#ifdef HOST_BUILD
+// SONIX_POWER_SUPPLY: a folder laid out like the real one, to fake a gauge and a
+// charger with files.
+static const char *power_supply_dir(void) {
+	const char *dir = getenv("SONIX_POWER_SUPPLY");
+	return dir ? dir : "/sys/class/power_supply";
+}
+#define POWER_SUPPLY_DIR power_supply_dir()
+#else
 #define POWER_SUPPLY_DIR "/sys/class/power_supply"
+#endif
 
 // Reads a one-line sysfs node into `out`, stripped of its newline.
 static bool read_sysfs_line(const char *dir, const char *name, const char *node, char *out, size_t out_size) {
@@ -306,6 +316,17 @@ int read_battery_millivolts(void) {
 	return microvolts > 0 ? (int)(microvolts / 1000) : -1;
 }
 
+bool read_battery_temperature(int *tenths) {
+	char text[24];
+	if (!battery_source[0] || !read_sysfs_line(POWER_SUPPLY_DIR, battery_source, "temp", text, sizeof(text)) ||
+		!text[0]) {
+		return false;
+	}
+	*tenths = atoi(text);
+	// Nought is what a driver without a sensor answers.
+	return *tenths != 0 && *tenths > -300 && *tenths < 900;
+}
+
 // Set while something has deliberately stopped the charger -- DAC mode with
 // charging switched off. The hardware may still report a healthy charger on
 // the other end of the cable; what the user is told has to follow the choice
@@ -317,6 +338,8 @@ void system_suppress_charging(bool suppressed) {
 }
 
 bool read_battery_charging(void) { return battery_charging_cache && !charging_suppressed; }
+
+bool read_battery_cable(void) { return battery_charging_cache; }
 
 // HiBy OS reaches the same directory under three different names -- /mnt/sd_0,
 // /data/mnt/sd_0 and /usr/data/mnt/sd_0 -- because /mnt and /data are symlinks
