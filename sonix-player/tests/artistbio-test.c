@@ -112,6 +112,16 @@ int main(void) {
 	assert(look("Blur", "en", NULL, 0) == DEEZER_NOT_FOUND && searches == 1);
 	assert(artistbio_kept(root, "Blur", "en", &again, &fresh) && fresh && !again.text[0]);
 
+	// One called that, and another it is another name of: the first. Nobody called that: whoever goes by it.
+#define ALIAS(id, name, alias) "{\"id\":\"" id "\",\"name\":\"" name "\",\"aliases\":[{\"name\":\"" alias "\"}]}"
+	set(0, "artist?", LIST(ALIAS("bb-2", "On a Friday", "Radiohead") "," ARTIST("aa-1", "Radiohead")));
+	set(1, "artist/aa-1", "{\"type\":\"Person\",\"area\":{\"name\":\"Japan\"},\"begin-area\":{\"name\":\"Manhattan\"},\"relations\":[]}");
+	assert(look("Radiohead", "en", NULL, 0) == DEEZER_OK && searches == 2 && !strcmp(bio.place, "Manhattan"));
+	set(0, "artist?", LIST(ALIAS("aa-1", "Hikaru", "Utada") "," ARTIST("bb-2", "Utada Band")));
+	assert(look("Utada", "en", NULL, 0) == DEEZER_OK && searches == 2);
+	set(0, "artist?", LIST(ALIAS("aa-1", "Hikaru", "Utada") "," ALIAS("bb-2", "Kaoru", "Utada")));
+	assert(look("Utada", "en", NULL, 0) == DEEZER_NOT_FOUND);
+
 	// Two of one name: the one whose albums are on the card, or neither.
 	set(0, "artist?", LIST(ARTIST("aa-1", "Nirvana") "," ARTIST("bb-2", "Nirvana") "," ARTIST("cc-3", "Nirvana 2002")));
 	set(1, "artist=aa-1", "{\"release-groups\":[{\"title\":\"Nevermind\"},{\"title\":\"In Utero\"},{\"title\":\"Greatest Hits\"}]}");

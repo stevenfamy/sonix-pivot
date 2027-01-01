@@ -256,11 +256,20 @@ static deezer_result_t find_id(const char *artist, char *const *albums, int albu
 	int count = 0;
 	deezer_name_key(artist, key, sizeof(key));
 	int list = json_get(&doc, json_root(&doc), "artists");
-	for (int i = 0; i < json_len(&doc, list) && count <= BIO_NAMESAKES; i++) {
-		int one = json_at(&doc, list, i);
-		if (musicbrainz_goes_by(&doc, one, key) && json_obj_str(&doc, one, "id", ids[count], sizeof(ids[0])) &&
-			strspn(ids[count], "0123456789abcdef-") == strlen(ids[count])) {
-			count++;
+	// Those called that, or else those who go by it as well: Radiohead is also
+	// another name of the band they were before.
+	for (int also = 0; also < 2 && count == 0; also++) {
+		for (int i = 0; i < json_len(&doc, list) && count <= BIO_NAMESAKES; i++) {
+			int one = json_at(&doc, list, i);
+			char name[BIO_NAME_MAX], called[BIO_NAME_MAX] = "";
+			if (json_obj_str(&doc, one, "name", name, sizeof(name))) {
+				deezer_name_key(name, called, sizeof(called));
+			}
+			if ((strcmp(called, key) == 0 || (also && musicbrainz_goes_by(&doc, one, key))) &&
+				json_obj_str(&doc, one, "id", ids[count], sizeof(ids[0])) &&
+				strspn(ids[count], "0123456789abcdef-") == strlen(ids[count])) {
+				count++;
+			}
 		}
 	}
 	json_free(&doc);
@@ -316,10 +325,14 @@ static deezer_result_t read_artist(const char *id, artistbio_t *out, char *item,
 	char town[72], country[72], type[16] = "";
 	get_clean(&doc, json_get(&doc, root, "begin-area"), "name", town, sizeof(town));
 	get_clean(&doc, json_get(&doc, root, "area"), "name", country, sizeof(country));
-	bool both = town[0] && country[0] && strcmp(town, country) != 0;
-	snprintf(out->place, sizeof(out->place), "%s%s%s", both || !country[0] ? town : "", both ? ", " : "", country);
 	json_obj_str(&doc, root, "type", type, sizeof(type));
 	out->person = strcmp(type, "Person") == 0;
+	// A band is from the town in the country. A person may be from Manhattan and
+	// count as an artist of Japan: the two do not go together then.
+	if (town[0] && (out->person || strcmp(town, country) == 0)) {
+		country[0] = '\0';
+	}
+	snprintf(out->place, sizeof(out->place), "%s%s%s", town, town[0] && country[0] ? ", " : "", country);
 	int span = json_get(&doc, root, "life-span");
 	get_year(&doc, span, "begin", out->from);
 	get_year(&doc, span, "end", out->to);
