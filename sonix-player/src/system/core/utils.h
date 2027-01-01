@@ -1,6 +1,7 @@
 #ifndef UTILS_H
 #define UTILS_H
 
+#include <errno.h>
 #include <fcntl.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -41,6 +42,22 @@ static inline FILE *file_create_new(const char *path) {
 		close(fd);
 	}
 	return f;
+}
+
+// Closes `f`, written under the temporary name `temp`, and gives it the name
+// `path` once it is on the card: a power cut or a pulled card leaves the old
+// file or the new one, whole. False when any of it failed; `temp` is gone then
+// and `path` as it was.
+static inline bool file_put_in_place(FILE *f, const char *temp, const char *path) {
+	bool ok = !ferror(f) && fflush(f) == 0 && fsync(fileno(f)) == 0;
+	ok = fclose(f) == 0 && ok;
+	ok = ok && rename(temp, path) == 0;
+	if (!ok) {
+		int why = errno;
+		unlink(temp);
+		errno = why;
+	}
+	return ok;
 }
 
 // Returns the size in bytes of the given file, or -1 on failure.

@@ -110,19 +110,12 @@ static bool write_file(const char *path, const char *data, size_t size) {
 		return false;
 	}
 
-	FILE *file = fopen(temp, "wb");
+	FILE *file = file_create_new(temp);
 	if (!file) {
 		return false;
 	}
-	bool ok = fwrite(data, 1, size, file) == size;
-	if (fclose(file) != 0) {
-		ok = false;
-	}
-	if (!ok || rename(temp, path) != 0) {
-		remove(temp);
-		return false;
-	}
-	return true;
+	fwrite(data, 1, size, file); // an error stays with the file
+	return file_put_in_place(file, temp, path);
 }
 
 static char *read_file(const char *path, size_t max_size, size_t *size_out) {
@@ -449,7 +442,7 @@ static bool download_index(job_t *job) {
 	}
 	long expected_size = stream.content_length;
 
-	FILE *file = fopen(temp, "wb");
+	FILE *file = file_create_new(temp);
 	if (!file) {
 		http_stream_close(&stream);
 		snprintf(job->error, sizeof(job->error), "%s", tr("peq_autoeq_error_database_save"));
@@ -481,20 +474,19 @@ static bool download_index(job_t *job) {
 		total += (size_t)count;
 	}
 	http_stream_close(&stream);
-	if (fclose(file) != 0) {
-		write_failed = true;
-	}
 	if (!write_failed && expected_size > 0 && total != (size_t)expected_size) {
 		read_failed = true;
 	}
 	if (total == 0) {
 		read_failed = true;
 	}
-	if (!too_large && !read_failed && !write_failed && rename(temp, index_file) == 0) {
+	if (too_large || read_failed || write_failed) {
+		fclose(file);
+		remove(temp);
+	} else if (file_put_in_place(file, temp, index_file)) {
 		return true;
 	}
 
-	remove(temp);
 	if (too_large || read_failed) {
 		snprintf(job->error, sizeof(job->error), "%s", tr("peq_autoeq_error_index_download"));
 	} else {
@@ -637,6 +629,7 @@ static bool save_and_apply(job_t *job) {
 	int ignored = 0;
 	if (!peq_preset_load(stage_name, &ignored)) {
 		remove(stage_path);
+		remove(job->cache); // the next try downloads it again
 		toast_error(tr("peq_autoeq_error_unsupported_profile"));
 		return false;
 	}

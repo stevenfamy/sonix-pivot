@@ -12,6 +12,7 @@
 #include <unistd.h>
 
 #include "src/system/core/config.h"
+#include "src/system/core/utils.h"
 
 // The classic ISO octave centres every 10-band graphic EQ uses (and the ten
 // bands the stock player's geq carries).
@@ -52,6 +53,7 @@ static volatile int mseb_range = MSEB_RANGE_DEFAULT;
 static char mseb_preset_dir[512];
 static char eq_preset_dir[512];
 static char peq_preset_dir[512];
+#define PRESET_TEMP_MAX 704 // a path of 700 and ".tmp"
 static volatile int mseb_enabled;
 static volatile unsigned settings_version = 1;
 
@@ -480,6 +482,25 @@ static void mkdir_with_parent(const char *dir) {
 	mkdir(dir, 0777);
 }
 
+// A preset file to write, under a temporary name that `temp` gets and
+// file_put_in_place() takes again at the end. NULL when it cannot be made.
+static FILE *preset_create(const char *path, char temp[PRESET_TEMP_MAX]) {
+	snprintf(temp, PRESET_TEMP_MAX, "%s.tmp", path);
+	FILE *f = file_create_new(temp);
+	if (!f) {
+		fprintf(stderr, "eq: cannot write '%s': %s\n", temp, strerror(errno));
+	}
+	return f;
+}
+
+static bool preset_finish(FILE *f, const char *temp, const char *path) {
+	if (!file_put_in_place(f, temp, path)) {
+		fprintf(stderr, "eq: cannot write '%s': %s\n", path, strerror(errno));
+		return false;
+	}
+	return true;
+}
+
 // The bands of the preset file at `path` in tenths of a dB, and its width (-1
 // when it names none). "t<band>" in tenths wins over "b<band>" in whole dB,
 // which is all a file from an older build has. False when the file cannot be
@@ -521,12 +542,11 @@ bool eq_preset_save(const char *name) {
 	}
 	mkdir_with_parent(eq_preset_dir);
 
-	char path[700];
+	char path[700], temp[PRESET_TEMP_MAX];
 	snprintf(path, sizeof(path), "%s/%s.ini", eq_preset_dir, name);
 
-	FILE *f = fopen(path, "w");
+	FILE *f = preset_create(path, temp);
 	if (!f) {
-		fprintf(stderr, "eq: cannot write '%s': %s\n", path, strerror(errno));
 		return false;
 	}
 	fputs("# equalizer preset\n", f);
@@ -537,7 +557,9 @@ bool eq_preset_save(const char *name) {
 		fprintf(f, "t%d=%d\n", i, band_tenths[i]);
 	}
 	fprintf(f, "w=%d\n", eq_width);
-	fclose(f);
+	if (!preset_finish(f, temp, path)) {
+		return false;
+	}
 	own_preset_current(name);
 	config_save();
 	return true;
@@ -729,9 +751,9 @@ static const char *apo_type_name(int type) {
 }
 
 static bool peq_write_apo(const char *path, const peq_band_t *bands, int preamp_tenths) {
-	FILE *f = fopen(path, "w");
+	char temp[PRESET_TEMP_MAX];
+	FILE *f = preset_create(path, temp);
 	if (!f) {
-		fprintf(stderr, "peq: cannot write '%s': %s\n", path, strerror(errno));
 		return false;
 	}
 	char number[16];
@@ -747,11 +769,7 @@ static bool peq_write_apo(const char *path, const peq_band_t *bands, int preamp_
 		}
 		fprintf(f, " Q %d.%02d\n", b->q_cent / 100, b->q_cent % 100);
 	}
-	bool ok = ferror(f) == 0;
-	if (fclose(f) != 0) {
-		ok = false;
-	}
-	return ok;
+	return preset_finish(f, temp, path);
 }
 
 // APO's filter names, and what each becomes here. The ones without a Q of
@@ -1197,24 +1215,22 @@ static bool preset_path(const char *name, char *out, size_t out_size) {
 }
 
 bool mseb_preset_save(const char *name) {
-	char path[700];
+	char path[700], temp[PRESET_TEMP_MAX];
 	if (!preset_path(name, path, sizeof(path))) {
 		return false;
 	}
 
 	mkdir_with_parent(mseb_preset_dir); // on demand, like every other folder here
 
-	FILE *f = fopen(path, "w");
+	FILE *f = preset_create(path, temp);
 	if (!f) {
-		fprintf(stderr, "mseb: cannot write '%s': %s\n", path, strerror(errno));
 		return false;
 	}
 	fprintf(f, "# MSEB preset\nrange=%d\n", mseb_range);
 	for (int i = 0; i < MSEB_BANDS; i++) {
 		fprintf(f, "v%d=%d\n", i, mseb_value[i]);
 	}
-	fclose(f);
-	return true;
+	return preset_finish(f, temp, path);
 }
 
 bool mseb_preset_load(const char *name) {
