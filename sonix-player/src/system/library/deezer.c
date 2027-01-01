@@ -3,11 +3,14 @@
 #endif
 #include "deezer.h"
 
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <time.h>
+#include <unistd.h>
 
 #include "src/system/core/json.h"
 #include "src/system/net/http.h"
@@ -19,11 +22,16 @@
 #define DEEZER_MAX_BYTES (64 * 1024)
 #define DEEZER_NAME_MAX 256
 
-#define MUSICBRAINZ_SEARCH "https://musicbrainz.org/ws/2/artist?fmt=json&limit=5&query="
+#define MUSICBRAINZ_SEARCH "https://musicbrainz.org/ws/2/artist?fmt=json&limit=%d&query=%s"
 #define MUSICBRAINZ_TIMEOUT_SECS 8
 // It is overloaded, and answers 503 to more than half of all requests, whoever
 // they are from.
 #define MUSICBRAINZ_TRIES 10
+// It allows one request a second. A little more, for what the network does to
+// the gaps.
+#ifndef MUSICBRAINZ_PACE_MS
+#define MUSICBRAINZ_PACE_MS 1100
+#endif
 
 // U+00C0 to U+017F without their accents; a space is a sign, not a letter.
 static const char LATIN[] = "aaaaaaaceeeeiiii"
@@ -125,8 +133,7 @@ static bool other_script(const char *key) {
 	return false;
 }
 
-// Whether MusicBrainz has `key` among the names of one of its artists.
-static bool goes_by(const json_doc_t *doc, int artist, const char *key) {
+bool musicbrainz_goes_by(const json_doc_t *doc, int artist, const char *key) {
 	char name[DEEZER_NAME_MAX], other[DEEZER_NAME_MAX];
 	if (json_obj_str(doc, artist, "name", name, sizeof(name))) {
 		deezer_name_key(name, other, sizeof(other));
@@ -171,7 +178,39 @@ static char *ask_deezer(const char *search, const char *what) {
 	return http_get_ex(address, NULL, false, &body, NULL, DEEZER_MAX_BYTES, DEEZER_TIMEOUT_SECS, &status) ? body : NULL;
 }
 
-static char *ask_musicbrainz(const char *name, deezer_wait_t wait, void *user) {
+// Waits for its turn, of all the threads that ask.
+static void musicbrainz_pace(void) {
+	static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+	static long long next; // in ms since boot
+	struct timespec now;
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	long long ms = now.tv_sec * 1000LL + now.tv_nsec / 1000000;
+	pthread_mutex_lock(&lock);
+	long long turn = next > ms ? next : ms;
+	next = turn + MUSICBRAINZ_PACE_MS;
+	pthread_mutex_unlock(&lock);
+	usleep((useconds_t)(turn - ms) * 1000);
+}
+
+char *musicbrainz_ask(const char *address, size_t limit, deezer_wait_t wait, void *user) {
+	for (int i = 0; i < MUSICBRAINZ_TRIES; i++) {
+		if (i && !(wait && wait(user))) {
+			break;
+		}
+		musicbrainz_pace();
+		char *body = NULL;
+		int status = 0;
+		if (http_get_ex(address, NULL, false, &body, NULL, limit, MUSICBRAINZ_TIMEOUT_SECS, &status)) {
+			return body;
+		}
+		if (status != 503) {
+			break;
+		}
+	}
+	return NULL;
+}
+
+char *musicbrainz_find(const char *name, int count, deezer_wait_t wait, void *user) {
 	char plain[DEEZER_NAME_MAX], query[2 * DEEZER_NAME_MAX + 32], encoded[3 * sizeof(query)];
 	snprintf(plain, sizeof(plain), "%s", name);
 	for (char *p = plain; *p; p++) {
@@ -182,21 +221,8 @@ static char *ask_musicbrainz(const char *name, deezer_wait_t wait, void *user) {
 	snprintf(query, sizeof(query), "artist:\"%s\" OR alias:\"%s\"", plain, plain);
 	http_url_encode(query, encoded, sizeof(encoded));
 	char address[sizeof(MUSICBRAINZ_SEARCH) + sizeof(encoded)];
-	snprintf(address, sizeof(address), MUSICBRAINZ_SEARCH "%s", encoded);
-	for (int i = 0; i < MUSICBRAINZ_TRIES; i++) {
-		if (i && !(wait && wait(user))) {
-			break;
-		}
-		char *body = NULL;
-		int status = 0;
-		if (http_get_ex(address, NULL, false, &body, NULL, DEEZER_MAX_BYTES, MUSICBRAINZ_TIMEOUT_SECS, &status)) {
-			return body;
-		}
-		if (status != 503) {
-			break;
-		}
-	}
-	return NULL;
+	snprintf(address, sizeof(address), MUSICBRAINZ_SEARCH, count, encoded);
+	return musicbrainz_ask(address, DEEZER_MAX_BYTES, wait, user);
 }
 
 // Where a photo goes: the best known artist first, no more than `max`.
@@ -244,7 +270,7 @@ static deezer_result_t pick(const json_doc_t *doc, const char *key, const json_d
 			continue;
 		}
 		deezer_name_key(picture.name, found, sizeof(found));
-		if (strcmp(found, key) != 0 && !(names && goes_by(names, known, found))) {
+		if (strcmp(found, key) != 0 && !(names && musicbrainz_goes_by(names, known, found))) {
 			continue;
 		}
 		if (!json_obj_str(doc, artist, "picture_medium", picture.preview, sizeof(picture.preview)) ||
@@ -268,7 +294,7 @@ static int musicbrainz_artist(const json_doc_t *names, const char *key) {
 	}
 	// Best match first; those after it are namesakes, less known.
 	for (int i = 0; i < json_len(names, list); i++) {
-		if (goes_by(names, json_at(names, list, i), key)) {
+		if (musicbrainz_goes_by(names, json_at(names, list, i), key)) {
 			return json_at(names, list, i);
 		}
 	}
@@ -279,7 +305,7 @@ static int musicbrainz_artist(const json_doc_t *names, const char *key) {
 // `name`.
 static deezer_result_t pick_by_other_names(const json_doc_t *doc, const char *name, const char *key, found_t *out,
 										   deezer_wait_t wait, void *user) {
-	char *body = ask_musicbrainz(name, wait, user);
+	char *body = musicbrainz_find(name, 5, wait, user);
 	deezer_result_t result = DEEZER_ASK_AGAIN;
 	json_doc_t names;
 	if (body && json_parse(body, &names)) {
@@ -512,7 +538,7 @@ static deezer_result_t pick_cover(const json_doc_t *doc, const char *key, const 
 			continue;
 		}
 		deezer_name_key(artist, by, sizeof(by));
-		if (key[0] ? strcmp(by, key) != 0 && !(names && goes_by(names, known, by)) : !several_artists(by)) {
+		if (key[0] ? strcmp(by, key) != 0 && !(names && musicbrainz_goes_by(names, known, by)) : !several_artists(by)) {
 			continue;
 		}
 		// As with photos: no id, or that of nothing, is no cover.
@@ -591,7 +617,7 @@ deezer_result_t deezer_album_cover(const char *artist, const char *album, int so
 			result = pick_cover(&doc, key, NULL, -1, album, songs, url, size, &titled);
 		}
 		if (result == DEEZER_NOT_FOUND && foreign && titled) {
-			char *named = ask_musicbrainz(alone, wait, user);
+			char *named = musicbrainz_find(alone, 5, wait, user);
 			json_doc_t names;
 			result = DEEZER_ASK_AGAIN;
 			if (named && json_parse(named, &names)) {

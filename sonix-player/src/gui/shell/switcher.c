@@ -107,6 +107,14 @@ void switch_screen_beside(lv_obj_t *target_screen) {
 	load_screen(target_screen);
 }
 
+bool switcher_take_previous(lv_obj_t *screen, bool *to_player) {
+	if (history_top() != screen) return false;
+	screen_history_len--;
+	*to_player = player_return_screen && player_return_screen == lv_screen_active();
+	if (*to_player) player_return_screen = NULL;
+	return true;
+}
+
 // Return to a visited screen, dropping it and newer pages from history so its
 // next back action reaches the page that originally opened it.
 void switch_screen_return_to(lv_obj_t *target_screen) {

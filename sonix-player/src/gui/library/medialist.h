@@ -28,9 +28,8 @@ extern lv_obj_t *medialist_albums_screen;
 void medialist_init(gui_config_t *cfg);
 
 // Whether tapping an artist or a genre opens its records or its tracks. On by
-// default; Music > Library turns it off, and an artist or genre page is
-// then a flat list of tracks (an artist's with the album grouping on the corner
-// button).
+// default; Music > Library turns it off. An artist's page has both, and this is
+// then the word the next one opens with.
 bool medialist_album_view(void);
 void medialist_set_album_view(bool on);
 
@@ -116,10 +115,13 @@ bool medialist_is_music_page(lv_obj_t *screen);
 // player.
 bool medialist_step_back_to_player(void);
 
-// Opens one artist the way their disc button was last left: the records, or
-// the tracks strung out. What the search opens an artist with.
+// Opens the page of one artist (artistpage.h) with the word last used on one,
+// albums or tracks; with the tracks when there is no album.
 void medialist_open_artist(const char *name);
 void medialist_open_artist_filtered(const char *name, library_filter_t filter);
+
+// For that page: the other one of the two, in place of the one on screen.
+void medialist_artist_word(bool albums);
 
 // Re-reads what is playing and moves the accent mark to whichever rows now
 // carry it. Called from the player whenever the track changes; cheap enough

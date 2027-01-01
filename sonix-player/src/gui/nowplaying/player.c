@@ -8,6 +8,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "src/gui/library/artistpage.h"
 #include "src/gui/library/browser.h"
 #include "src/gui/library/audiobookextras.h"
 #include "src/gui/nowplaying/chapters.h"
@@ -2110,8 +2111,11 @@ static void zune_photo_drop(void) {
 	cover_free(&zune_photo_pic);
 }
 
-// The next poll asks for it.
-void player_photo_changed(void) { zune_photo_drop(); }
+// The next poll asks for it, and the artist's page when it is next on screen.
+void player_photo_changed(void) {
+	zune_photo_drop();
+	artistpage_photo_changed();
+}
 
 static void zune_photo_ready(cover_image_t *photo, bool of_artist) {
 	(void)of_artist; // always

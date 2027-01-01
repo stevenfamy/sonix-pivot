@@ -42,6 +42,7 @@
 #include "src/gui/shell/theme.h"
 #include "src/gui/shell/confirm.h"
 #include "src/gui/shell/toast.h"
+#include "src/gui/library/artistpage.h"
 #include "src/gui/library/mosaic.h"
 #include "src/gui/library/musicpivot.h"
 #include "src/gui/library/search.h"
@@ -221,7 +222,6 @@ typedef struct {
 	lv_obj_t *sort_icon;
 	lv_obj_t *layout_btn; // main Albums page
 	bool grid;
-	lv_obj_t *album_btn;   // tracks screen only: group an artist's tracks by album
 	lv_obj_t *reorder_btn; // playlists only: put the list in hand-order mode
 	bool reordering;	   // and whether it is in it now
 	bool reorder_moved;	   // whether anything actually moved while it was
@@ -332,6 +332,9 @@ typedef struct {
 	// button the tile page would have had.
 	bool pivot;
 	lv_obj_t *search_btn;
+	// The same for an artist's albums and tracks: their page's top is over them
+	// (artistpage.h).
+	bool artist;
 } panel_t;
 
 // A chosen row: where it was in the list when it was chosen, which only orders
@@ -365,9 +368,8 @@ static unsigned sort_added_mask;
 // date or by name, never two of them, and the direction bit says which way.
 static unsigned sort_year_mask;
 static bool albums_by_artist;
-// The disc button on an artist's own lists: on, an artist opened as a track
-// list -- from the search, or from the Artists list with Album view off --
-// opens as their records instead.
+// The word last used on an artist's page, albums or else tracks: the one the next
+// artist opens with. Until there has been one, what Album view says.
 static bool artist_records;
 
 // Whether an artist opens as a list of their records. On by default: an artist
@@ -423,6 +425,8 @@ void medialist_set_album_view(bool on) {
 	load_view_settings();
 	album_view = on;
 	config_set_int("library", "album_view", on ? 1 : 0);
+	artist_records = on; // the setting is about artists as well
+	config_set_int("library", "artist_records", on ? 1 : 0);
 	config_save();
 }
 
@@ -1318,16 +1322,15 @@ static void sel_clear(panel_t *p) {
 // The corner's usual buttons, in the order medialist_open() shows them, for
 // saving and bringing back around the mode.
 static lv_obj_t **corner_usual(panel_t *p, int *count) {
-	static lv_obj_t *buttons[8];
-	buttons[0] = p->album_btn;
-	buttons[1] = p->reorder_btn;
-	buttons[2] = p->play_btn;
-	buttons[3] = p->reverse_btn;
-	buttons[4] = p->sort_btn;
-	buttons[5] = p->layout_btn;
-	buttons[6] = p->search_btn;
-	buttons[7] = p->pin_btn;
-	*count = 8;
+	static lv_obj_t *buttons[7];
+	buttons[0] = p->reorder_btn;
+	buttons[1] = p->play_btn;
+	buttons[2] = p->reverse_btn;
+	buttons[3] = p->sort_btn;
+	buttons[4] = p->layout_btn;
+	buttons[5] = p->search_btn;
+	buttons[6] = p->pin_btn;
+	*count = 7;
 	return buttons;
 }
 
@@ -1469,7 +1472,7 @@ static row_t *row_of_button(panel_t *p, lv_obj_t *button) {
 }
 
 static void row_long_pressed_cb(lv_event_t *e) {
-	if (player_sheet_drag_active() || switcher_back_drag_active()) {
+	if (player_sheet_drag_active() || switcher_back_drag_active() || pivothead_swiped()) {
 		return;
 	}
 	panel_t *p = lv_event_get_user_data(e);
@@ -2625,7 +2628,7 @@ static bool head_cover_matches(const panel_t *p, const char *path) {
 }
 
 static void row_clicked_cb(lv_event_t *e) {
-	if (player_sheet_drag_active() || switcher_back_drag_active()) {
+	if (player_sheet_drag_active() || switcher_back_drag_active() || pivothead_swiped()) {
 		return; // a swipe across the list, not a tap
 	}
 
@@ -2720,12 +2723,13 @@ static void row_clicked_cb(lv_event_t *e) {
 		return;
 	}
 
-	// An artist, a genre or a year: its records, or its tracks when the album
-	// view is off. An album: the tracks.
-	bool grouped = p->kind == LIBRARY_LIST_ARTISTS || p->kind == LIBRARY_LIST_ALBUM_ARTISTS ||
-				   p->kind == LIBRARY_LIST_GENRES || p->kind == LIBRARY_LIST_YEARS;
-	bool artist_row = p->kind == LIBRARY_LIST_ARTISTS || p->kind == LIBRARY_LIST_ALBUM_ARTISTS;
-	if (grouped && (medialist_album_view() || (artist_row && artist_records))) {
+	// A genre or a year: its records, or its tracks when the album view is off.
+	// An album: the tracks.
+	if (p->kind == LIBRARY_LIST_ARTISTS || p->kind == LIBRARY_LIST_ALBUM_ARTISTS) {
+		medialist_open_artist_filtered(name, filter_for(p->kind));
+		return;
+	}
+	if ((p->kind == LIBRARY_LIST_GENRES || p->kind == LIBRARY_LIST_YEARS) && medialist_album_view()) {
 		medialist_open(name, LIBRARY_LIST_ALBUMS, filter_for(p->kind), name);
 		return;
 	}
@@ -3217,27 +3221,48 @@ static void reverse_clicked_cb(lv_event_t *e) {
 	reload_current(p);
 }
 
-// Set while the disc button swaps an artist's tracks for their records or back:
-// the new page takes the old one's place instead of going on top of it, so the
-// way back leads to wherever the artist was opened from.
+// Set while another word of the same page is opened: the new list takes the old
+// one's place instead of going on top of it, so the way back leads to wherever
+// the page was opened from.
 static bool open_replacing;
 
-static void album_order_clicked_cb(lv_event_t *e) {
-	panel_t *p = lv_event_get_user_data(e);
-	if (!p || p->from_paths) {
+static panel_t *panel_on_screen(void);
+static void panel_push_step(panel_t *p);
+
+// The two lists of an artist are on two screens, and the way back from either is
+// that of the page. So the steps of the one go to the other; and where the page
+// before this one is the other's own screen, which is about to show this artist,
+// the list on it becomes a step as well.
+static void steps_take_over(panel_t *from, panel_t *to) {
+	bool to_player = false;
+	to->back_count = 0;
+	if (!to->from_paths && to->signature[0] && switcher_take_previous(to->screen, &to_player)) {
+		panel_push_step(to);
+		to->back[0].from_player = to_player;
+	}
+	int over = LV_MAX(0, to->back_count + from->back_count - PANEL_BACK_DEPTH); // the oldest goes
+	to->back_count -= over;
+	memcpy(&to->back[to->back_count], from->back, (size_t)from->back_count * sizeof(from->back[0]));
+	to->back_count += from->back_count;
+	from->back_count = 0;
+}
+
+void medialist_artist_word(bool albums) {
+	panel_t *p = panel_on_screen();
+	if (!p || !p->artist || !library_is_open()) {
 		return;
 	}
-	bool to_records = p->kind == LIBRARY_LIST_TRACKS;
-	artist_records = to_records;
-	config_set_int("library", "artist_records", artist_records ? 1 : 0);
-	config_save();
+	artist_records = albums;
+	config_set_int("library", "artist_records", albums ? 1 : 0); // goes with the next save, as Music's word does
 
-	char title[sizeof(p->title)];
-	char value[sizeof(p->filter_value)];
-	snprintf(title, sizeof(title), "%s", p->title);
-	snprintf(value, sizeof(value), "%s", p->filter_value);
+	panel_t *to = albums ? &panel_artist_albums : &panel_tracks;
+	char name[sizeof(p->filter_value)];
+	snprintf(name, sizeof(name), "%s", p->filter_value);
+	if (to != p) {
+		steps_take_over(p, to);
+	}
 	open_replacing = true;
-	medialist_open(title, to_records ? LIBRARY_LIST_ALBUMS : LIBRARY_LIST_TRACKS, p->filter, value);
+	medialist_open(name, albums ? LIBRARY_LIST_ALBUMS : LIBRARY_LIST_TRACKS, p->filter, name);
 	open_replacing = false;
 }
 
@@ -3245,7 +3270,8 @@ void medialist_open_artist_filtered(const char *name, library_filter_t filter) {
 	if (!name || !name[0]) {
 		return;
 	}
-	medialist_open(name, artist_records ? LIBRARY_LIST_ALBUMS : LIBRARY_LIST_TRACKS, filter, name);
+	bool albums = artist_records && library_artist_has_album(name, filter); // a guest may have tracks alone
+	medialist_open(name, albums ? LIBRARY_LIST_ALBUMS : LIBRARY_LIST_TRACKS, filter, name);
 }
 
 void medialist_open_artist(const char *name) { medialist_open_artist_filtered(name, LIBRARY_FILTER_ARTIST); }
@@ -3700,6 +3726,9 @@ static void menu_btn_cb(lv_event_t *e) {
 	lv_event_stop_bubbling(e);
 
 	panel_t *p = lv_event_get_user_data(e);
+	if (pivothead_swiped()) {
+		return;
+	}
 	if (p->reordering) {
 		// This button is the drag handle in reorder mode. A press and a lift
 		// without any movement is still a click, and without this the track
@@ -3833,7 +3862,7 @@ static void title_fit(panel_t *p, int buttons) {
 static void screen_loaded_cb(lv_event_t *e) {
 	panel_t *p = lv_event_get_user_data(e);
 	if (p) {
-		if (p->pivot) {
+		if (p->pivot || p->artist) {
 			pivot_refresh(p); // the lit word back in view, wherever the strip was slid to
 		}
 		window_update(p);
@@ -3917,13 +3946,6 @@ static void build_panel(panel_t *p, gui_config_t *cfg, bool is_tracks, int slot_
 
 	// Leftmost, where the tile page has it.
 	p->search_btn = p == &panel_artist_albums ? NULL : corner_button(p->corner, &icon_search, search_clicked_cb, p);
-
-	// Tracks of one artist, gathered by record instead of strung out
-	// alphabetically. Only ever shown on an artist's own track list.
-	p->album_btn = NULL;
-	if (is_tracks) {
-		p->album_btn = corner_button(p->corner, &icon_album_corner, album_order_clicked_cb, p);
-	}
 
 	// Hand-ordering, on the playlists only. Created before the play button
 	// because the strip is a plain flex row: the first child made is the
@@ -4198,6 +4220,9 @@ static void build_panel(panel_t *p, gui_config_t *cfg, bool is_tracks, int slot_
 	// and the swipe-back drag can start on it too.
 	player_sheet_attach_drag(p->list, true); // a page surface: swiping left pulls the player in
 	switcher_attach_back_gesture(p->list);
+	if (p != &panel_names) {
+		artistpage_swipe(p->list);
+	}
 
 	// Last, so that the letter is above the rows it covers. An artist's albums
 	// are too few for it.
@@ -4449,7 +4474,7 @@ static bool head_durations_poll(panel_t *p) {
 // Where the list starts: under the heading row, and under the section names where
 // there are any.
 static void list_place(panel_t *p) {
-	int top = settingsrow_content_top(p->cfg) + (p->pivot ? PIVOTHEAD_HEIGHT : 0);
+	int top = settingsrow_content_top(p->cfg) + (p->pivot ? PIVOTHEAD_HEIGHT : p->artist ? ARTISTPAGE_HEAD_HEIGHT : 0);
 	lv_obj_set_size(p->list, p->cfg->screen_width, p->cfg->screen_height - top);
 	lv_obj_align(p->list, LV_ALIGN_TOP_LEFT, 0, top);
 }
@@ -4465,31 +4490,50 @@ static void corner_place(panel_t *p) {
 				 (int)p->cfg->top_bar_height + (p->pivot ? CORNER_GAP : (int)p->cfg->padding));
 }
 
-// Puts the section names over the list, or takes them away, and moves the list
-// to fit. With them there the lit word is the heading.
+// Puts the section names over the list, or the top of an artist's page, or takes
+// them away, and moves the list to fit. With them there the lit word is the
+// heading, or the artist's name is.
 static void pivot_place(panel_t *p) {
 	// The section is the list of playlists (playlistpage.c), and not one of them.
 	bool want = !p->from_paths && p->filter == LIBRARY_FILTER_NONE && p->kind != LIBRARY_LIST_PLAYLIST &&
 				musicpivot_has(p->kind);
-	if (want != p->pivot) {
+	bool artist = panel_of_artist(p);
+	if (want != p->pivot || artist != p->artist) {
 		p->pivot = want;
+		p->artist = artist;
 		list_place(p);
 		corner_place(p);
 	}
 	if (want) {
+		artistpage_hide(p->screen);
 		musicpivot_show(p->screen, p->cfg, p->kind);
-		lv_label_set_text(p->title_label, "");
-		lv_obj_move_foreground(p->corner);
-	} else {
+	} else if (artist) {
 		musicpivot_hide(p->screen);
+		artistpage_show(p->screen, p->list, p->cfg, p->filter_value, p->filter, p == &panel_artist_albums);
+	} else {
+		artistpage_hide(p->screen);
+		musicpivot_hide(p->screen);
+		return;
 	}
+	lv_label_set_text(p->title_label, "");
+	lv_obj_move_foreground(p->corner);
 }
 
-// The same for a section that is already open. It gets a plain heading when it
-// is no longer one: the theme was changed, or its tile was hidden.
+// The artist's photo, and their own one from beside a track of theirs.
+static void artist_photo(panel_t *p) {
+	char path[512];
+	row_path_copy(p, 0, path, sizeof(path));
+	artistpage_photo(path);
+}
+
+// The same for a section or an artist that is already open. A section gets a
+// plain heading when it is no longer one: the theme was changed, or its tile was
+// hidden.
 static void pivot_refresh(panel_t *p) {
 	pivot_place(p);
-	if (!p->pivot) {
+	if (p->artist) {
+		artist_photo(p);
+	} else if (!p->pivot) {
 		lv_label_set_text(p->title_label, p->title);
 		show_corner(p->search_btn, false);
 	}
@@ -4509,7 +4553,7 @@ static void head_clear(panel_t *p) {
 		p->head_mosaic = NULL;
 		p->head_title = NULL;
 		p->head_meta = NULL;
-		lv_label_set_text(p->title_label, p->pivot ? "" : p->title);
+		lv_label_set_text(p->title_label, p->pivot || p->artist ? "" : p->title);
 	}
 	cover_free(&p->head_preview);
 	if (p->head_has_cover) {
@@ -4894,7 +4938,7 @@ static panel_t *last_unchanged;
 // list opened on the screen that is already showing stacks the one it
 // replaces; one opened from another screen starts the panel's steps afresh,
 // since the switcher's history is what leads back there. Re-reading the same
-// list, a re-sort and the disc button's swap are not steps.
+// list, a re-sort and another word of the same page are not steps.
 static void panel_push_step(panel_t *p) {
 	if (p->back_count == PANEL_BACK_DEPTH) {
 		// The oldest goes: past this many the way back is the page before.
@@ -4913,6 +4957,10 @@ static void panel_push_step(panel_t *p) {
 static void panel_note_step(panel_t *p, const char *signature) {
 	last_stacked = NULL;
 	last_unchanged = NULL;
+	panel_t *left = panel_on_screen();
+	if (opening_step_back && left && left != p) { // an artist's page, over the list of another screen
+		steps_take_over(left, p);
+	}
 	if (opening_step_back || open_replacing || reopening_resorted) {
 		return;
 	}
@@ -5061,18 +5109,12 @@ static void medialist_open_list(const char *title, library_list_t kind, library_
 
 	// Which of the corner buttons this list has a use for.
 	//
-	// An artist's own tracks and records get the disc button that swaps one for
-	// the other; the four flat alphabetical lists get the direction switch;
-	// Favourites gets shuffle.
-	bool artist_tracks =
-		kind == LIBRARY_LIST_TRACKS && (filter == LIBRARY_FILTER_ARTIST || filter == LIBRARY_FILTER_ALBUM_ARTIST);
-	bool artist_records_page =
-		artist_albums && (filter == LIBRARY_FILTER_ARTIST || filter == LIBRARY_FILTER_ALBUM_ARTIST);
+	// The four flat alphabetical lists get the direction switch; Favourites gets
+	// shuffle.
 	bool sortable = (kind == LIBRARY_LIST_TRACKS && filter == LIBRARY_FILTER_NONE) ||
 					(kind == LIBRARY_LIST_ALBUMS && !artist_albums) || kind == LIBRARY_LIST_ARTISTS ||
 					kind == LIBRARY_LIST_ALBUM_ARTISTS;
 
-	bool want_album = artist_tracks || artist_records_page;
 	// The circle-play menu, wherever "play all of this" is a question worth
 	// asking: an artist's records, an artist's tracks, all the records, all the
 	// tracks, the favourites, the most played. Not on the name lists, where a row
@@ -5097,7 +5139,6 @@ static void medialist_open_list(const char *title, library_list_t kind, library_
 	selection_stop(p);
 
 	show_corner(p->reorder_btn, want_reorder);
-	show_corner(p->album_btn, want_album);
 	show_corner(p->play_btn, want_play);
 	show_corner(p->sort_btn, want_sort);
 	show_corner(p->reverse_btn, want_reverse);
@@ -5113,17 +5154,11 @@ static void medialist_open_list(const char *title, library_list_t kind, library_
 	// many buttons to clear rather than the one settingsrow_title() assumes. A
 	// long title -- a translated list name, or an album's own name -- otherwise
 	// runs under them.
-	int corner_buttons = (want_album ? 1 : 0) + (want_play ? 1 : 0) + (want_sort ? 1 : 0) + (want_reverse ? 1 : 0) +
+	int corner_buttons = (want_play ? 1 : 0) + (want_sort ? 1 : 0) + (want_reverse ? 1 : 0) +
 						 (want_reorder ? 1 : 0) + (want_layout ? 1 : 0) + (want_pin ? 1 : 0);
 	p->corner_slots = corner_buttons;
 	title_fit(p, corner_buttons);
 
-	if (p->album_btn) {
-		// Lit in the accent on the records: the button is a state, not an
-		// action that happens once.
-		lv_obj_set_style_image_recolor(lv_obj_get_child(p->album_btn, 0),
-									   artist_albums ? theme()->accent : theme()->text_primary, 0);
-	}
 	if (p->reverse_btn) {
 		// Lit in the accent colour for as long as the list is reversed.
 		lv_obj_set_style_image_recolor(lv_obj_get_child(p->reverse_btn, 0),
@@ -5211,8 +5246,13 @@ static void medialist_open_list(const char *title, library_list_t kind, library_
 	head_follow(p);
 	window_update(p);
 	index_rebuild(p); // after the scroll: opening the list is not moving through it
+	if (p->artist) {
+		artist_photo(p);
+	}
 
-	if (open_replacing) {
+	if ((p->artist && open_replacing) || (opening_step_back && lv_screen_active() != p->screen)) {
+		switch_screen_beside(p->screen); // the way back into the player goes along
+	} else if (open_replacing) {
 		switch_screen_no_history(p->screen);
 	} else {
 		switch_screen(p->screen);
@@ -5281,7 +5321,6 @@ void medialist_open_paths(const char *title, const char *const *paths, const cha
 	// circle-play is not one of them: it orders the queue, not the list.
 	show_corner(p->play_btn, true);
 	show_corner(p->sort_btn, false);
-	show_corner(p->album_btn, false);
 	show_corner(p->reverse_btn, false);
 	show_corner(p->pin_btn, false);
 	p->corner_slots = 1;
@@ -5356,8 +5395,8 @@ void medialist_init(gui_config_t *cfg) {
 	sort_added_mask = (unsigned)config_get_int("library", "sort_added", 0);
 	sort_year_mask = (unsigned)config_get_int("library", "sort_year", 0);
 	albums_by_artist = config_get_bool("library", "albums_by_artist", false);
-	artist_records = config_get_int("library", "artist_records", 0) != 0;
 	load_view_settings();
+	artist_records = config_get_int("library", "artist_records", album_view) != 0;
 	fav_reversed = config_get_int("library", "fav_reversed", 0) != 0;
 
 	panel_names.screen = medialist_screen;
@@ -5373,11 +5412,6 @@ void medialist_init(gui_config_t *cfg) {
 		switcher_set_back_guard(panels[i]->screen, panel_back_guard);
 		switcher_set_back_guard_peek(panels[i]->screen, panel_back_peek);
 	}
-	// The records of one artist carry the disc button too, lit, to go back to
-	// the tracks; leftmost, as on the track list.
-	panel_artist_albums.album_btn =
-		corner_button(panel_artist_albums.corner, &icon_album_corner, album_order_clicked_cb, &panel_artist_albums);
-	lv_obj_move_to_index(panel_artist_albums.album_btn, 0);
 
 	thumb_timer = lv_timer_create(thumb_timer_cb, THUMB_POLL_MS, NULL);
 	lv_timer_create(track_stats_tick, 1000, NULL);

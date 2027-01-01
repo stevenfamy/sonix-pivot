@@ -111,6 +111,28 @@ static void check_stored_totals(void) {
 	for (int kind = 0; kind < STATS_KINDS; kind++) {
 		assert(stats->counts[kind] == 50);
 	}
+	// An artist's page: on one record alone, on another as a guest, and without any.
+	assert(exec("INSERT INTO MEDIA_TABLE(id,path,cue_id,name,artist,album_artist,album,album_key,year) VALUES"
+				"(101,'f1',0,'F1','O''Hara','O''Hara','One','k1',1999),(102,'f2',0,'F2','O''Hara','O''Hara','One','k1',2003),"
+				"(103,'f3',0,'F3','O''Hara','Various','Two','k2',0),(104,'f4',0,'F4','O''Hara','','','',NULL);"
+				"INSERT INTO ALBUM_GROUP_TABLE VALUES('One','k1',''),('Two','k2','');"
+				"INSERT INTO PLAY_COUNTS VALUES('f1',3,500),('f3',2,900)"));
+	library_artist_facts_t facts;
+	assert(library_artist_facts("O'Hara", LIBRARY_FILTER_ARTIST, &facts));
+	assert(facts.albums == 2 && facts.tracks == 4 && facts.first_year == 1999 && facts.last_year == 2003);
+	assert(facts.plays == 5 && facts.last_played == 900);
+	assert(library_artist_facts("O'Hara", LIBRARY_FILTER_ALBUM_ARTIST, &facts) && facts.albums == 1 && facts.tracks == 2);
+	assert(library_artist_has_album("O'Hara", LIBRARY_FILTER_ARTIST) && library_artist_has_tracks("O'Hara", LIBRARY_FILTER_ARTIST));
+	assert(exec("UPDATE MEDIA_TABLE SET artist='Lone' WHERE path='f4'") && library_artist_has_tracks("Lone", LIBRARY_FILTER_ARTIST));
+	assert(!library_artist_has_album("Lone", LIBRARY_FILTER_ARTIST));
+	assert(library_artist_facts("Nobody", LIBRARY_FILTER_ARTIST, &facts) && !facts.tracks && !facts.albums && !facts.plays);
+	artist_links = true; // split tags: by the link alone
+	assert(exec("INSERT INTO ARTIST_LINK(path,artist) VALUES('f2','Guest')"));
+	assert(library_artist_facts("Guest", LIBRARY_FILTER_ARTIST, &facts) && facts.albums == 1 && facts.tracks == 1 && facts.last_year == 2003);
+	artist_links = false;
+	assert(exec("DELETE FROM MEDIA_TABLE WHERE id>100; DELETE FROM ALBUM_GROUP_TABLE WHERE album_key IN ('k1','k2');"
+				"DELETE FROM PLAY_COUNTS WHERE path IN ('f1','f3')"));
+
 	assert(totals_install()); // reopening leaves the populated totals intact
 	assert(browse_total(LIBRARY_LIST_TRACKS, LIBRARY_FILTER_NONE) == 60);
 	free(stats);

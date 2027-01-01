@@ -60,6 +60,10 @@ bool cover_load_image_file(const char *path, int box_w, int box_h, cover_fit_t f
 // The same, filling the box and darkened: a photograph for text to go over.
 bool cover_load_photo_backdrop(const char *path, int w, int h, cover_image_t *out);
 
+// The same for the top of the artist's page: lighter above the name, and gone into
+// the black by the bottom edge.
+bool cover_load_artist_top(const char *path, int w, int h, cover_image_t *out);
+
 // For the lock screen: filling the box at its own brightness, but for a shade
 // behind the clock at the top and a dark one behind the words at the bottom. The
 // picture at `path`, or the artwork of the track there.
