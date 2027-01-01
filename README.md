@@ -280,6 +280,12 @@ with Microsoft or HiBy.
 - **Free fonts only**: Selawik, Noto Sans and Literata in place of MiSans and
   Bookerly. Who owns Bookerly can put its four `.ttf` files in `.local/fonts` on the
   card, and books are set in it.
+- **The equalisers do not distort when boosts add up**: the level is set by the highest
+  point of the whole curve, not by the biggest single boost. What used to be cut off at
+  full scale is a little quieter for it, MSEB pushed far the most.
+- **Game Boy**: what a game saves is on the card a few seconds later and before the power
+  goes, every game has a save of its own, and the screen stays on while you play. The
+  power button pauses.
 - **Cassette** in the song's menu: the song as a tape across the screen, its
   reels turning while it plays. It is Joseph's, and the one of his visualisers
   kept here.

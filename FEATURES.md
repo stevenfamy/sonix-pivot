@@ -159,7 +159,7 @@ This is everything Sonix Pivot can do today, on the **HiBy R1**.
 - **Metronome** - 30 to 250 BPM, up to 7 beats per bar, and tap tempo.
 - **Stopwatch** - with up to 99 laps.
 - **Downloads** - all the missing lyrics or artist photos in one go, in the background, while you listen or with the screen off.
-- **Game Boy** (Gearboy) - plays Game Boy and Game Boy Color games, with their real names, save states, five palettes, shaders and color correction.
+- **Game Boy** (Gearboy) - plays Game Boy and Game Boy Color games, with their real names, save states, five palettes, shaders and color correction. What a game saves reaches the card by itself, the screen stays on while you play, and the power button pauses.
   > ROMs go in `Games/GB` and `Games/GBC`. The boot ROMs (optional) go in `Games/Bios`: `dmg_boot.bin` and `cgb_boot.bin`. Saves are in `Games/Saves`, a file for each ROM: `Games/GB/Zelda.gb` has `GB/Zelda.gb.sav`. A `Zelda.sav` put there is where a game without a save of its own starts from.
 
 ## Wireless
