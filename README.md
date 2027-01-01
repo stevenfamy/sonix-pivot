@@ -275,6 +275,8 @@ with Microsoft or HiBy.
   are as thin as the Selawik Light beside them. Rare Chinese characters (outside
   GB 2312 and the first levels of Big5 and JIS), Korean and Arabic have the normal weight.
 - **Thai** has its tone marks above the upper vowels, and beside the tail of ป, ฝ and ฟ.
+- **Statistics in every language**: its words, and the week under it on Home, were in
+  English in all of them; a few sound settings too, in six.
 - **Free fonts only**: Selawik, Noto Sans and Literata in place of MiSans and
   Bookerly. Who owns Bookerly can put its four `.ttf` files in `.local/fonts` on the
   card, and books are set in it.
