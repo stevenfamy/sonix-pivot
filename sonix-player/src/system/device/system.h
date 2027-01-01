@@ -47,9 +47,17 @@ char *read_battery_percent();
 // True while the charger is plugged in (sysfs status "Charging" or "Full").
 bool read_battery_charging(void);
 
+// The same with no regard to system_suppress_charging(): whether there is a cable
+// with power on it.
+bool read_battery_cable(void);
+
 // The cell's voltage in millivolts, from the supply the level is read from, or
 // -1 when that supply does not say.
 int read_battery_millivolts(void);
+
+// The cell's temperature in tenths of a degree Celsius. False when the supply does
+// not say, or says what no cell in use can have.
+bool read_battery_temperature(int *tenths);
 
 // Hides the charging indication (battery icon, status LED) while something has
 // deliberately turned the charger off -- DAC mode with charging disabled.

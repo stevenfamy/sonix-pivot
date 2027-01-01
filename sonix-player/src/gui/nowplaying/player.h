@@ -77,6 +77,12 @@ void player_output_unplugged(const char *what);
 void player_key_play_pause(void);
 void player_key_next(void);
 void player_key_prev(void);
+// The other jobs a button can be given (keymap.h). Each does nothing where it
+// has no meaning, and says what it did only with the screen on.
+void player_key_favourite(void);
+void player_key_mix(void);
+void player_key_sleep(void);
+void player_key_next_album(void);
 
 // The player's on-screen transport. Prev/next jump by seconds on a book or
 // podcast, and change tracks otherwise.

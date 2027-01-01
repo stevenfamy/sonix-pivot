@@ -2716,16 +2716,32 @@ static void update_fav_button(void) {
 	zune_ring_light(fav_btn_obj, starred); // a heart, lit or not
 }
 
-static void fav_btn_event_cb(lv_event_t *e) {
-	(void)e;
-
+// The station's or the song's star, the other way round: 1 lit now, 0 not, -1
+// when that failed or there is none.
+static int fav_toggle(void) {
 	radio_station_t station;
 	if (radio_current_station(&station)) {
-		bool ok = radio_fav_contains(&station) ? radio_fav_remove(&station) : radio_fav_add(&station);
+		bool now = !radio_fav_contains(&station);
+		bool ok = now ? radio_fav_add(&station) : radio_fav_remove(&station);
 		if (!ok) gui_notify_popup("radio_favourites_failed");
 		update_fav_button();
-		return;
+		return ok ? now : -1;
 	}
+
+	device_state_t state;
+	device_state_get(&state);
+	if (!state.current_file[0]) {
+		return -1;
+	}
+
+	const char *title = state.metadata.title[0] ? state.metadata.title : strrchr(state.current_file, '/') + 1;
+	bool now = library_fav_toggle(state.current_file, title, state.metadata.artist);
+	update_fav_button();
+	return library_fav_contains(state.current_file) == now ? now : -1; // the card may be away
+}
+
+static void fav_btn_event_cb(lv_event_t *e) {
+	(void)e;
 
 	// A podcast: the star follows or unfollows it. Written to the card at
 	// once, so switching the player off a moment later does not lose it.
@@ -2741,16 +2757,8 @@ static void fav_btn_event_cb(lv_event_t *e) {
 		return;
 	}
 
-	device_state_t state;
-	device_state_get(&state);
-	if (!state.current_file[0]) {
-		return;
-	}
-
-	const char *title = state.metadata.title[0] ? state.metadata.title : strrchr(state.current_file, '/') + 1;
 	// No notification popup: the star filling in is the whole feedback.
-	library_fav_toggle(state.current_file, title, state.metadata.artist);
-	update_fav_button();
+	fav_toggle();
 }
 
 // More than a CD holds, in depth or in rate. 16 bits at 48 kHz is what a video
@@ -3806,6 +3814,76 @@ void player_key_prev(void) {
 		device_state_seek(0);
 	}
 	update_progress();
+}
+
+// Whether what is heard is a song of the card, or nothing is: not a phone's, a
+// game's, a station's, a book's or an episode's. What the jobs below are for.
+static bool key_has_song(void) {
+	airplay_state_t air;
+	airplay_get_state(&air);
+	return !air.playing && !dlna_owns_playback() && sleeptimer_kind_playing() == SLEEPTIMER_MUSIC;
+}
+
+// What a button did, with the screen on. In the dark nothing is put up that
+// would be left over when it lights.
+static void key_say(const char *text) {
+	if (power_screen_is_on()) {
+		toast_success(text);
+	}
+}
+
+void player_key_favourite(void) {
+	// A station has its star too. An episode's heart follows the whole podcast,
+	// which is not a thing to end with a button pressed by feel.
+	radio_station_t station;
+	if (!radio_current_station(&station) && !key_has_song()) {
+		return;
+	}
+	int lit = fav_toggle();
+	if (lit >= 0) {
+		key_say(lit ? "keymap_favourite_added" : "keymap_favourite_removed");
+	}
+}
+
+void player_key_mix(void) {
+	if (key_has_song() && trackmenu_start_mix()) {
+		key_say("mix_started");
+	}
+}
+
+void player_key_sleep(void) {
+	airplay_state_t air;
+	airplay_get_state(&air);
+	sleeptimer_kind_t kind = sleeptimer_kind_playing();
+	if (kind == SLEEPTIMER_COUNT || air.playing) {
+		return; // nothing that a timer could pause
+	}
+	bool was = sleeptimer_enabled(kind);
+	quickpanel_sleep_toggle(kind);
+	if (sleeptimer_enabled(kind) == was) {
+		return;
+	}
+	char text[128];
+	if (was) {
+		snprintf(text, sizeof(text), "%s", tr("keymap_sleep_off"));
+	} else {
+		snprintf(text, sizeof(text), tr("keymap_sleep_on"), sleeptimer_minutes(kind));
+	}
+	key_say(text);
+}
+
+void player_key_next_album(void) {
+	if (!key_has_song() || !device_state_next_album()) {
+		return;
+	}
+	refresh_now_playing();
+	update_progress();
+	device_state_t state;
+	device_state_get(&state);
+	char text[600];
+	snprintf(text, sizeof(text), "%s\n%s", tr("keymap_next_album"),
+			 state.metadata.album[0] ? state.metadata.album : state.metadata.title);
+	key_say(text);
 }
 
 // The book's menu. A book with no chapters still lists them, and says so when

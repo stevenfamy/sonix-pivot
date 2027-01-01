@@ -102,6 +102,11 @@ typedef enum {
 	GUI_KEY_PLAY_PAUSE,
 	GUI_KEY_NEXT,
 	GUI_KEY_PREV,
+	// The jobs only a button on the case can be given (keymap.h).
+	GUI_KEY_FAVOURITE,
+	GUI_KEY_MIX,
+	GUI_KEY_SLEEP,
+	GUI_KEY_NEXT_ALBUM,
 } gui_key_t;
 
 void gui_notify_key(gui_key_t key);

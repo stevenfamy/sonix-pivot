@@ -1331,19 +1331,16 @@ static bool play_folder_beside(const char *file, bool forward) {
 	return true;
 }
 
-// With QUEUE_END_NEXT, whichever applies: the record beside this one if the queue
+// Whichever applies: the record beside this one if the queue
 // is a record, otherwise the folder beside it if the queue is a folder. A library
 // list or a playlist has neither. The one place both rules live, so that
 // the prev and next keys and a track running out all take the same step.
 //
-// Says nothing about WHEN to take it: the caller decides that, and the two
+// chain_beside() says nothing about WHEN to take it: the caller decides that, and the two
 // callers differ. A track running out has to ignore repeat-one, which is an
 // instruction to stay put; a key pressed on purpose is not the end of a queue
 // and does not.
-static bool chain_beside(bool forward) {
-	if (playlist_queue_end() != QUEUE_END_NEXT) {
-		return false;
-	}
+static bool play_beside(bool forward) {
 	const char *album = playlist_album();
 	if (album && album[0]) {
 		char held[256];
@@ -1354,6 +1351,8 @@ static bool chain_beside(bool forward) {
 	}
 	return !playlist_is_custom() && play_folder_beside(current_metadata_file, forward);
 }
+
+static bool chain_beside(bool forward) { return playlist_queue_end() == QUEUE_END_NEXT && play_beside(forward); }
 
 typedef struct {
 	int disc;
@@ -1586,6 +1585,32 @@ bool device_state_next(char *out_path, size_t out_size) {
 		out_path[out_size - 1] = '\0';
 	}
 	return true;
+}
+
+bool device_state_next_album(void) {
+	if (!current_metadata_file[0]) {
+		return false;
+	}
+	playlist_resync_to_current();
+	if (play_beside(true)) {
+		return true;
+	}
+	if (!playlist_is_custom()) {
+		return false;
+	}
+
+	mix_fill_now();
+	char here[256] = "";
+	library_track_album_value(current_metadata_file, here, sizeof(here));
+	for (int i = playlist_current_index() + 1; i < playlist_count(); i++) {
+		char path[512], there[256] = "";
+		if (playlist_path_at(i, path, sizeof(path)) &&
+			(!library_track_album_value(path, there, sizeof(there)) || strcmp(here, there) != 0) &&
+			strcmp(path, current_metadata_file) != 0) {
+			return device_state_play_queue_index(i);
+		}
+	}
+	return false;
 }
 
 bool device_state_prev(char *out_path, size_t out_size) {

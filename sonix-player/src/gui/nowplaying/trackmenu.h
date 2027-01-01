@@ -24,6 +24,11 @@ void trackmenu_open_queue(void);
 // Opens the details page for a specific file (from a library list's menu).
 void trackmenu_details_open(const char *path);
 
+// "Start a mix" of that menu, from the song that plays: it goes on, and what
+// follows it is the mix. False, having done nothing, when what plays is not a
+// song of the library.
+bool trackmenu_start_mix(void);
+
 // The playing track changed: move the accent mark in the queue to the row that
 // carries it now. The rows themselves do not change -- the queue is the same
 // list -- so nothing here rebinds or re-reads anything.

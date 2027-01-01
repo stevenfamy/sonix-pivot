@@ -45,6 +45,10 @@ typedef enum {
 	KEYMAP_ACTION_NEXT,
 	KEYMAP_ACTION_VOLUME_UP,
 	KEYMAP_ACTION_VOLUME_DOWN,
+	KEYMAP_ACTION_FAVOURITE,  // the song playing, on or off
+	KEYMAP_ACTION_MIX,		  // a mix from the song playing
+	KEYMAP_ACTION_SLEEP,	  // the sleep timer, on or off
+	KEYMAP_ACTION_NEXT_ALBUM, // or folder
 	KEYMAP_ACTION_COUNT,
 } keymap_action_t;
 
