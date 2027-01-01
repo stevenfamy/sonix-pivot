@@ -153,6 +153,12 @@ bool device_state_play_random_album(library_filter_t filter, const char *value);
 bool device_state_next(char *out_path, size_t out_size);
 bool device_state_prev(char *out_path, size_t out_size);
 
+// On to the record after the one playing, or the folder after it, as at the end
+// of a queue with "next album or folder". In a list of many records (a playlist,
+// all songs, a mix) the queue stays and goes on at its next song of another one.
+// False, and nothing has changed, when there is none.
+bool device_state_next_album(void);
+
 // Returns true exactly once after the current track finished playing on its
 // own (not from a user stop), so the caller can auto-advance the queue.
 bool device_state_take_completion(void);

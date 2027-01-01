@@ -2,6 +2,7 @@
 #define QUICKPANEL_H
 
 #include "src/gui/shell/gui.h"
+#include "src/system/playback/sleeptimer.h"
 
 #include "lvgl/lvgl.h"
 
@@ -16,6 +17,11 @@ void quickpanel_open(void);
 bool quickpanel_blocked(void);
 void quickpanel_close(void);
 bool quickpanel_is_open(void);
+
+// What a tap on a sleep timer's button does, for a button on the case too:
+// switches that timer on with its length, or off. Says so, and changes nothing,
+// when no length has been chosen.
+void quickpanel_sleep_toggle(sleeptimer_kind_t kind);
 
 // Interactive open/close: the sheet follows the finger instead of jumping the
 // moment a drag starts. The status bar drives the downward gesture, the panel

@@ -1770,13 +1770,26 @@ static void open_cassette_cb(void *user) {
 	cassette_open(g_cfg);
 }
 
-// The song that plays goes on, and what follows it is the mix.
-static void start_mix_cb(void *user) {
-	(void)user;
+static bool can_start_mix(const device_state_t *state) {
+	char title[256];
+	return !podcastcache_is_episode(state->current_file) && !audiobook_is_playing() &&
+		   library_track_title(state->current_file, title, sizeof(title));
+}
+
+bool trackmenu_start_mix(void) {
 	device_state_t state;
 	device_state_get(&state);
-	if (mix_start(LIBRARY_FILTER_NONE, state.current_file, state.metadata.title, true)) {
-		player_refresh_now_playing(); // shuffle and repeat are off now
+	if (!can_start_mix(&state) ||
+		!mix_start(LIBRARY_FILTER_NONE, state.current_file, state.metadata.title, true)) {
+		return false;
+	}
+	player_refresh_now_playing(); // shuffle and repeat are off now
+	return true;
+}
+
+static void start_mix_cb(void *user) {
+	(void)user;
+	if (trackmenu_start_mix()) {
 		toast_success("mix_started");
 	}
 }
@@ -1822,13 +1835,11 @@ void trackmenu_open(lv_obj_t *anchor) {
 	popover_item_t items[sizeof(ITEMS) / sizeof(ITEMS[0]) + 2];
 	int count = 0;
 	bool photo = player_photo_artist(&state)[0] != '\0';
-	char title[256];
 	for (size_t i = 0; i < sizeof(ITEMS) / sizeof(ITEMS[0]); i++) {
 		if (photo || ITEMS[i].action != open_photo_cb) {
 			items[count++] = ITEMS[i];
 		}
-		if (ITEMS[i].action == add_to_playlist_cb && !audiobook_is_playing() &&
-			library_track_title(state.current_file, title, sizeof(title))) {
+		if (ITEMS[i].action == add_to_playlist_cb && can_start_mix(&state)) {
 			items[count++] = (popover_item_t){"start_a_mix", start_mix_cb, NULL};
 		}
 		if (ITEMS[i].action == add_to_playlist_cb && state.current_file[0]) {

@@ -1429,12 +1429,7 @@ static bool sleep_timer_armed(sleeptimer_kind_t kind) {
 	return sleeptimer_enabled(kind) && sleeptimer_minutes(kind) > 0;
 }
 
-static void sleep_timer_clicked(sleeptimer_kind_t kind) {
-	if (long_press_consumed) {
-		long_press_consumed = false;
-		return;
-	}
-
+void quickpanel_sleep_toggle(sleeptimer_kind_t kind) {
 	if (sleeptimer_enabled(kind)) {
 		sleeptimer_set_enabled(kind, false);
 	} else if (sleeptimer_minutes(kind) > 0) {
@@ -1444,6 +1439,14 @@ static void sleep_timer_clicked(sleeptimer_kind_t kind) {
 		return;
 	}
 	toggled();
+}
+
+static void sleep_timer_clicked(sleeptimer_kind_t kind) {
+	if (long_press_consumed) {
+		long_press_consumed = false;
+		return;
+	}
+	quickpanel_sleep_toggle(kind);
 }
 
 static void sleep_music_clicked_cb(lv_event_t *e) {

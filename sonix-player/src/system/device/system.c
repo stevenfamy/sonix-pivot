@@ -1629,6 +1629,18 @@ static void run_mapped_action(keymap_button_t button) {
 	case KEYMAP_ACTION_VOLUME_DOWN:
 		apply_volume_step(KEY_VOLUMEDOWN);
 		break;
+	case KEYMAP_ACTION_FAVOURITE:
+		gui_notify_key(GUI_KEY_FAVOURITE);
+		break;
+	case KEYMAP_ACTION_MIX:
+		gui_notify_key(GUI_KEY_MIX);
+		break;
+	case KEYMAP_ACTION_SLEEP:
+		gui_notify_key(GUI_KEY_SLEEP);
+		break;
+	case KEYMAP_ACTION_NEXT_ALBUM:
+		gui_notify_key(GUI_KEY_NEXT_ALBUM);
+		break;
 	case KEYMAP_ACTION_NONE:
 	default:
 		break;

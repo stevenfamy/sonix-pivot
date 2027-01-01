@@ -424,7 +424,7 @@ static void open_chooser(keymap_button_t button) {
 
 	keymap_action_t current = keymap_get(button);
 
-	// Six entries, exactly as many as the popover shows: one per action these
+	// Ten entries, exactly as many as the popover takes: one per action these
 	// buttons can perform, plus "none", since a button pressed by accident in a
 	// pocket is reason enough to disable it.
 	static popover_item_t items[KEYMAP_ACTION_COUNT];

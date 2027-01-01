@@ -488,6 +488,8 @@ static void key_async_cb(void *user_data) {
 			return;
 		}
 		break;
+	default:
+		break;
 	}
 
 	switch (key) {
@@ -499,6 +501,18 @@ static void key_async_cb(void *user_data) {
 		break;
 	case GUI_KEY_PREV:
 		player_key_prev();
+		break;
+	case GUI_KEY_FAVOURITE:
+		player_key_favourite();
+		break;
+	case GUI_KEY_MIX:
+		player_key_mix();
+		break;
+	case GUI_KEY_SLEEP:
+		player_key_sleep();
+		break;
+	case GUI_KEY_NEXT_ALBUM:
+		player_key_next_album();
 		break;
 	}
 }
