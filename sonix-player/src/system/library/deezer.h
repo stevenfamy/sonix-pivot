@@ -4,6 +4,8 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+#include "src/system/core/json.h"
+
 // Photos of artists from Deezer's public search, which needs no account. Only
 // the artist's name is sent. Blocks on the network: never on the interface
 // thread.
@@ -45,5 +47,19 @@ deezer_result_t deezer_artist_pictures(const char *artist, artist_picture_t *lis
 // A name down to what tells it from another: no case, accents, spaces, signs or
 // leading "the". Two spellings of one artist come out the same.
 void deezer_name_key(const char *name, char *out, size_t size);
+
+// ---------------------------------------------------------------------------
+// MusicBrainz, for artistbio.c as well
+// ---------------------------------------------------------------------------
+
+// What it answers to a question, or to the one for artists called `name`, no more
+// than `count`. To be freed; NULL for no answer. No more than one question a
+// second goes out, whoever asks.
+char *musicbrainz_ask(const char *address, size_t limit, deezer_wait_t wait, void *user);
+char *musicbrainz_find(const char *name, int count, deezer_wait_t wait, void *user);
+
+// Whether it has `key`, from deezer_name_key(), among the names of one of the
+// artists in its answer.
+bool musicbrainz_goes_by(const json_doc_t *doc, int artist, const char *key);
 
 #endif
