@@ -35,6 +35,7 @@
 // the way the Zune set them.
 #define METRO_SUBTITLE_PULL 16
 #define METRO_WORD_TAIL 8 // a "g" reaches below its line; what is under it stays put
+#define METRO_CJK_LIFT 8  // kana and CJK stand a little below the line with their whole width
 
 // Each row holds the word, then the subtitle.
 #define ROW_WORD_CHILD 0
@@ -115,6 +116,8 @@ static void set_word(lv_obj_t *word, const char *text) {
 		font = fonts_metro_fit();
 	}
 	lv_obj_set_style_text_font(word, font, 0);
+	bool cjk = (unsigned char)text[0] >= 0xE3; // U+3000 and up
+	lv_obj_set_style_translate_y(word, cjk ? -METRO_CJK_LIFT : 0, 0);
 }
 
 // The words again from their tags, and the section subtitles. A language
@@ -285,9 +288,12 @@ static void screen_loaded_cb(lv_event_t *e) {
 static bool read_word(lv_obj_t *row, pageflip_word_t *word) {
 	lv_area_t view;
 	lv_obj_get_coords(metro_view, &view);
-	if (!pageflip_word_read(lv_obj_get_child(row, ROW_WORD_CHILD), view.y1, word)) return false;
+	lv_obj_t *label = lv_obj_get_child(row, ROW_WORD_CHILD);
+	if (!pageflip_word_read(label, view.y1, word)) return false;
 	// The subtitle is drawn over the last rows of the word's line.
-	if (!lv_obj_is_hidden(lv_obj_get_child(row, ROW_SUBTITLE_CHILD))) word->area.y2 -= METRO_SUBTITLE_PULL + METRO_WORD_TAIL;
+	if (!lv_obj_is_hidden(lv_obj_get_child(row, ROW_SUBTITLE_CHILD))) {
+		word->area.y2 -= METRO_SUBTITLE_PULL + METRO_WORD_TAIL + lv_obj_get_style_translate_y(label, 0);
+	}
 	return word->area.y2 >= word->area.y1;
 }
 
