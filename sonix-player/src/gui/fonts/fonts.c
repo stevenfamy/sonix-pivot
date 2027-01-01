@@ -74,6 +74,7 @@ static script_face_t scripts[] = {
 	{"Arabic", FACE_FILES("arabic"), FACE_FILES("arabic-bold"), NULL, NULL, false},
 };
 
+#define SCRIPT_THAI 1
 #define SCRIPT_COUNT (sizeof(scripts) / sizeof(scripts[0]))
 
 static const char *basename_of(const char *path) {
@@ -178,6 +179,7 @@ static lv_font_t *open_face(const char *path, int size) {
 											  LV_FREETYPE_FONT_STYLE_NORMAL);
 	if (font) {
 		freetype_glyph_dsc = font->get_glyph_dsc;
+		font->kerning = LV_FONT_KERNING_NORMAL; // or LVGL keeps the next letter from thai_glyph_dsc()
 	}
 	return font;
 }
@@ -218,6 +220,7 @@ static const lv_font_t *metro_face(lv_font_t **face, const char *const *files, i
 }
 
 static bool main_glyph_dsc(const lv_font_t *font, lv_font_glyph_dsc_t *dsc, uint32_t letter, uint32_t letter_next);
+static bool thai_glyph_dsc(const lv_font_t *font, lv_font_glyph_dsc_t *dsc, uint32_t letter, uint32_t letter_next);
 
 // Selawik Light with light faces between it and the chain, which is as heavy as
 // text of its own size wants: the other letters as large as Selawik's, Chinese and
@@ -233,7 +236,7 @@ static const lv_font_t *light_face(lv_font_t **face, int size, lv_font_t *fallba
 	} behind[] = {
 		{LIGHT_LETTERS_FILES, size, NULL},
 		{LIGHT_CJK_FILES, fallback_size, main_glyph_dsc}, // in Japanese they are Zen's, further on
-		{LIGHT_THAI_FILES, fallback_size, NULL},
+		{LIGHT_THAI_FILES, fallback_size, thai_glyph_dsc},
 	};
 	lv_font_t *tail = *face;
 	for (size_t i = 0; i < sizeof(behind) / sizeof(behind[0]); i++) {
@@ -260,10 +263,26 @@ const lv_font_t *fonts_metro_fit(void) {
 	return light_face(&face, 60, &font_ui_48, 48);
 }
 
+// Selawik's heavier weights, with a Thai face before the chain, whose own is too
+// large for the tone marks to end inside Selawik's line.
+static const lv_font_t *name_face(lv_font_t **face, const char *const *files, int size, lv_font_t *fallback) {
+	if (*face || metro_face(face, files, size, fallback) == fallback) {
+		return *face ? *face : fallback;
+	}
+	const script_face_t *script = &scripts[SCRIPT_THAI];
+	lv_font_t *thai = NULL;
+	metro_face(&thai, files == METRO_BOLD_FILES ? script->bold_files : script->regular_files, size * 9 / 10, fallback);
+	if (thai) {
+		thai->get_glyph_dsc = thai_glyph_dsc;
+		(*face)->fallback = thai;
+	}
+	return *face;
+}
+
 const lv_font_t *fonts_metro_name(bool artist) {
 	static lv_font_t *name, *bold;
-	return artist ? metro_face(&bold, METRO_BOLD_FILES, 44, &font_ui_48)
-				  : metro_face(&name, METRO_REGULAR_FILES, 44, &font_ui_48);
+	return artist ? name_face(&bold, METRO_BOLD_FILES, 44, &font_ui_48)
+				  : name_face(&name, METRO_REGULAR_FILES, 44, &font_ui_48);
 }
 
 const lv_font_t *fonts_metro_line(void) {
@@ -272,7 +291,7 @@ const lv_font_t *fonts_metro_line(void) {
 
 const lv_font_t *fonts_metro_caption(void) {
 	static lv_font_t *face;
-	return metro_face(&face, METRO_BOLD_FILES, 22, &font_ui_22_bold);
+	return name_face(&face, METRO_BOLD_FILES, 22, &font_ui_22_bold);
 }
 
 const lv_font_t *fonts_metro_number(void) {
@@ -302,7 +321,7 @@ const lv_font_t *fonts_metro_row(void) {
 
 const lv_font_t *fonts_metro_row_bold(void) {
 	static lv_font_t *face;
-	return metro_face(&face, METRO_BOLD_FILES, 32, &font_ui_32);
+	return name_face(&face, METRO_BOLD_FILES, 32, &font_ui_32);
 }
 
 // With the interface in Japanese, kana, kanji and the CJK punctuation and
@@ -334,6 +353,31 @@ static bool japanese_glyph_dsc(const lv_font_t *font, lv_font_glyph_dsc_t *dsc, 
 		return false;
 	}
 	return freetype_glyph_dsc(font, dsc, letter, letter_next);
+}
+
+// A Thai consonant carries up to two marks above it, all drawn for the same place:
+// over an upper vowel, and before the ring of SARA AM, the tone mark goes one
+// place higher. On the three consonants with a tail up to there every mark goes to
+// the left of it. The marks have no width, so nothing is measured otherwise. Text
+// is measured and drawn in order, which is how the letters before are known.
+static bool thai_glyph_dsc(const lv_font_t *font, lv_font_glyph_dsc_t *dsc, uint32_t letter, uint32_t letter_next) {
+	static bool tail, vowel;
+	if (!freetype_glyph_dsc(font, dsc, letter, letter_next)) {
+		return false;
+	}
+	bool tone = letter >= 0x0E48 && letter <= 0x0E4C;
+	bool above = letter == 0x0E31 || (letter >= 0x0E34 && letter <= 0x0E37) || letter == 0x0E47 || letter >= 0x0E4D;
+	if (tone && (vowel || letter_next == 0x0E33)) {
+		dsc->ofs_y += font->line_height / 8;
+	}
+	if ((tone || above) && tail) {
+		dsc->ofs_x -= font->line_height / 11;
+	}
+	if (!tone && !above && !(letter >= 0x0E38 && letter <= 0x0E3A)) { // the next letter, not one under this
+		tail = letter == 0x0E1B || letter == 0x0E1D || letter == 0x0E1F;
+	}
+	vowel = above;
+	return true;
 }
 
 // One size as the interface draws it: the main face with the other scripts
@@ -381,6 +425,9 @@ static lv_font_t *open_chain(const ui_font_t *ui, int size) {
 			face = open_face(script->regular, size);
 		}
 		if (face) {
+			if (script == &scripts[SCRIPT_THAI]) {
+				face->get_glyph_dsc = thai_glyph_dsc;
+			}
 			tail->fallback = face;
 			tail = face;
 			script->used = true;
