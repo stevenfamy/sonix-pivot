@@ -1,16 +1,19 @@
 // The C facade over Gearboy. See gbcore.h.
 //
-// The only C++ file written here: everything else under src/gb/core is upstream
-// Gearboy verbatim, and stays that way so updating it is a copy and not a
-// merge.
+// The only C++ file written here: everything under src/gb/core is upstream
+// Gearboy, verbatim but for one change told in src/gb/README.md, so that updating
+// it is a copy and not a merge.
 
 #include "gbcore.h"
 
+#include <fstream>
+#include <iterator>
 #include <new>
 #include <sstream>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <string>
 
 #include "core/Cartridge.h"
 #include "core/GearboyCore.h"
@@ -118,14 +121,6 @@ const char *gb_core_rom_name(gb_core_t *wrap) { return wrap ? wrap->name : ""; }
 
 bool gb_core_is_color(gb_core_t *wrap) { return wrap ? wrap->core->IsCGB() : false; }
 
-// The last argument says that the path is the whole one. Gearboy still puts
-// "sav" in place of its extension, which changes nothing in a path ending so.
-void gb_core_load_ram(gb_core_t *wrap, const char *path) {
-	if (wrap) {
-		wrap->core->LoadRam(path, true);
-	}
-}
-
 // The mapper of a cartridge that keeps its RAM, or NULL. The MBC6 keeps its
 // flash, battery or not: the same question GearboyCore::SaveRam() asks.
 static MemoryRule *battery_rule(gb_core_t *wrap) {
@@ -135,6 +130,31 @@ static MemoryRule *battery_rule(gb_core_t *wrap) {
 	MemoryRule *rule = wrap->core->GetMemory()->GetCurrentRule();
 	bool kept = rule && (wrap->core->GetCartridge()->HasBattery() || rule->GetMapperType() == Cartridge::CartridgeMBC6);
 	return kept ? rule : NULL;
+}
+
+// Read here rather than by GearboyCore::LoadRam(), for the size. A cartridge can
+// declare more RAM than its mapper has (Cartridge.cpp keeps to what is there),
+// and its .sav is then as large as declared, here in the past and in other
+// emulators: what the mapper has no room for is left out, and a clock after it
+// kept. The rules refuse a file of any other size than theirs.
+void gb_core_load_ram(gb_core_t *wrap, const char *path) {
+	MemoryRule *rule = battery_rule(wrap);
+	std::ifstream file(path, std::ios::in | std::ios::binary);
+	if (!rule || !file) {
+		return;
+	}
+	std::string bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+
+	int header = wrap->core->GetCartridge()->GetRAMSize();
+	size_t declared = header == 0x04 ? 0x20000 : header == 0x05 ? 0x10000 : 0;
+	size_t room = rule->GetRamSize();
+	if (declared > room && bytes.size() >= declared) {
+		bytes.erase(room, declared - room);
+	}
+	if (!bytes.empty()) {
+		std::istringstream stream(bytes);
+		rule->LoadRam(stream, static_cast<s32>(bytes.size()));
+	}
 }
 
 // Into memory rather than through GearboyCore::SaveRam(), which empties the

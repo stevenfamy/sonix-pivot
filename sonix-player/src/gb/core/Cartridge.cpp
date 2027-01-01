@@ -685,6 +685,29 @@ bool Cartridge::GatherMetadata()
         }
     }
 
+    // Sonix: no more banks than the memory rule of this type has room for,
+    // whatever the header declares. See src/gb/README.md.
+    int ramBankRoom = 16;
+    switch (m_Type)
+    {
+        case CartridgeNoMBC:
+            ramBankRoom = 1;
+            break;
+        case CartridgeMBC1:
+        case CartridgeHuC1:
+        case CartridgeHuC3:
+        case CartridgePKJD:
+        case CartridgePoke2in1:
+            ramBankRoom = 4;
+            break;
+        case CartridgeMBC3:
+            ramBankRoom = 8;
+            break;
+        default:
+            break;
+    }
+    m_iRAMBankCount = MIN(m_iRAMBankCount, ramBankRoom);
+
     u32 romBankCount = pow_2_ceil(m_iTotalSize / 0x4000);
     m_iROMBankCount = MAX(romBankCount, 2U);
 

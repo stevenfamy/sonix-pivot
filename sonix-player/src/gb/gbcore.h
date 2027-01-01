@@ -8,7 +8,7 @@
 // The gate between the player, which is C, and the Game Boy core, which is C++.
 //
 // The core is Gearboy (Ignacio Sanchez, GPLv3+), dropped under src/gb/core
-// unmodified -- see src/gb/README.md for why this one and not another. Only
+// with one small change -- see src/gb/README.md for why this one and not another. Only
 // what is needed to run it is here: load a ROM, run a frame, hand back pixels
 // and samples, take the keys, save the battery RAM.
 //

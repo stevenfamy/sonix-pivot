@@ -15,13 +15,16 @@ The emulator itself, reached from Other → Gearboy. Only the core lives here; e
 
 | path | what | licence |
 |---|---|---|
-| `core/` | [Gearboy](https://github.com/drhelius/Gearboy) by Ignacio Sanchez, its `src/` verbatim | GPL-3.0-or-later |
+| `core/` | [Gearboy](https://github.com/drhelius/Gearboy) by Ignacio Sanchez, its `src/`, one change below | GPL-3.0-or-later |
 | `core/audio/` | Blargg's `Gb_Snd_Emu`, carried by Gearboy | LGPL-2.1-or-later |
 | `miniz/` | **not** miniz: a stand-in, see below | public domain (the original) |
 | `gbcore.h` / `gbcore.cpp` | the gate between the player and the core (C++) | as the rest of the project |
 
-Taken from `drhelius/Gearboy`, commit `542f60b7`. Nothing under `core/` is
-modified.
+Taken from `drhelius/Gearboy`, commit `542f60b7`. One thing under
+`core/` is changed: `Cartridge::GatherMetadata()` in `Cartridge.cpp` keeps the
+number of RAM banks to what the memory rule of the cartridge type allocates
+(the lines marked `Sonix:`). The header may declare more, and the rules size
+their saves by that number. `tools/test-gbsave.sh` checks it.
 
 ## The gate
 
@@ -37,7 +40,7 @@ Gearboy pulls in miniz for two things: the CRC32 it identifies the M161 and Mult
 
 Real miniz also cannot sit beside what the player already carries. `src/system/image/miniz` is the inflate subset that decodes cover-art PNGs, and the two export the same symbols; the link stops at `multiple definition of tinfl_decompressor_free`.
 
-So `miniz/` here is 130 lines: the real zlib CRC32, and a zip reader that always answers "not a zip". Gearboy's own sources stay byte-identical to upstream. If an update starts calling a miniz symbol that is not in the stand-in, the link says so.
+So `miniz/` here is 130 lines: the real zlib CRC32, and a zip reader that always answers "not a zip". Gearboy's own sources need no change for it. If an update starts calling a miniz symbol that is not in the stand-in, the link says so.
 
 ## Building
 
@@ -78,3 +81,6 @@ cp /tmp/gearboy/src/*.cpp /tmp/gearboy/src/*.h              src/gb/core/
 cp /tmp/gearboy/src/audio/*.cpp /tmp/gearboy/src/audio/*.h  src/gb/core/audio/
 cp /tmp/gearboy/LICENSE                                     src/gb/core/LICENSE
 ```
+
+Then put the `Sonix:` lines back into `Cartridge.cpp`, and give a cartridge type
+that is new its own bound there.

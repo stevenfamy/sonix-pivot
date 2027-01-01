@@ -1005,7 +1005,7 @@ sonix-player/
 │   │   └── rockboxdev.sh
 │   │
 │   ├── src/
-│   │   ├── gb/                      Gearboy, upstream and untouched
+│   │   ├── gb/                      Gearboy, upstream with one small change
 │   │   │   ├── core/                78 files: the emulator itself
 │   │   │   └── miniz/               reads a ROM straight out of a .zip
 │   │   │
