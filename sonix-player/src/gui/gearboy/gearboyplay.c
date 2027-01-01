@@ -21,6 +21,7 @@
 #include "src/system/gearboy/gbinput.h"
 #include "src/system/gearboy/gearboy.h"
 #include "src/system/core/lang.h"
+#include "src/system/device/power.h"
 
 lv_obj_t *gearboyplay_screen;
 
@@ -622,6 +623,10 @@ static void poll_cb(lv_timer_t *timer) {
 
 	report_state_result();
 
+	// While the game has the glass LVGL sees no touch, and the idle timer would
+	// put the screen out in the middle of it.
+	power_hold_screen_on(gearboy_running() && !gearboy_paused());
+
 	const uint16_t *pixels = gearboy_screen();
 
 	// The signal is the frame COUNTER, not gearboy_running(): that is true
@@ -669,6 +674,20 @@ static void poll_cb(lv_timer_t *timer) {
 // entering and leaving
 // ---------------------------------------------------------------------------
 
+// The screen is going dark: the game stops, and the menu is what the wake opens
+// on. A save state under way is finished behind it. On the settings page opened
+// from the game it is paused already, and the menu is not for that page.
+static void screen_dark_cb(void) {
+	if (!gearboy_running()) {
+		return;
+	}
+	gearboy_set_paused(true);
+	if (lv_screen_active() == gearboyplay_screen && !visiting_settings) {
+		waiting_for_state = false;
+		menu_open();
+	}
+}
+
 static void screen_loaded_cb(lv_event_t *e) {
 	(void)e;
 
@@ -711,6 +730,7 @@ static void screen_unloaded_cb(lv_event_t *e) {
 	(void)e;
 
 	lv_timer_pause(poll_timer);
+	power_hold_screen_on(false);
 
 	if (menu_layer) {
 		lv_obj_set_hidden(menu_layer, true);
@@ -865,6 +885,8 @@ void gearboyplay_init(gui_config_t *cfg) {
 
 	poll_timer = lv_timer_create(poll_cb, POLL_MS, NULL);
 	lv_timer_pause(poll_timer);
+	power_pause_in_standby(poll_timer);
+	power_set_blank_hook(screen_dark_cb);
 
 	lv_obj_add_event_cb(gearboyplay_screen, screen_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
 	lv_obj_add_event_cb(gearboyplay_screen, screen_unloaded_cb, LV_EVENT_SCREEN_UNLOADED, NULL);

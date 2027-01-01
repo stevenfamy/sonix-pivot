@@ -716,6 +716,9 @@ static bool bluetooth_in_use(void) {
 // switched on but idle: counting those would let one forgotten toggle disable
 // the automatic shutdown for good.
 //
+// Nor is a paused game: the screen going dark pauses it, and its save is on the
+// card.
+//
 // A key pressed with the screen dark counts. Skipping tracks in a pocket is the
 // user doing something, and switching off under their fingers is not what a
 // shutdown timer is for.
@@ -724,7 +727,7 @@ static bool player_is_busy(bool playing, uint32_t input_idle) {
 		   input_idle < POWER_TICK_DARK_MS * 2 ||  // a key just pressed
 		   usbdac_is_active() ||				   // a computer feeding the DAC
 		   usb_storage_active() ||				   // the card exported over USB
-		   gearboy_running() ||					   // the emulator
+		   (gearboy_running() && !gearboy_paused()) || // the emulator
 		   library_scan_running() ||			   // a scan, which is also writing to the card
 		   audiobookdb_scan_running() || wifitransfer_running() || receiver_session() ||
 		   sonixlink_is_connected() || // a phone driving the player, not a switch left on
@@ -1313,6 +1316,10 @@ static void suspend_if_idle(uint32_t now, bool playing) {
 		mem_skip("music is playing");
 		return;
 	}
+	if (gearboy_running() && !gearboy_asleep()) {
+		mem_skip("a game is running");
+		return;
+	}
 	if (filetree_busy()) {
 		mem_skip("the file manager is still at work");
 		return;
@@ -1518,9 +1525,16 @@ static bool (*g_wake_hook)(void);
 
 void power_set_wake_hook(bool (*cb)(void)) { g_wake_hook = cb; }
 
+static void (*g_blank_hook)(void);
+
+void power_set_blank_hook(void (*cb)(void)) { g_blank_hook = cb; }
+
 void power_screen_off(void) {
 	if (!g_screen_on) {
 		return;
+	}
+	if (g_blank_hook) {
+		g_blank_hook();
 	}
 	pageflip_finish(); // nothing draws its end once the panel is dark
 	g_screen_on = false;

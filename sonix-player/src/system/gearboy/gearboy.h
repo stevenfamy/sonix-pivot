@@ -93,9 +93,15 @@ void gearboy_set_keys(uint16_t mask);
 // Audio is not closed: the PCM stays open and is fed silence, one frame at a
 // time. Closing it would mean reopening on resume, and reopening a PCM here
 // takes half a second; keeping it open and fed is also what paces the loop,
-// which without the audio metronome would have to fall back to usleep.
+// which without the audio metronome would have to fall back to usleep. Only when
+// the screen goes dark over a paused game is it closed, until the game resumes.
 void gearboy_set_paused(bool paused);
 bool gearboy_paused(void);
+
+// True when a paused game no longer stands in the way of a suspend: the screen
+// has gone dark over it, its PCM is closed and nothing of it is being written.
+// False without a game.
+bool gearboy_asleep(void);
 
 // Saves or reloads machine state. Neither call does the work: they post a
 // request that the emulator thread services between frames. The core is not

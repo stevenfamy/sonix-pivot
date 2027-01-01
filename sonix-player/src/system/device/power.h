@@ -155,6 +155,11 @@ void power_pause_in_standby(lv_timer_t *timer);
 // own period -- and run once immediately -- at the wake.
 void power_slow_in_standby(lv_timer_t *timer, uint32_t standby_period_ms);
 
+// A hook run on the UI thread as the screen is about to go dark, whatever the
+// reason, with the panel and the touch still on. The Game Boy's page pauses the
+// game in it. NULL clears it.
+void power_set_blank_hook(void (*cb)(void));
+
 // A hook run on the UI thread at both ends of a screen-off: once with the
 // panel freshly dark (so whatever it puts up is what the framebuffer holds,
 // and the next wake opens on it rather than on the page) and once as the panel

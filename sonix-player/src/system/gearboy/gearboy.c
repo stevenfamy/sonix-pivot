@@ -27,6 +27,7 @@ uint32_t gearboy_frame_count(void) { return 0; }
 void gearboy_set_keys(uint16_t mask) { (void)mask; }
 void gearboy_set_paused(bool paused) { (void)paused; }
 bool gearboy_paused(void) { return false; }
+bool gearboy_asleep(void) { return false; }
 void gearboy_request_savestate(void) {}
 void gearboy_request_loadstate(void) {}
 int gearboy_take_state_result(void) { return 0; }
@@ -47,6 +48,7 @@ void gearboy_refresh_video_settings(void) {}
 #include "src/gb/gbcore.h"
 #include "src/system/audio/audio.h"
 #include "src/system/core/config.h"
+#include "src/system/device/power.h"
 #include "src/system/gearboy/gbdb.h"
 #include "src/system/streaming/radio.h"
 
@@ -120,6 +122,10 @@ static volatile int gb_ready_index = -1;
 static volatile uint32_t frame_count;
 static volatile uint16_t key_mask;
 static volatile bool paused_flag;
+
+// Paused with the screen dark, the PCM closed and no save on its way: see
+// gearboy_asleep(). Until the game resumes, the screen coming back or not.
+static volatile bool asleep_flag;
 
 // Requests from the in-game menu and their outcome. Plain bools and an int
 // written by one thread and read by the other: neither can observe a half
@@ -215,6 +221,7 @@ bool gearboy_present(void) {
 uint32_t gearboy_frame_count(void) { return frame_count; }
 void gearboy_set_keys(uint16_t mask) { key_mask = mask; }
 bool gearboy_paused(void) { return paused_flag; }
+bool gearboy_asleep(void) { return running_flag && paused_flag && asleep_flag; }
 
 void gearboy_set_paused(bool paused) {
 	if (paused) {
@@ -222,6 +229,10 @@ void gearboy_set_paused(bool paused) {
 		// and without this the direction they were holding would stay pressed
 		// until play resumes.
 		key_mask = 0;
+	} else if (asleep_flag) {
+		// The PCM was given back in the dark and a key may have started the
+		// music since: as at the start of a game.
+		audio_stop();
 	}
 	paused_flag = paused;
 }
@@ -499,6 +510,19 @@ static void publish_frame(void) {
 // the worker thread
 // ---------------------------------------------------------------------------
 
+// If the PCM does not open the game still runs, silently: a mute game beats a
+// game that will not start.
+static bool open_audio(void) {
+	if (radio_is_playing()) {
+		radio_stop(); // it does not give way by itself
+	}
+	bool ok = audio_external_begin_latency(SAMPLE_RATE, 2, 16, AUDIO_BUFFER_MS);
+	if (!ok) {
+		fprintf(stderr, "gearboy: no audio; playing silently\n");
+	}
+	return ok;
+}
+
 static void *emu_worker(void *unused) {
 	(void)unused;
 
@@ -555,17 +579,8 @@ static void *emu_worker(void *unused) {
 
 	printf("gearboy: %s (%s) -- %s\n", title, gb_core_rom_name(core), gb_core_is_color(core) ? "colour" : "DMG");
 
-	if (radio_is_playing()) {
-		radio_stop(); // it does not give way by itself
-	}
-
-	// If the PCM does not open the game still runs, silently: a mute game beats
-	// a game that will not start. Without it there is no clock either, so the
-	// loop has to pace itself.
-	bool have_audio = audio_external_begin_latency(SAMPLE_RATE, 2, 16, AUDIO_BUFFER_MS);
-	if (!have_audio) {
-		fprintf(stderr, "gearboy: no audio; playing silently\n");
-	}
+	// Without audio there is no clock either, so the loop has to pace itself.
+	bool have_audio = open_audio();
 
 	bool was_paused = false;
 	int frames_to_look = LOOK_FRAMES;
@@ -611,7 +626,17 @@ static void *emu_worker(void *unused) {
 				}
 			}
 
-			if (have_audio) {
+			// In the dark nobody is about to resume, and the device does not
+			// suspend with a PCM open: it is given back.
+			if (!asleep_flag && !power_screen_is_on() && (!on_way.data || saver_done)) {
+				saver_settle();
+				audio_external_end();
+				asleep_flag = true;
+			}
+
+			if (asleep_flag) {
+				usleep(power_screen_is_on() ? 16000 : 200 * 1000);
+			} else if (have_audio) {
 				memset(audio_buf, 0, (size_t)PAUSE_FRAMES * 2 * sizeof(*audio_buf));
 				audio_external_write(audio_buf, PAUSE_FRAMES);
 			} else {
@@ -620,6 +645,10 @@ static void *emu_worker(void *unused) {
 			continue;
 		}
 		was_paused = false;
+		if (asleep_flag) {
+			asleep_flag = false;
+			have_audio = have_audio && open_audio();
+		}
 
 		gb_core_set_keys(core, key_mask);
 
@@ -711,6 +740,7 @@ bool gearboy_start(const char *rom_path_in, const char *title_in) {
 	gb_ready_index = -1;
 	key_mask = 0;
 	paused_flag = false;
+	asleep_flag = false;
 	want_savestate = false;
 	want_loadstate = false;
 	state_result = 0;

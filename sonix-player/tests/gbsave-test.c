@@ -26,12 +26,15 @@ static int failures;
 
 // --- what the emulator thread asks of the rest of the player ---
 
-static volatile int pcm_open;
+static volatile bool screen_on = true;
+static volatile int pcm_open, pcm_opened;
 
+bool power_screen_is_on(void) { return screen_on; }
 void audio_stop(void) {}
 bool audio_external_begin_latency(int rate, int channels, int bits, int buffer_ms) {
 	(void)rate, (void)channels, (void)bits, (void)buffer_ms;
 	pcm_open = 1;
+	pcm_opened++;
 	return true;
 }
 int audio_external_write(const void *frames, int count) {
@@ -255,6 +258,27 @@ static void test_shutdown(void) {
 	gearboy_stop();
 }
 
+static void test_dark(void) {
+	start("Games/GB/a.gb");
+	CHECK(!gearboy_asleep());
+	press(GB_KEY_B);
+	gearboy_set_paused(true);
+	usleep(100 * 1000);
+	CHECK(pcm_open && !gearboy_asleep()); // the menu is up
+	screen_on = false;
+	CHECK(wait_for(gearboy_asleep, 2000));
+	CHECK(!pcm_open);
+	CHECK(first_byte(SAV_A, RAM) == 0x43);
+	screen_on = true;
+	int opened = pcm_opened;
+	gearboy_set_paused(false);
+	CHECK(!gearboy_asleep());
+	play(5);
+	CHECK(pcm_open && pcm_opened == opened + 1);
+	gearboy_stop();
+	CHECK(!pcm_open);
+}
+
 static void test_state(void) {
 	static const char *const STATE = "Games/Saves/GB/a.gb.state1";
 	start("Games/GB/a.gb");
@@ -355,6 +379,7 @@ int main(int argc, char **argv) {
 	test_while_playing();
 	test_failed_write();
 	test_shutdown();
+	test_dark();
 	test_state();
 	test_one_name();
 	test_old_taken_over();
