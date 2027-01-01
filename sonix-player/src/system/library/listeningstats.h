@@ -18,7 +18,7 @@ typedef struct {
 } stats_rank_t;
 typedef struct {
 	bool available;
-	unsigned session;
+	unsigned session, revision; // library_stats_session() and library_stats_revision() of what was read
 	stats_period_t period;
 	char from[11], until[11]; // inclusive start, exclusive end; empty for All
 	double seconds;
@@ -39,6 +39,8 @@ unsigned library_stats_revision(void);
 // Rejects a write from a previous mount, including after swapping SD cards.
 void library_stats_record(unsigned session, const char *path, const char *day, double seconds, int plays);
 // Potentially large GROUP BY queries: call on a background thread. Fixed-size result.
+// The library is free for others between two of the queries; the result is of
+// one state of it all the same.
 void library_stats_read(stats_period_t period, time_t now, listening_stats_t *out);
 
 #endif

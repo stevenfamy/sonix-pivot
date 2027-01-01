@@ -55,7 +55,7 @@ static int section_rows[STATS_KINDS], edge_padding, page_width;
 static stats_period_t period = STATS_WEEK;
 static stats_kind_t list_kind = STATS_ARTISTS;
 static listening_stats_t *data;
-static unsigned ticket, seen_revision, data_revision;
+static unsigned ticket, seen_revision;
 static int seen_day, data_day;
 static bool busy, dirty;
 static bool changing_period = true; // the page is blank until it has been read
@@ -66,7 +66,7 @@ static const char *const period_tags[] = {"stats_week", "stats_month", "stats_ye
 static const char *const kind_tags[] = {"artists", "albums", "search_tracks_2"};
 static pthread_mutex_t result_lock = PTHREAD_MUTEX_INITIALIZER;
 typedef struct {
-	unsigned ticket, revision;
+	unsigned ticket;
 	int day;
 	stats_period_t period;
 	listening_stats_t result;
@@ -527,7 +527,6 @@ static void *worker(void *arg) {
 	thread_be_low_priority("listening stats");
 	time_t now = time(NULL);
 	job->day = local_day(now);
-	job->revision = library_stats_revision();
 	library_stats_read(job->period, now, &job->result);
 	pthread_mutex_lock(&result_lock);
 	completed = job;
@@ -566,13 +565,13 @@ static void tick(lv_timer_t *timer) {
 				data = malloc(sizeof(*data));
 			if (data) {
 				memcpy(data, &job->result, sizeof(*data));
-				data_revision = seen_revision = job->revision;
+				seen_revision = data->revision;
 				data_day = seen_day = job->day;
 				paint();
 			} else
 				dirty = true; // no memory for it now
 		} else if (visible() && (!data || data->period != period || data->session != library_stats_session() ||
-				   data_revision != library_stats_revision() || data_day != local_day(time(NULL)))) {
+				   data->revision != library_stats_revision() || data_day != local_day(time(NULL)))) {
 			dirty = true;
 		}
 		free(job);
@@ -701,7 +700,7 @@ static void loaded(lv_event_t *e) {
 	last_refresh = changed_at = lv_tick_get();
 	paint();
 	if (!data || data->period != period || data->session != library_stats_session() ||
-		data_revision != library_stats_revision() || data_day != local_day(time(NULL))) {
+		data->revision != library_stats_revision() || data_day != local_day(time(NULL))) {
 		request();
 	} else {
 		dirty = false;

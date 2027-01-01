@@ -12,6 +12,7 @@
 #include <errno.h>
 #include <limits.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -343,8 +344,11 @@ static const char *const SORT_INDEXES[] = {
 #define SCAN_LOG_EVERY 200
 
 static sqlite3 *db;
-static unsigned stats_session = 1;
-static unsigned stats_revision = 1;
+// The counters of this file are changed with db_lock held and read without it:
+// the interface looks at them many times a second, and the lock can be held for
+// as long as a large query runs.
+static atomic_uint stats_session = 1;
+static atomic_uint stats_revision = 1;
 static pthread_mutex_t db_lock = PTHREAD_MUTEX_INITIALIZER;
 
 // Bumped whenever a row's identity can have changed underneath a list that is
@@ -386,8 +390,8 @@ typedef enum {
 	GEN_COUNT,
 } gen_domain_t;
 
-static unsigned generation[GEN_COUNT] = {1, 1, 1};
-static unsigned track_stats_revision = 1;
+static atomic_uint generation[GEN_COUNT] = {1, 1, 1};
+static atomic_uint track_stats_revision = 1;
 
 static gen_domain_t domain_of(library_list_t kind) {
 	switch (kind) {
@@ -413,19 +417,9 @@ static void bump_all_generations(void) {
 	}
 }
 
-unsigned library_revision(library_list_t kind) {
-	pthread_mutex_lock(&db_lock);
-	unsigned value = generation[domain_of(kind)];
-	pthread_mutex_unlock(&db_lock);
-	return value;
-}
+unsigned library_revision(library_list_t kind) { return generation[domain_of(kind)]; }
 
-unsigned library_track_stats_revision(void) {
-	pthread_mutex_lock(&db_lock);
-	unsigned value = track_stats_revision;
-	pthread_mutex_unlock(&db_lock);
-	return value;
-}
+unsigned library_track_stats_revision(void) { return track_stats_revision; }
 
 static pthread_t scan_thread;
 static volatile bool scan_running;
@@ -3495,14 +3489,9 @@ static int read_numbers(const char *sql, int *out, int max) {
 
 // Not a generation: no handle is older for a change of the rules, and a queue
 // that thinks its playlist changed deals what is left of it again.
-static unsigned smart_revision = 1;
+static atomic_uint smart_revision = 1;
 
-unsigned library_smart_revision(void) {
-	pthread_mutex_lock(&db_lock);
-	unsigned value = smart_revision;
-	pthread_mutex_unlock(&db_lock);
-	return value;
-}
+unsigned library_smart_revision(void) { return smart_revision; }
 
 int library_smart_ids(int *ids, int max) { return read_numbers("SELECT id FROM SMART_LISTS ORDER BY id", ids, max); }
 
@@ -3815,10 +3804,7 @@ bool library_index_stale(const library_index_t *ix) {
 	if (!ix) {
 		return true;
 	}
-	pthread_mutex_lock(&db_lock);
-	bool stale = ix->generation != generation[ix->domain];
-	pthread_mutex_unlock(&db_lock);
-	return stale;
+	return ix->generation != generation[ix->domain];
 }
 
 bool library_index_buckets(const library_index_t *ix, int counts[LIBRARY_INDEX_BUCKETS]) {
@@ -6131,7 +6117,7 @@ typedef struct {
 	bool lists_failed; // memory ran out: nothing is taken out this time
 } walk_t;
 
-static unsigned pins_revision = 1;
+static atomic_uint pins_revision = 1;
 
 static sqlite3_stmt *stmt_under_media;
 static sqlite3_stmt *stmt_under_folders;
@@ -8329,12 +8315,7 @@ void library_set_log_database(bool enabled) {
 
 // Whether there is an index to ask at all. False while the card is exported to
 // a computer, while it is out, and before the first open.
-bool library_is_open(void) {
-	pthread_mutex_lock(&db_lock);
-	bool open = db != NULL;
-	pthread_mutex_unlock(&db_lock);
-	return open;
-}
+bool library_is_open(void) { return __atomic_load_n(&db, __ATOMIC_ACQUIRE) != NULL; }
 
 bool library_scan_running(void) { return scan_running; }
 
@@ -9693,19 +9674,10 @@ int library_search(const char *query, int per_category, library_search_cb_t cb, 
 // ---------------------------------------------------------------------------
 // Listening statistics. The library mutex protects close/removal as well as
 // these statements. No SQLite handle escapes onto a worker or outlives a card.
-unsigned library_stats_session(void) {
-	pthread_mutex_lock(&db_lock);
-	unsigned value = stats_session;
-	pthread_mutex_unlock(&db_lock);
-	return value;
-}
+unsigned library_stats_session(void) { return stats_session; }
 
-unsigned library_stats_revision(void) {
-	pthread_mutex_lock(&db_lock);
-	unsigned value = stats_revision + stats_session + generation[GEN_MEDIA];
-	pthread_mutex_unlock(&db_lock);
-	return value;
-}
+// Each of them only goes up: the same sum is the same three.
+unsigned library_stats_revision(void) { return stats_revision + stats_session + generation[GEN_MEDIA]; }
 
 void library_stats_record(unsigned session, const char *path, const char *day, double seconds, int plays) {
 	if (!path || !path[0] || !day || (strlen(day) != 10 && day[0]) || seconds < 0 || plays < 0)
@@ -9802,7 +9774,28 @@ static void stats_copy(sqlite3_stmt *s, int col, char *out, size_t size) {
 	snprintf(out, size, "%s", text ? text : "");
 }
 
-void library_stats_read(stats_period_t period, time_t now, listening_stats_t *out) {
+#define STATS_TRIES 3	  // of a read others may come between
+#define STATS_GAP_US 1000 // for whoever waits for the library to get it
+
+// Between two queries of a read, with db_lock held: lets the others at the
+// library, unless the read is to be whole. False, and db_lock let go of, when
+// what has been read so far is of another state than what is there now: a play
+// was counted, the library changed, or it was closed.
+static bool stats_gap(const listening_stats_t *out, bool whole) {
+	if (whole) {
+		return true;
+	}
+	pthread_mutex_unlock(&db_lock);
+	usleep(STATS_GAP_US);
+	pthread_mutex_lock(&db_lock);
+	if (db && out->revision == library_stats_revision()) {
+		return true;
+	}
+	pthread_mutex_unlock(&db_lock);
+	return false;
+}
+
+static bool stats_read_once(stats_period_t period, time_t now, listening_stats_t *out, bool whole) {
 	memset(out, 0, sizeof(*out));
 	if (period < STATS_WEEK || period > STATS_ALL)
 		period = STATS_WEEK;
@@ -9810,9 +9803,10 @@ void library_stats_read(stats_period_t period, time_t now, listening_stats_t *ou
 	stats_dates(period, now, out);
 	pthread_mutex_lock(&db_lock);
 	out->session = stats_session;
+	out->revision = library_stats_revision();
 	if (!db) {
 		pthread_mutex_unlock(&db_lock);
-		return;
+		return true;
 	}
 	out->available = true;
 	sqlite3_stmt *s = NULL;
@@ -9844,6 +9838,9 @@ void library_stats_read(stats_period_t period, time_t now, listening_stats_t *ou
 	}
 	sqlite3_finalize(s);
 	s = NULL;
+	if (!stats_gap(out, whole)) {
+		return false;
+	}
 	const char *bucket = period == STATS_YEAR ? "substr(day,1,7)" : "day";
 	snprintf(sql, sizeof(sql), "SELECT %s,SUM(seconds) FROM %s WHERE day>=?1 AND day%s?2 GROUP BY 1",
 			 bucket, daily_source, period == STATS_ALL ? "<=" : "<");
@@ -9860,6 +9857,9 @@ void library_stats_read(stats_period_t period, time_t now, listening_stats_t *ou
 	sqlite3_finalize(s);
 	s = NULL;
 	if (period == STATS_YEAR) {
+		if (!stats_gap(out, whole)) {
+			return false;
+		}
 		snprintf(sql, sizeof(sql), "SELECT CAST(strftime('%%j',day) AS INTEGER), SUM(plays)"
 				 " FROM %s WHERE day>=?1 AND day<?2 GROUP BY day", daily_source);
 		if (sqlite3_prepare_v2(db, sql, -1, &s, NULL) == SQLITE_OK) {
@@ -9893,6 +9893,9 @@ void library_stats_read(stats_period_t period, time_t now, listening_stats_t *ou
 		         "m.rowid=(SELECT rowid FROM MEDIA_TABLE WHERE path=d.path LIMIT 1)", source);
 	}
 	for (int kind = 0; kind < STATS_KINDS; kind++) {
+		if (!stats_gap(out, whole)) {
+			return false;
+		}
 		const char *artist = artist_links ? "COALESCE(l.artist,t.artist,'')" : "COALESCE(t.artist,'')";
 		const char *group = kind == STATS_ARTISTS  ? artist
 		                    : kind == STATS_ALBUMS ? "t.album_value COLLATE NOCASE"
@@ -9922,29 +9925,25 @@ void library_stats_read(stats_period_t period, time_t now, listening_stats_t *ou
 		s = NULL;
 	}
 	pthread_mutex_unlock(&db_lock);
+	return true;
+}
+
+// Changed in the middle, it is read again; changed every time, as it can be
+// while a scan runs, a last time without letting go of the library.
+void library_stats_read(stats_period_t period, time_t now, listening_stats_t *out) {
+	for (int tries = 0; !stats_read_once(period, now, out, tries == STATS_TRIES); tries++) {
+	}
 }
 
 // ---------------------------------------------------------------------------
 // Home: what is pinned to it, and the albums played last
 // ---------------------------------------------------------------------------
 
-static unsigned lists_revision_locked(void) {
+unsigned library_lists_revision(void) {
 	return pins_revision + smart_revision + stats_session + generation[GEN_MEDIA] + generation[GEN_PLAYLISTS];
 }
 
-unsigned library_lists_revision(void) {
-	pthread_mutex_lock(&db_lock);
-	unsigned value = lists_revision_locked();
-	pthread_mutex_unlock(&db_lock);
-	return value;
-}
-
-unsigned library_home_revision(void) {
-	pthread_mutex_lock(&db_lock);
-	unsigned value = lists_revision_locked() + stats_revision;
-	pthread_mutex_unlock(&db_lock);
-	return value;
-}
+unsigned library_home_revision(void) { return library_lists_revision() + stats_revision; }
 
 // The first track of an album or an artist, in the order of its list. False
 // when there is none. With db_lock held.
