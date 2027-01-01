@@ -158,6 +158,12 @@ int main(void) {
 	clean(cut, true), clean(whole, true), clean(tag, true);
 	assert(!strcmp(cut, "ab") && !strcmp(whole, "ab\xE5\xAE\x87") && !strcmp(tag, "a < b > c d <e> <"));
 	assert(!strcmp(artistbio_language("Čeština"), "cs") && !strcmp(artistbio_language("Klingon"), "en"));
+
+	// Who is told where this player comes from, and who is not.
+	static const char *const told[] = {"musicbrainz.org", "www.wikidata.org", "de.wikipedia.org", "JA.Wikipedia.org"};
+	static const char *const not_told[] = {"api.deezer.com", "notwikipedia.org", "wikipedia.org.example.com", "org", ""};
+	for (int i = 0; i < 4; i++) assert(strstr(http_user_agent_contact(told[i]), "github.com/"));
+	for (int i = 0; i < 5; i++) assert(!http_user_agent_contact(not_told[i])[0]);
 	puts("artistbio ok");
 	return 0;
 }

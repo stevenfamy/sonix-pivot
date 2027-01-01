@@ -4,6 +4,8 @@
 #include <pthread.h>
 #include <stdbool.h>
 #include <stddef.h>
+#include <string.h>
+#include <strings.h>
 
 // A very small HTTP/1.1 client.
 //
@@ -29,6 +31,20 @@
 // What the server is told this client is. radio-browser.info asks for a
 // descriptive agent of the form appname/version.
 #define HTTP_USER_AGENT "SonixPlayer/1.0"
+
+// What comes after it: MusicBrainz and the Wikimedia sites ask who to turn to when
+// a program misbehaves, and may shut out one that does not say. Nobody else is told.
+static inline const char *http_user_agent_contact(const char *host) {
+	static const char *const asks[] = {"musicbrainz.org", "wikipedia.org", "wikidata.org"};
+	size_t len = strlen(host);
+	for (int i = 0; i < 3; i++) {
+		size_t n = strlen(asks[i]);
+		if (len >= n && strcasecmp(host + len - n, asks[i]) == 0 && (len == n || host[len - n - 1] == '.')) {
+			return " ( https://github.com/stevenfamy/sonix-pivot )";
+		}
+	}
+	return "";
+}
 
 // Fetches `url` into a freshly malloc'd, NUL-terminated buffer. The caller
 // frees it. `out_len` may be NULL. Redirects (301/302/303/307/308) are
