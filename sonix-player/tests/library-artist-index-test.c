@@ -172,6 +172,26 @@ static void check_folder_tracks(void) {
 	assert(exec("DELETE FROM MEDIA_TABLE WHERE path LIKE '/sd/%'"));
 }
 
+static bool take_album(const char *name, const char *path, const char *artist, void *user) {
+	(void)path, (void)artist;
+	char title[64];
+	library_album_title(name, title, sizeof(title));
+	strcat(user, title), strcat(user, ";");
+	return true;
+}
+
+static void check_albums_of(void) {
+	char got[256] = "";
+	assert(library_for_each(LIBRARY_LIST_ALBUMS, LIBRARY_FILTER_ARTIST, "The Beatles", take_album, got) == 2);
+	assert(!strcmp(got, "Album 0;Album 2;"));
+	got[0] = '\0';
+	assert(library_for_each(LIBRARY_LIST_ALBUMS, LIBRARY_FILTER_ALBUM_ARTIST, "Zebra", take_album, got) == 1);
+	assert(!strcmp(got, "Album 3;"));
+	assert(library_for_each(LIBRARY_LIST_ALBUMS, LIBRARY_FILTER_ARTIST, "Nobody", take_album, got) == 0);
+	got[0] = '\0';
+	assert(library_for_each(LIBRARY_LIST_ALBUMS, LIBRARY_FILTER_NONE, NULL, take_album, got) == 8);
+}
+
 int main(void) {
 	assert(sqlite3_open(":memory:", &db) == SQLITE_OK);
 	assert(sqlite3_create_collation(db, "listorder", SQLITE_UTF8, NULL, library_collate_listorder) == SQLITE_OK);
@@ -208,6 +228,7 @@ int main(void) {
 		check(LIBRARY_ORDER_ARTIST_DESC, true);
 		check(LIBRARY_ORDER_DEFAULT, false);
 		check(LIBRARY_ORDER_DEFAULT, true);
+		check_albums_of();
 	}
 	check_album_merge();
 	sqlite3_close(db);

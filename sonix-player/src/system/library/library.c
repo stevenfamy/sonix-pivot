@@ -2923,7 +2923,7 @@ int library_for_each_ordered(library_list_t kind, library_filter_t filter, const
 		return 0; // a search is read through a handle
 	}
 
-	char sql[512];
+	char sql[1024];
 	const char *col = filter_column(filter);
 	// Same choice the handles make, for the same reason (see list_sql): the two
 	// expressions order identically, one of them with an index behind it.
@@ -2960,9 +2960,13 @@ int library_for_each_ordered(library_list_t kind, library_filter_t filter, const
 		if (kind == LIBRARY_LIST_ALBUMS) {
 			// An album row wants its cover, and covers hang off files: hand the
 			// caller one representative track per album to load the art from.
+			// With a filter, those with a track of that artist, genre or year.
+			bool some = col && value;
 			snprintf(sql, sizeof(sql),
 					 "SELECT " ALBUM_GROUP_VALUE ", " ALBUM_GROUP_FIRST("m.path") ", NULL FROM ALBUM_GROUP_TABLE g"
-					 " WHERE album <> '' ORDER BY %s",
+					 " WHERE album <> ''%s%s%s ORDER BY %s",
+					 some ? " AND (album, album_key) IN (SELECT album, album_key FROM MEDIA_TABLE WHERE " : "",
+					 some ? filter_where(filter) : "", some ? ")" : "",
 					 list_uses_sortkey(kind) ? "sortkey" : "album COLLATE listorder");
 		} else if (list_uses_sortkey(kind)) {
 			snprintf(sql, sizeof(sql), "SELECT %s, NULL, NULL FROM %s WHERE %s <> '' ORDER BY sortkey",
@@ -2978,7 +2982,7 @@ int library_for_each_ordered(library_list_t kind, library_filter_t filter, const
 	int count = 0;
 	sqlite3_stmt *stmt = NULL;
 	if (db && sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) == SQLITE_OK) {
-		if (col && value && kind == LIBRARY_LIST_TRACKS) {
+		if (sqlite3_bind_parameter_count(stmt)) {
 			sqlite3_bind_text(stmt, 1, value, -1, SQLITE_TRANSIENT);
 		}
 		while (sqlite3_step(stmt) == SQLITE_ROW) {
