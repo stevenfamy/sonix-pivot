@@ -123,6 +123,18 @@ static bool read_sysfs_line(const char *dir, const char *name, const char *node,
 
 // Which supply the level came from, for the one-off diagnostic below.
 static char battery_source[288];
+// The one with a thermometer. On the R1 that is not the one with the level.
+static char temperature_source[288];
+
+static bool read_temperature(const char *name, int *tenths) {
+	char text[24];
+	if (!name[0] || !read_sysfs_line(POWER_SUPPLY_DIR, name, "temp", text, sizeof(text))) {
+		return false;
+	}
+	*tenths = atoi(text);
+	// Nought is what a driver without a sensor answers.
+	return *tenths != 0 && *tenths > -300 && *tenths < 900;
+}
 
 // Reads a battery's charge level. `capacity` is the usual node, but not every
 // gauge exposes it as a file even when it reports it -- the stock player also
@@ -224,6 +236,11 @@ static void scan_power_supplies(int *percent, bool *charging) {
 				snprintf(battery_source, sizeof(battery_source), "%s", de->d_name);
 			}
 
+			int tenths;
+			if (!temperature_source[0] && read_temperature(de->d_name, &tenths)) {
+				snprintf(temperature_source, sizeof(temperature_source), "%s", de->d_name);
+			}
+
 			char status[32];
 			if (read_sysfs_line(POWER_SUPPLY_DIR, de->d_name, "status", status, sizeof(status))) {
 				if (strcmp(status, "Charging") == 0 || strcmp(status, "Full") == 0) {
@@ -316,16 +333,7 @@ int read_battery_millivolts(void) {
 	return microvolts > 0 ? (int)(microvolts / 1000) : -1;
 }
 
-bool read_battery_temperature(int *tenths) {
-	char text[24];
-	if (!battery_source[0] || !read_sysfs_line(POWER_SUPPLY_DIR, battery_source, "temp", text, sizeof(text)) ||
-		!text[0]) {
-		return false;
-	}
-	*tenths = atoi(text);
-	// Nought is what a driver without a sensor answers.
-	return *tenths != 0 && *tenths > -300 && *tenths < 900;
-}
+bool read_battery_temperature(int *tenths) { return read_temperature(temperature_source, tenths); }
 
 // Set while something has deliberately stopped the charger -- DAC mode with
 // charging switched off. The hardware may still report a healthy charger on
