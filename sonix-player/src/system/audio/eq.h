@@ -177,10 +177,12 @@ int peq_response_tenths(int freq, int sample_rate);
 // added together, because that is what the ear gets:
 //
 //   - the headroom taken off the graphic equaliser and the parametric, an
-//     attenuation equal to their most boosted band, less whatever a negative
-//     parametric preamp already takes off, so never above zero;
-//   - MSEB's own normalisation, which is not a clip guard and can go either
-//     way (see the note over mseb_auto_preamp_db in eq.c).
+//     attenuation equal to the highest point of their curves together, less
+//     whatever a negative parametric preamp already takes off, so never above
+//     zero;
+//   - MSEB's own normalisation, which can go either way, as far as the whole
+//     curve fits under full scale with it (see the note over
+//     mseb_stock_level_db in eq.c).
 //
 // So the total may be positive, and a positive number is not a bug: a mostly
 // cutting MSEB setting hands some level back, which is what the stock player
@@ -191,7 +193,7 @@ int peq_response_tenths(int freq, int sample_rate);
 // saying so the equalizer looks like it is doing nothing.
 //
 // The figure holds for a normal sample rate (44.1 kHz and above), which is the
-// rate the MSEB half is asked at. On a 32 kHz or slower file the engine drops
+// rate it is asked at. On a 32 kHz or slower file the engine drops
 // the highest bands and measures a shorter band, so the real figure differs a
 // little from the one reported here.
 int eq_auto_headroom_tenths(void);

@@ -38,10 +38,14 @@ static void check_curve(void) {
 	}
 	biquad_t f[EQ_BANDS];
 	bool live[EQ_BANDS];
-	assert(graphic_filters(f, live, CURVE_RATE));
+	for (int band = 0; band < EQ_BANDS; band++) live[band] = graphic_filter(&f[band], band, CURVE_RATE);
 	for (int i = 0; i < EQ_CURVE_POINTS; i++) {
 		double freq = 31.25 * pow(2.0, (i - 8) / 16.0);
-		assert(fabs(sum[i] / 1000.0 - graphic_db_at(f, live, freq, CURVE_RATE)) < 0.01);
+		double w = 2.0 * M_PI * freq / CURVE_RATE, whole = 0.0;
+		for (int band = 0; band < EQ_BANDS; band++) {
+			if (live[band]) whole += 10.0 * log10(biquad_power_ratio_at(&f[band], cos(w), sin(w), cos(2.0 * w), sin(2.0 * w)));
+		}
+		assert(fabs(sum[i] / 1000.0 - whole) < 0.01);
 	}
 }
 
