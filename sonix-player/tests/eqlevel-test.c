@@ -37,7 +37,8 @@ const char *config_get(const char *section, const char *key, const char *fallbac
 long config_get_int(const char *section, const char *key, long fallback) { return (void)section, (void)key, fallback; }
 void config_set(const char *section, const char *key, const char *value) { (void)section, (void)key, (void)value; }
 void config_set_int(const char *section, const char *key, long value) { (void)section, (void)key, (void)value; }
-bool config_save(void) { return true; }
+static int saves;
+bool config_save(void) { return saves++, true; }
 
 static const int RATES[] = {44100, 96000, 192000};
 
@@ -281,6 +282,16 @@ int main(int argc, char **argv) {
 	bool seen = chain_active[MSEB_FILTERS];
 	printf("a change during a rebuild: %s\n", seen ? "heard" : "missed");
 	bad += !seen;
+
+	saves = 0;
+	band(0, PEQ_TYPE_PEAK, 1000, 30, 100);
+	peq_set_preamp(-10);
+	printf("files written by a band and a preamp: %d", saves);
+	bad += saves != 0;
+	saves = 0;
+	peq_reset();
+	printf(", by a reset: %d\n", saves);
+	bad += saves != 0;
 
 	assert(report || bad == 0);
 	puts("eqlevel: ok");

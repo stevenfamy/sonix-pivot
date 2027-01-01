@@ -137,10 +137,13 @@ void peq_set_enabled(bool enabled); // saved to config
 bool peq_get_enabled(void);
 
 void peq_get_band(int index, peq_band_t *out);
-void peq_set_band(int index, const peq_band_t *band); // clamped, saved to config
+void peq_set_band(int index, const peq_band_t *band); // clamped; NOT saved (see peq_save)
 
 int peq_get_preamp(void); // tenths of a dB
-void peq_set_preamp(int tenths);
+void peq_set_preamp(int tenths); // the same
+
+// Writes the file: when a finger lifts, and after a reset.
+void peq_save(void);
 
 // Every band off and back to its starting values, pre-gain included.
 void peq_reset(void);
@@ -167,11 +170,11 @@ bool peq_preset_delete(const char *name);
 typedef bool (*peq_preset_name_cb_t)(const char *name, void *user);
 int peq_preset_for_each(peq_preset_name_cb_t cb, void *user);
 
-// Magnitude response of the whole parametric chain at one frequency, in tenths
-// of a dB, pre-gain included. For the page's graph: the same coefficient
-// arithmetic that later runs on the audio, not a separately drawn curve, so
-// what is shown is what is heard.
-int peq_response_tenths(int freq, int sample_rate);
+// Magnitude response of the whole parametric chain at each of `count`
+// frequencies, in tenths of a dB, pre-gain included. For the page's graph: the
+// same coefficient arithmetic that later runs on the audio, not a separately
+// drawn curve, so what is shown is what is heard.
+void peq_response_tenths(const int *freqs, int count, int sample_rate, int32_t *out);
 
 // What the engine does to the level on its own, in tenths of a dB. Two stages
 // added together, because that is what the ear gets:

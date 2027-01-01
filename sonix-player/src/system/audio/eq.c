@@ -211,11 +211,6 @@ static void peq_store_band(int index) {
 	config_set_int("peq", key, b->q_cent);
 }
 
-static void peq_save_band(int index) {
-	peq_store_band(index);
-	config_save();
-}
-
 static void peq_load(void) {
 	peq_enabled = (int)config_get_int("peq", "enabled", 0);
 	peq_preamp_tenths =
@@ -658,7 +653,7 @@ void peq_set_band(int index, const peq_band_t *band) {
 	// Version bumped after the value: it is what the audio thread watches to
 	// know there is something new to read.
 	settings_version++;
-	peq_save_band(index);
+	peq_store_band(index);
 }
 
 int peq_get_preamp(void) { return peq_preamp_tenths; }
@@ -667,8 +662,9 @@ void peq_set_preamp(int tenths) {
 	peq_preamp_tenths = clamp_int(tenths, PEQ_PREAMP_MIN_TENTHS, PEQ_PREAMP_MAX_TENTHS);
 	settings_version++;
 	config_set_int("peq", "preamp", peq_preamp_tenths);
-	config_save();
 }
+
+void peq_save(void) { config_save(); }
 
 // ---------------------------------------------------------------------------
 // Parametric presets
@@ -1131,9 +1127,8 @@ void peq_reset_band(int index) {
 	if (index < 0 || index >= PEQ_BANDS) {
 		return;
 	}
-	peq_bands[index] = peq_default_band(index);
-	peq_save_band(index);
-	settings_version++;
+	peq_band_t b = peq_default_band(index);
+	peq_set_band(index, &b);
 }
 
 void peq_reset(void) {
@@ -1141,7 +1136,6 @@ void peq_reset(void) {
 		peq_reset_band(i);
 	}
 	peq_set_preamp(0);
-	settings_version++;
 }
 
 
@@ -1506,13 +1500,6 @@ static double biquad_power_ratio_at(const biquad_t *f, double cos1, double sin1,
 		return 1.0; // nothing sensible to report: read as 0 dB
 	}
 	return num2 / den2;
-}
-
-static double biquad_gain_db_at(const biquad_t *f, double w) {
-	double ratio = biquad_power_ratio_at(f, cos(w), sin(w), cos(2.0 * w), sin(2.0 * w));
-	// 10*log10 of the power ratio: it is already a squared magnitude, which
-	// saves a square root.
-	return 10.0 * log10(ratio);
 }
 
 // One of the graphic equaliser's filters at `rate`, coefficients only. False for
@@ -1882,33 +1869,32 @@ static void filters_rebuild(int rate) {
 // thread is using those.
 // ---------------------------------------------------------------------------
 
-int peq_response_tenths(int freq, int sample_rate) {
-	if (sample_rate <= 0 || freq <= 0 || freq * 2 >= sample_rate) {
-		return 0;
-	}
-
-	double total_db = peq_enabled ? (double)peq_preamp_tenths / 10.0 : 0.0;
-	double w = 2.0 * M_PI * (double)freq / (double)sample_rate;
-
+void peq_response_tenths(const int *freqs, int count, int sample_rate, int32_t *out) {
+	biquad_t f[PEQ_BANDS];
+	int live = 0;
 	for (int i = 0; i < PEQ_BANDS; i++) {
-		const peq_band_t *b = &peq_bands[i];
-		if (!b->on) {
-			continue;
+		if (peq_filter(&f[live], i, sample_rate)) {
+			live++;
 		}
-		int type = peq_filter_type(b->type);
-
-		biquad_t f;
-		memset(&f, 0, sizeof(f));
-		if (!biquad_set_coeffs(&f, type, b->freq, (double)b->gain_tenths / 10.0, (double)b->q_cent / 100.0,
-							   sample_rate)) {
-			continue;
-		}
-		total_db += biquad_gain_db_at(&f, w);
 	}
+	double preamp = peq_enabled ? (double)peq_preamp_tenths / 10.0 : 0.0;
 
-	// Rounded to the nearest tenth rather than truncated towards zero: half a
-	// tenth lost at every point drags the whole curve below the real one.
-	return (int)(total_db >= 0 ? total_db * 10.0 + 0.5 : total_db * 10.0 - 0.5);
+	for (int p = 0; p < count; p++) {
+		out[p] = 0;
+		if (freqs[p] <= 0 || freqs[p] * 2 >= sample_rate) {
+			continue;
+		}
+		double w = 2.0 * M_PI * (double)freqs[p] / (double)sample_rate;
+		double cos1 = cos(w), sin1 = sin(w);
+		double cos2 = 2.0 * cos1 * cos1 - 1.0, sin2 = 2.0 * sin1 * cos1;
+		double power = 1.0;
+		for (int i = 0; i < live; i++) {
+			power *= biquad_power_ratio_at(&f[i], cos1, sin1, cos2, sin2);
+		}
+		// Rounded to the nearest tenth rather than truncated towards zero: half
+		// a tenth lost at every point drags the whole curve below the real one.
+		out[p] = (int32_t)lround((preamp + 10.0 * log10(power)) * 10.0);
+	}
 }
 
 // What the engine does to the level on its own, recomputed here for the UI

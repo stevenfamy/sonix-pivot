@@ -143,25 +143,15 @@ static int index_from_preamp(int tenths) { return (tenths - PEQ_PREAMP_MIN_TENTH
 static lv_obj_t *graph;
 static lv_chart_series_t *graph_series;
 static int32_t graph_values[GRAPH_POINTS];
-
-static int graph_freq(int index) {
-	double hz = (double)PEQ_FREQ_MIN * pow(10.0, 3.0 * (double)index / (double)(GRAPH_POINTS - 1));
-	return (int)(hz + 0.5);
-}
+static int graph_freqs[GRAPH_POINTS];
 
 static void graph_refresh(void) {
 	if (!graph) {
 		return;
 	}
+	peq_response_tenths(graph_freqs, GRAPH_POINTS, GRAPH_RATE, graph_values);
 	for (int i = 0; i < GRAPH_POINTS; i++) {
-		int db = peq_response_tenths(graph_freq(i), GRAPH_RATE);
-		if (db > GRAPH_RANGE_TENTHS) {
-			db = GRAPH_RANGE_TENTHS;
-		}
-		if (db < -GRAPH_RANGE_TENTHS) {
-			db = -GRAPH_RANGE_TENTHS;
-		}
-		graph_values[i] = db;
+		graph_values[i] = LV_CLAMP(-GRAPH_RANGE_TENTHS, graph_values[i], GRAPH_RANGE_TENTHS);
 	}
 	lv_chart_refresh(graph);
 }
@@ -229,8 +219,19 @@ static void build_graph(lv_obj_t *parent) {
 		lv_obj_set_style_text_font(mark, &font_ui_18, 0);
 	}
 
+	for (int i = 0; i < GRAPH_POINTS; i++) {
+		graph_freqs[i] = (int)(PEQ_FREQ_MIN * pow(10.0, 3.0 * i / (GRAPH_POINTS - 1)) + 0.5);
+	}
 	graph_paint_theme();
 	graph_refresh();
+}
+
+// The engine keeps what is set in memory. A settingsrow slider writes the file
+// when the finger lifts; here it is written after every other change, and on
+// the way out of either page.
+static void save_cb(lv_event_t *e) {
+	(void)e;
+	peq_save();
 }
 
 // ---------------------------------------------------------------------------
@@ -330,6 +331,7 @@ static void set_q(peq_band_t *b, int value) { b->q_cent = q_from_index(value); }
 static void band_on_cb(lv_event_t *e) {
 	(void)e;
 	band_commit(set_on, lv_obj_has_state(band_on_switch, LV_STATE_CHECKED) ? 1 : 0);
+	peq_save();
 }
 
 static void type_cb(lv_event_t *e) {
@@ -337,6 +339,7 @@ static void type_cb(lv_event_t *e) {
 		return;
 	}
 	band_commit(set_type, (int)(intptr_t)lv_event_get_user_data(e));
+	peq_save();
 }
 
 static void freq_cb(lv_event_t *e) {
@@ -453,6 +456,7 @@ static void entry_accept_cb(lv_event_t *e) {
 		band_commit(entry_set_q, value);
 		break;
 	}
+	peq_save();
 	entry_hide();
 }
 
@@ -703,6 +707,7 @@ static void do_reset_band(void *user) {
 		return;
 	}
 	peq_reset_band(editing);
+	peq_save();
 	band_page_refresh();
 	graph_refresh();
 	refresh_main_rows();
@@ -740,6 +745,7 @@ static void build_band_page(gui_config_t *cfg) {
 	settingsrow_slider(container, "peq_frequency", FREQ_STEPS, &freq_value, &freq_slider, freq_cb);
 	gain_card = settingsrow_slider(container, "gain", GAIN_STEPS, &gain_value, &gain_slider, gain_cb);
 	settingsrow_slider(container, "Q", Q_STEPS, &q_value, &q_slider, q_cb);
+	lv_obj_add_event_cb(band_screen, save_cb, LV_EVENT_SCREEN_UNLOADED, NULL);
 
 	build_entry_layer(cfg);
 	entry_attach(gain_value, ENTRY_GAIN);
@@ -905,6 +911,7 @@ static void band_clicked_cb(lv_event_t *e) {
 static void do_reset(void *user) {
 	(void)user;
 	peq_reset();
+	peq_save();
 
 	refresh_preamp();
 	refresh_main_rows();
@@ -1054,6 +1061,7 @@ void peqpage_init(gui_config_t *cfg) {
 	// The same reading when the control centre switches the equaliser with the
 	// page open under it.
 	lv_obj_add_event_cb(main_screen, screen_loaded_cb, LV_EVENT_REFRESH, NULL);
+	lv_obj_add_event_cb(main_screen, save_cb, LV_EVENT_SCREEN_UNLOADED, NULL);
 	switcher_attach_back_gesture(main_screen);
 	theme_register_refresh(refresh_theme);
 }
