@@ -276,6 +276,11 @@ static void build_list_page(gui_config_t *cfg) {
 	switcher_attach_back_gesture(list_screen);
 }
 
+static void settings_shown_cb(lv_event_t *e) {
+	(void)e;
+	refresh_range_buttons();
+}
+
 void msebsettings_init(gui_config_t *cfg) {
 	config = cfg;
 
@@ -291,6 +296,9 @@ void msebsettings_init(gui_config_t *cfg) {
 	range_buttons[1] = settingsrow_pill_text(pills, "-40 +40", 40, range_pick_cb);
 	range_buttons[2] = settingsrow_pill_text(pills, "-100 +100", 100, range_pick_cb);
 	refresh_range_buttons();
+	// Another output may have brought another range.
+	lv_obj_add_event_cb(settings_screen, settings_shown_cb, LV_EVENT_SCREEN_LOADED, NULL);
+	lv_obj_add_event_cb(settings_screen, settings_shown_cb, LV_EVENT_REFRESH, NULL);
 
 	build_list_page(cfg);
 	build_name_dialog(cfg);

@@ -17,4 +17,12 @@ lv_obj_t *eqpage_screen(void);
 // output change, or the switch flipped from outside the page.
 void eqpage_refresh(void);
 
+// The small line on a page of one of the three equalisers that says which output
+// it is for (eq_output_own() in eq.h); hidden while there is one for all.
+// eqpage_paint_outputs() puts the present output on all of them: for a page
+// coming on screen. When the output changes, the pages are told by
+// LV_EVENT_REFRESH, and a finger on one of them is let go of.
+void eqpage_add_output_line(lv_obj_t *parent);
+void eqpage_paint_outputs(void);
+
 #endif /* EQPAGE_H */

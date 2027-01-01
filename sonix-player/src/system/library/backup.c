@@ -43,9 +43,10 @@
 
 // Only what is named here. Whatever is added to the settings later stays out
 // until somebody has thought about it: Wi-Fi, Bluetooth, sign-ins, the clock, the
-// cable, the logs and the developer options are not here on purpose.
+// cable, the logs and the developer options are not here on purpose. An equaliser
+// for each output is: the addresses in it are what finds the headphones again.
 static const char *const SECTIONS[] = {
-	"audio", "audiobook", "balance", "bit_perfect_hold", "crossfeed", "eq", "gearboy", "home",
+	"audio", "audiobook", "balance", "bit_perfect_hold", "crossfeed", "eq", "eq_outputs", "gearboy", "home",
 	"keyboard", "keys", "library", "metronome", "more", "mseb", "music", "other", "peq", "player", "podcast",
 	"power", "quickpanel", "radio", "screen", "soundfield", "streaming", "ui", "visualiser",
 };
