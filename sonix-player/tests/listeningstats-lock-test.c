@@ -192,6 +192,57 @@ static void check_changes(void) {
 	}
 }
 
+// --- the periods beside one another -------------------------------------------
+
+static time_t noon(int year, int month, int day) {
+	struct tm date = {.tm_year = year - 1900, .tm_mon = month - 1, .tm_mday = day, .tm_hour = 12, .tm_isdst = -1};
+	return mktime(&date);
+}
+
+static void begins(stats_period_t period, time_t at, int step, const char *day) {
+	char got_day[11];
+	time_t start = library_stats_start(period, at, step);
+	strftime(got_day, sizeof(got_day), "%Y-%m-%d", localtime(&start));
+	if (strcmp(got_day, day)) {
+		fprintf(stderr, "period %d, step %d: begins on %s and not on %s\n", period, step, got_day, day);
+		exit(1);
+	}
+}
+
+static void check_steps(void) {
+	static const char *const zones[] = {"Europe/London", "America/Sao_Paulo", "Asia/Jakarta", "Pacific/Auckland"};
+	for (size_t i = 0; i < sizeof(zones) / sizeof(zones[0]); i++) {
+		setenv("TZ", zones[i], 1);
+		tzset();
+		begins(STATS_WEEK, noon(2026, 11, 20), 0, "2026-11-16");
+		begins(STATS_WEEK, noon(2026, 11, 22) + 11 * 3600, -1, "2026-11-09"); // late on a Sunday
+		begins(STATS_WEEK, noon(2026, 1, 1), 0, "2025-12-29");
+		begins(STATS_WEEK, noon(2025, 12, 29), 1, "2026-01-05");
+		begins(STATS_MONTH, noon(2024, 3, 31), -1, "2024-02-01");
+		begins(STATS_MONTH, noon(2026, 1, 31), -1, "2025-12-01");
+		begins(STATS_MONTH, noon(2026, 1, 31), 1, "2026-02-01");
+		begins(STATS_YEAR, noon(2024, 2, 29), -1, "2023-01-01");
+		begins(STATS_YEAR, noon(2024, 12, 31), 1, "2025-01-01");
+		// Back and forth again over thirty years, each period once.
+		for (stats_period_t period = STATS_WEEK; period <= STATS_YEAR; period++) {
+			time_t at = library_stats_start(period, noon(2026, 11, 20), 0), from = at;
+			int steps = 0;
+			for (; at > noon(1996, 1, 7); steps++) {
+				time_t before = library_stats_start(period, at, -1);
+				assert(before < at && library_stats_start(period, before, 1) == at);
+				assert(library_stats_start(period, at - 86400, 0) == before);
+				at = before;
+			}
+			assert(library_stats_start(period, from, -steps) == at);
+			library_stats_read(period, at, &got);
+			char day[11];
+			strftime(day, sizeof(day), "%Y-%m-%d", localtime(&at));
+			assert(!strcmp(got.from, day) && !got.plays);
+			assert(got.first == noon(2024, 1, 1)); // of fill()
+		}
+	}
+}
+
 int main(int argc, char **argv) {
 	assert(argc == 2);
 	card = argv[1];
@@ -204,7 +255,13 @@ int main(int argc, char **argv) {
 	check_waits(STATS_YEAR, "year");
 	library_index_close(list);
 	check_changes();
+	check_steps();
+	exec("DELETE FROM LISTENING_DAYS; DELETE FROM LISTENING_TOTALS WHERE day>='0'");
+	library_stats_record(library_stats_session(), a_track(), "", 60, 1); // with no date
+	library_stats_read(STATS_WEEK, today(), &got);
+	assert(!got.first);
 	library_close();
+	puts("PASS: weeks, months and years beside one another");
 	puts("PASS: the interface does not wait for the statistics; a change, a pulled and a swapped card in the middle");
 	return 0;
 }

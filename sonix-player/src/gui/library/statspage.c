@@ -38,7 +38,8 @@ lv_obj_t *statspage_screen, *statslist_screen;
 #define TEXT_LEFT (COVER_SIZE + 16)
 #define RANK_WIDTH 60
 #define SECTION_GAP 26
-#define LIST_TOP 40 // of the top 50, under its dates
+#define LIST_TOP 60 // of the top 50, under its dates
+#define ARROW_SIZE 60 // what takes the finger
 #define CHART_HEIGHT 150
 // The year in two halves, a column a week.
 #define YEAR_HALF_WEEKS 27
@@ -49,12 +50,14 @@ lv_obj_t *statspage_screen, *statslist_screen;
 #define LOADING_AFTER_MS 400 // a quick read shows no word about it
 
 static pivothead_t heads[2];
-static lv_obj_t *bodies[2], *ranges[2], *empty[2], *extents[2];
+static lv_obj_t *bodies[2], *ranges[2], *arrows[2][2], *empty[2], *extents[2];
 static lv_obj_t *seconds_label, *chart, *note, *sections[STATS_KINDS];
 static int section_rows[STATS_KINDS], edge_padding, page_width;
 static stats_period_t period = STATS_WEEK;
+static time_t looking_at; // the start of an earlier period, 0 for the present one
 static stats_kind_t list_kind = STATS_ARTISTS;
 static listening_stats_t *data;
+static time_t data_at; // what looking_at was for it
 static unsigned ticket, seen_revision;
 static int seen_day, data_day;
 static bool busy, dirty;
@@ -69,6 +72,7 @@ typedef struct {
 	unsigned ticket;
 	int day;
 	stats_period_t period;
+	time_t at; // looking_at
 	listening_stats_t result;
 } stats_job_t;
 static stats_job_t *completed;
@@ -160,6 +164,8 @@ static void art_show(stats_row_t *r, int index, bool fade) {
 static bool visible(void) {
 	return lv_screen_active() == statspage_screen || lv_screen_active() == statslist_screen;
 }
+// Whether what has been read is what is being looked at.
+static bool data_fits(void) { return data && data->period == period && data_at == looking_at; }
 static int page(void) { return lv_screen_active() == statslist_screen ? 1 : 0; }
 static lv_obj_t *label(lv_obj_t *parent, int x, int y, int w, const lv_font_t *font, bool secondary) {
 	lv_obj_t *obj = lv_label_create(parent);
@@ -278,7 +284,7 @@ static void bind_row(int slot, int kind, int index, lv_obj_t *parent, int y) {
 	}
 }
 static bool rows_ready(void) {
-	return visible() && data && data->period == period && !changing_period;
+	return visible() && data_fits() && !changing_period;
 }
 
 static void bind_ranked_window(bool refresh) {
@@ -411,14 +417,14 @@ static void year_draw(lv_layer_t *layer, const lv_area_t *area) {
 }
 
 static void chart_draw(lv_event_t *e) {
-	if (!data || data->period != period || changing_period)
+	if (!data_fits() || changing_period)
 		return;
 	lv_area_t area;
 	lv_obj_get_coords(lv_event_get_target(e), &area);
 	(period == STATS_YEAR ? year_draw : days_draw)(lv_event_get_layer(e), &area);
 }
 
-static void format_day(const char *iso, int offset, char *out, size_t size) {
+static void format_day(const char *iso, int offset, const char *format, char *out, size_t size) {
 	struct tm date = {0};
 	if (sscanf(iso, "%d-%d-%d", &date.tm_year, &date.tm_mon, &date.tm_mday) != 3) {
 		out[0] = '\0';
@@ -430,7 +436,7 @@ static void format_day(const char *iso, int offset, char *out, size_t size) {
 	date.tm_hour = 12;
 	date.tm_isdst = -1;
 	mktime(&date);
-	strftime(out, size, "%-d %b", &date);
+	strftime(out, size, format, &date);
 }
 
 // Everything on both pages out of sight, but for what says that it is loading.
@@ -440,6 +446,19 @@ static void blank(void) {
 	for (int p = 0; p < 2; p++)
 		for (uint32_t i = 0; i < lv_obj_get_child_count(bodies[p]); i++)
 			lv_obj_set_hidden(lv_obj_get_child(bodies[p], (int32_t)i), true);
+}
+
+// An earlier and a later period, each where there is one. They stay while it is
+// read, so that several taps go several periods.
+static void show_arrows(void) {
+	bool dated = data && period != STATS_ALL;
+	bool older = dated && data->first && data->first < library_stats_start(period, looking_at ? looking_at : time(NULL), 0);
+	for (int p = 0; p < 2; p++) {
+		for (int i = 0; i < 2; i++) {
+			lv_obj_set_hidden(arrows[p][i], i ? !dated || !looking_at : !older);
+			lv_obj_set_style_image_recolor(lv_obj_get_child(arrows[p][i], 0), theme()->accent, 0);
+		}
+	}
 }
 
 static void layout_overview(void) {
@@ -468,7 +487,7 @@ static void layout_overview(void) {
 }
 
 static void paint(void) {
-	if (!data || data->period != period)
+	if (!data_fits())
 		return;
 	char range[80];
 	if (period == STATS_ALL)
@@ -477,8 +496,9 @@ static void paint(void) {
 		snprintf(range, sizeof(range), "%.4s", data->from);
 	else {
 		char from[32], until[32];
-		format_day(data->from, 0, from, sizeof(from));
-		format_day(data->until, -1, until, sizeof(until));
+		format_day(data->from, 0, "%-d %b", from, sizeof(from));
+		// Further back the year has to be said.
+		format_day(data->until, -1, looking_at ? "%-d %b %Y" : "%-d %b", until, sizeof(until));
 		snprintf(range, sizeof(range), "%s – %s", from, until);
 	}
 	char plays[64];
@@ -494,6 +514,7 @@ static void paint(void) {
 		lv_label_set_text(empty[p], tr(data->available ? "stats_empty" : "stats_no_card"));
 		lv_obj_set_hidden(empty[p], !none);
 	}
+	show_arrows();
 	lv_obj_set_hidden(chart, period == STATS_ALL);
 	lv_obj_invalidate(chart);
 	lv_obj_set_hidden(note, !data->available || clock_is_set());
@@ -527,7 +548,7 @@ static void *worker(void *arg) {
 	thread_be_low_priority("listening stats");
 	time_t now = time(NULL);
 	job->day = local_day(now);
-	library_stats_read(job->period, now, &job->result);
+	library_stats_read(job->period, job->at ? job->at : now, &job->result);
 	pthread_mutex_lock(&result_lock);
 	completed = job;
 	pthread_mutex_unlock(&result_lock);
@@ -546,6 +567,26 @@ static void change_started(void) {
 		lv_obj_scroll_to_y(bodies[p], 0, LV_ANIM_OFF);
 	}
 	blank();
+	show_arrows();
+}
+// An earlier period, or 0 for the present one; it comes in from the side `from`.
+static void look(time_t at, int from) {
+	looking_at = at;
+	slide_from = from;
+	change_started();
+	request();
+}
+// The clock was set back, and what was the past is not any more.
+static void leave_future(void) {
+	if (looking_at && looking_at >= library_stats_start(period, time(NULL), 0))
+		look(0, 0);
+}
+static void arrow_clicked(lv_event_t *e) {
+	if (!tapped())
+		return;
+	int step = (int)(intptr_t)lv_event_get_user_data(e);
+	time_t now = time(NULL), to = library_stats_start(period, looking_at ? looking_at : now, step);
+	look(to < library_stats_start(period, now, 0) ? to : 0, step);
 }
 static lv_timer_t *tick_timer;
 static void tick(lv_timer_t *timer) {
@@ -565,12 +606,13 @@ static void tick(lv_timer_t *timer) {
 				data = malloc(sizeof(*data));
 			if (data) {
 				memcpy(data, &job->result, sizeof(*data));
+				data_at = job->at;
 				seen_revision = data->revision;
 				data_day = seen_day = job->day;
 				paint();
 			} else
 				dirty = true; // no memory for it now
-		} else if (visible() && (!data || data->period != period || data->session != library_stats_session() ||
+		} else if (visible() && (!data_fits() || data->session != library_stats_session() ||
 				   data->revision != library_stats_revision() || data_day != local_day(time(NULL)))) {
 			dirty = true;
 		}
@@ -598,6 +640,7 @@ static void tick(lv_timer_t *timer) {
 			seen_revision = revision;
 			seen_day = day;
 			request();
+			leave_future();
 		}
 	}
 	if (changing_period && lv_tick_elaps(changed_at) > LOADING_AFTER_MS && lv_obj_is_hidden(empty[page()])) {
@@ -611,6 +654,7 @@ static void tick(lv_timer_t *timer) {
 		if (next) {
 			next->ticket = ticket;
 			next->period = period;
+			next->at = looking_at;
 			pthread_t thread;
 			if (pthread_create(&thread, NULL, worker, next) == 0) {
 				pthread_detach(thread);
@@ -646,13 +690,12 @@ static void light_words(bool slide_words) {
 		pivothead_light(&heads[p], period_tags, period, slide_words && p == page());
 }
 static void choose(stats_period_t selected) {
-	if (selected == period)
+	if (selected == period && !looking_at)
 		return;
-	slide_from = selected > period ? 1 : -1;
+	int from = selected >= period ? 1 : -1;
 	period = selected;
 	light_words(true);
-	change_started();
-	request();
+	look(0, from);
 }
 static void word_clicked(lv_event_t *e) {
 	if (switcher_back_drag_active() || player_sheet_drag_active())
@@ -698,8 +741,9 @@ static void loaded(lv_event_t *e) {
 	light_words(false);
 	name_sections();
 	last_refresh = changed_at = lv_tick_get();
+	leave_future();
 	paint();
-	if (!data || data->period != period || data->session != library_stats_session() ||
+	if (!data_fits() || data->session != library_stats_session() ||
 		data->revision != library_stats_revision() || data_day != local_day(time(NULL))) {
 		request();
 	} else {
@@ -716,11 +760,15 @@ static void unload_start(lv_event_t *e) {
 	for (int p = 0; p < 2; p++)
 		pivothead_slide(bodies[p], 0);
 }
-// From Home or More it starts at the top; back from a list, where it was left.
+// From Home or More it starts at the top, with the present; back from a list,
+// where it was left.
 static void unloaded(lv_event_t *e) {
 	(void)e;
-	if (lv_screen_active() == main_menu_screen || lv_screen_active() == morepage_screen)
+	if (lv_screen_active() == main_menu_screen || lv_screen_active() == morepage_screen) {
 		lv_obj_scroll_to_y(bodies[0], 0, LV_ANIM_OFF);
+		if (looking_at)
+			look(0, 0);
+	}
 }
 static void scrolled(lv_event_t *e) {
 	(void)e;
@@ -759,12 +807,23 @@ void statspage_init(gui_config_t *cfg) {
 		lv_obj_add_event_cb(screens[p], unload_start, LV_EVENT_SCREEN_UNLOAD_START, NULL);
 		lv_obj_add_event_cb(screens[p], unloaded, LV_EVENT_SCREEN_UNLOADED, NULL);
 
-		int y = 4;
+		int y = (LIST_TOP - lv_font_get_line_height(small)) / 2;
 		if (!p) {
 			seconds_label = label(body, PAGE_LEFT - 3, 0, page_width, fonts_metro(true), false);
 			y = lv_obj_get_style_height(seconds_label, 0) - 6;
 		}
 		ranges[p] = label(body, PAGE_LEFT, y, page_width, small, true);
+		for (int i = 0; i < 2; i++) {
+			// In the margins, so that the line stays level with all under it.
+			lv_obj_t *arrow = arrows[p][i] = box(body, i ? cfg->screen_width - ARROW_SIZE : 0,
+												 y + (lv_font_get_line_height(small) - ARROW_SIZE) / 2, ARROW_SIZE, ARROW_SIZE);
+			lv_obj_set_style_opa(arrow, LV_OPA_60, LV_STATE_PRESSED);
+			lv_obj_add_event_cb(arrow, arrow_clicked, LV_EVENT_CLICKED, (void *)(intptr_t)(i ? 1 : -1));
+			lv_obj_t *icon = lv_image_create(arrow);
+			lv_image_set_src(icon, i ? &icon_chevron_right : &icon_chevron_left);
+			lv_obj_add_style(icon, &theme_style_icon, 0);
+			lv_obj_align(icon, i ? LV_ALIGN_RIGHT_MID : LV_ALIGN_LEFT_MID, i ? 4 : -4, 0);
+		}
 		empty[p] = label(body, PAGE_LEFT, LIST_TOP, page_width, fonts_metro_row(), true);
 		lv_label_set_long_mode(empty[p], LV_LABEL_LONG_WRAP);
 		lv_obj_set_height(empty[p], LV_SIZE_CONTENT);

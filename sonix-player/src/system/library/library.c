@@ -9720,19 +9720,30 @@ static void stats_day(struct tm *date, char out[11]) {
 	strftime(out, 11, "%Y-%m-%d", date);
 }
 
-static void stats_dates(stats_period_t period, time_t now, listening_stats_t *out) {
+time_t library_stats_start(stats_period_t period, time_t at, int step) {
 	struct tm date;
-	localtime_r(&now, &date);
+	localtime_r(&at, &date);
 	date.tm_hour = 12;
 	date.tm_min = date.tm_sec = 0;
+	date.tm_isdst = -1;
 	if (period == STATS_WEEK)
-		date.tm_mday -= (date.tm_wday + 6) % 7;
-	if (period == STATS_MONTH)
+		date.tm_mday += 7 * step - (date.tm_wday + 6) % 7;
+	if (period == STATS_MONTH) {
+		date.tm_mon += step;
 		date.tm_mday = 1;
+	}
 	if (period == STATS_YEAR) {
+		date.tm_year += step;
 		date.tm_mon = 0;
 		date.tm_mday = 1;
 	}
+	return mktime(&date);
+}
+
+static void stats_dates(stats_period_t period, time_t now, listening_stats_t *out) {
+	struct tm date;
+	now = library_stats_start(period, now, 0);
+	localtime_r(&now, &date);
 	if (period == STATS_ALL)
 		date.tm_mday -= 6;
 	char day[11];
@@ -9827,6 +9838,13 @@ static bool stats_read_once(stats_period_t period, time_t now, listening_stats_t
 			out->seconds = sqlite3_column_double(s, 0);
 			out->plays = sqlite3_column_int64(s, 1);
 		}
+	}
+	sqlite3_finalize(s);
+	s = NULL;
+	snprintf(sql, sizeof(sql), "SELECT strftime('%%s',day,'+12 hours','utc') FROM %s WHERE day>='0' ORDER BY day LIMIT 1",
+			 daily_source);
+	if (sqlite3_prepare_v2(db, sql, -1, &s, NULL) == SQLITE_OK && sqlite3_step(s) == SQLITE_ROW) {
+		out->first = (time_t)sqlite3_column_int64(s, 0);
 	}
 	sqlite3_finalize(s);
 	s = NULL;

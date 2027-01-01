@@ -31,7 +31,7 @@ for i in $(seq 1 100); do [ -s "$output/display" ] && break; sleep .1; done
 export DISPLAY=":$(cat "$output/display")"
 stdbuf -oL -eL "$output/test" > "$output/player.log" 2>&1 &
 player=$!
-for shot in stats albums home more more-streaming stats-single stats-bottom stats-tab-loading stats-tab-reloaded stats-month stats-year; do
+for shot in stats albums home more more-streaming stats-single stats-bottom stats-tab-loading stats-tab-reloaded stats-month stats-year stats-week-before stats-list-before stats-year-before; do
     seen=false
     for i in $(seq 1 300); do
         if grep -q "SHOT $shot$" "$output/player.log"; then seen=true;break;fi

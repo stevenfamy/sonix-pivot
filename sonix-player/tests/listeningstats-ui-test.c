@@ -170,7 +170,7 @@ static void test_tick(lv_timer_t *timer) {
 		lv_obj_update_layout(statspage_screen);
 		assert(lv_obj_is_hidden(note));
 		char formatted[32];
-		format_day("2026-11-20", 0, formatted, sizeof(formatted));
+		format_day("2026-11-20", 0, "%-d %b", formatted, sizeof(formatted));
 		assert(!strcmp(formatted, "20 Nov"));
 		assert(lv_obj_get_x(ranges[0]) == PAGE_LEFT && lv_obj_get_x(rows[0].box) == PAGE_LEFT);
 		assert(lv_obj_is_hidden(rows[0].rank));
@@ -384,7 +384,77 @@ static void test_tick(lv_timer_t *timer) {
 		click_word(STATS_WEEK);
 		break;
 	}
-	case 20:
+	case 20: {
+		// Looking back. The arrows take a finger, and there is no later week than this one.
+		assert(data_fits() && !looking_at);
+		assert(!lv_obj_is_hidden(arrows[0][0]) && lv_obj_is_hidden(arrows[0][1]));
+		lv_area_t at;
+		lv_obj_update_layout(statspage_screen);
+		lv_obj_get_coords(arrows[0][0], &at);
+		assert(at.x1 >= 0 && lv_area_get_width(&at) >= 56 && lv_area_get_height(&at) >= 56);
+		finger_drag((at.x1 + at.x2) / 2, (at.y1 + at.y2) / 2, 0, 0); // the week before
+		assert(looking_at == date(2026, 11, 9) && changing_period && !lv_obj_is_hidden(arrows[0][1]));
+		puts("SHOT stats-week-before");
+		break;
+	}
+	case 21:
+		assert(!strcmp(lv_label_get_text(ranges[0]), "0 plays · 9 Nov – 15 Nov 2026"));
+		assert(!strcmp(lv_label_get_text(ranges[1]), lv_label_get_text(ranges[0])));
+		// Several taps, sooner than it can be read, to the first week there is.
+		for (int i = 0; i < 100 && !lv_obj_is_hidden(arrows[0][0]); i++)
+			lv_obj_send_event(arrows[0][0], LV_EVENT_CLICKED, NULL);
+		assert(looking_at == date(2026, 1, 5));
+		break;
+	case 22:
+		assert(!strcmp(lv_label_get_text(ranges[0]), "5 plays · 5 Jan – 11 Jan 2026"));
+		assert(lv_obj_is_hidden(arrows[0][0]) && !lv_obj_is_hidden(arrows[0][1]));
+		// The full list is of the same week, and what is played now does not end it.
+		lv_obj_send_event(sections[STATS_TRACKS], LV_EVENT_CLICKED, NULL);
+		assert(lv_screen_active() == statslist_screen && rows[0].index == 0 && data->counts[STATS_TRACKS] == 1);
+		lv_obj_update_layout(statslist_screen);
+		lv_area_t one, list;
+		lv_obj_get_coords(arrows[1][1], &one);
+		lv_obj_get_coords(bodies[1], &list);
+		assert(one.y1 >= list.y1 && lv_area_get_height(&one) >= 56 && one.y2 < list.y1 + LIST_TOP);
+		library_stats_record(library_stats_session(), test_paths[2], "2026-11-20", 60, 1);
+		last_refresh = lv_tick_get() - 15001;
+		puts("SHOT stats-list-before");
+		break;
+	case 23:
+		assert(data_fits() && data->revision == library_stats_revision());
+		assert(!strcmp(lv_label_get_text(ranges[1]), "5 plays · 5 Jan – 11 Jan 2026"));
+		lv_obj_send_event(arrows[1][1], LV_EVENT_CLICKED, NULL);
+		assert(looking_at == date(2026, 1, 12));
+		back_btn_cb(NULL);
+		assert(lv_screen_active() == statspage_screen);
+		// The clock is set back to before it: then that is the present.
+		time_t then = frozen_time;
+		frozen_time = date(2026, 1, 13);
+		leave_future();
+		assert(!looking_at);
+		frozen_time = then;
+		click_word(STATS_YEAR);
+		break;
+	case 24:
+		assert(data->period == STATS_YEAR && lv_obj_is_hidden(arrows[0][0]) && lv_obj_is_hidden(arrows[0][1]));
+		library_stats_record(library_stats_session(), test_paths[2], "2024-12-31", 60, 1);
+		last_refresh = lv_tick_get() - 15001;
+		break;
+	case 25:
+		lv_obj_send_event(arrows[0][0], LV_EVENT_CLICKED, NULL);
+		lv_obj_send_event(arrows[0][0], LV_EVENT_CLICKED, NULL);
+		assert(looking_at == date(2024, 1, 1) && lv_obj_is_hidden(arrows[0][0]));
+		puts("SHOT stats-year-before");
+		break;
+	case 26:
+		assert(!strcmp(lv_label_get_text(ranges[0]), "1 play · 2024") && year_today() == -1);
+		assert(data->year_daily_plays[365] == 1);
+		click_word(STATS_YEAR); // the word that is lit
+		assert(!looking_at && changing_period);
+		click_word(STATS_WEEK);
+		puts("PASS: weeks, months and years before this one, by arrows, in the lists too, and back");
+		break;
+	case 27:
 		assert(data && data->period == STATS_WEEK && !changing_period);
 		assert(lv_obj_get_scrollbar_mode(bodies[0]) == LV_SCROLLBAR_MODE_AUTO &&
 		       lv_obj_get_scroll_y(bodies[0]) == 0);
@@ -399,29 +469,29 @@ static void test_tick(lv_timer_t *timer) {
 		finger_drag(300, 640, -200, 0);
 		assert(period == STATS_MONTH && changing_period && lv_screen_active() == statspage_screen);
 		break;
-	case 21:
+	case 28:
 		assert(data->period == STATS_MONTH && !changing_period);
 		assert(lv_obj_get_style_translate_x(bodies[0], 0) == 0);
 		finger_drag(100, 640, 200, 0);
 		assert(period == STATS_WEEK && lv_screen_active() == statspage_screen);
 		puts("PASS: a swipe changes the period, a short one and a scroll do not, and none opens a row");
 		break;
-	case 22:
+	case 29:
 		assert(data->period == STATS_WEEK && !changing_period);
 		finger_drag(100, 640, 250, 0);
 		assert(period == STATS_WEEK);
 		break;
-	case 23:
+	case 30:
 		assert(lv_screen_active() != statspage_screen); // it went back
 		switch_screen(statspage_screen);
 		click_word(STATS_ALL);
 		break;
-	case 24:
+	case 31:
 		assert(data->period == STATS_ALL && !changing_period && !player_sheet_is_open());
 		finger_drag(400, 640, -300, 0);
 		assert(period == STATS_ALL);
 		break;
-	case 25:
+	case 32:
 		assert(player_sheet_is_open());
 		puts("PASS: at the ends a swipe goes back, or opens the player");
 		fflush(stdout);

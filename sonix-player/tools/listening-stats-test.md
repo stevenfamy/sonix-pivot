@@ -68,6 +68,9 @@ shared references, fade start/end opacity, eviction protection and SD invalidati
 Tab checks exercise Week/Month/Year/All, including a change during animated scrolling,
 and a scripted finger checks the swipes: between periods, too short, a scroll, and
 back and the player at the ends.
+The arrows beside the dates are checked too: to the first week and year there is,
+several taps at once, in a full list, while something is played, and with the clock
+set back.
 It prints the directory containing screenshots and logs. It never uses a real SD
 card or the user's settings. `SONIX_STATS_TEST_OUTPUT` optionally chooses a new,
 empty output directory; the default is a fresh directory under `/tmp`.

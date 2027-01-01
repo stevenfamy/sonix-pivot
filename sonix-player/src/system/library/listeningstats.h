@@ -21,6 +21,7 @@ typedef struct {
 	unsigned session, revision; // library_stats_session() and library_stats_revision() of what was read
 	stats_period_t period;
 	char from[11], until[11]; // inclusive start, exclusive end; empty for All
+	time_t first;			  // noon of the first day there is anything of, 0 for none
 	double seconds;
 	long long plays;
 	int bucket_count;
@@ -38,9 +39,13 @@ unsigned library_stats_session(void);
 unsigned library_stats_revision(void);
 // Rejects a write from a previous mount, including after swapping SD cards.
 void library_stats_record(unsigned session, const char *path, const char *day, double seconds, int plays);
+// Noon of the first day of the week, month or year that `at` is in, or of the one
+// `step` of them later.
+time_t library_stats_start(stats_period_t period, time_t at, int step);
+// What was listened to in the period that `at` is in.
 // Potentially large GROUP BY queries: call on a background thread. Fixed-size result.
 // The library is free for others between two of the queries; the result is of
 // one state of it all the same.
-void library_stats_read(stats_period_t period, time_t now, listening_stats_t *out);
+void library_stats_read(stats_period_t period, time_t at, listening_stats_t *out);
 
 #endif
