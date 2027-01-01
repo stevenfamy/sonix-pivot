@@ -25,6 +25,7 @@
 #include "src/system/streaming/podcastdl.h"
 #include "src/system/core/lang.h"
 #include "src/system/library/library.h"
+#include "src/system/library/pathmove.h"
 #include "src/system/device/power.h"
 
 // Fast enough that the number never looks stuck, slow enough that redrawing it
@@ -387,6 +388,8 @@ typedef struct {
 	int updated;
 } update_note_t;
 
+static void found_settle_cb(void *user) { pathmove_found_settle(user); }
+
 static bool reorganizing;  // library_reorganize() put its notice up
 
 static void update_note_cb(void *user) {
@@ -396,6 +399,7 @@ static void update_note_cb(void *user) {
 	case LIBRARY_UPDATE_LOOKING:
 	case LIBRARY_UPDATE_ADDING:
 	case LIBRARY_UPDATE_FINISHED:
+	case LIBRARY_UPDATE_MOVED:
 		break;
 
 	case LIBRARY_UPDATE_STOPPED:
@@ -431,6 +435,13 @@ static void update_note_cb(void *user) {
 
 // On the scan thread: everything it says goes over to the interface thread.
 static void update_listener(library_update_event_t event, int added, int removed, int updated) {
+	if (event == LIBRARY_UPDATE_MOVED) {
+		char *moves = pathmove_found();
+		if (!gui_post(found_settle_cb, moves)) {
+			free(moves);
+		}
+		return;
+	}
 	update_note_t *note = malloc(sizeof(*note));
 	if (!note) {
 		return;

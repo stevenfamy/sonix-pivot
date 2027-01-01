@@ -1321,7 +1321,8 @@ static bool entry_like(const char *line, const char *base, const char *path, cha
 	return true;
 }
 
-// One playlist file, which was in `was_in` before the move.
+// One playlist file, which was in `was_in` before the move. With `from` NULL it
+// is the songs library_move_target() knows that have moved.
 static bool file_follow(const char *file, const char *was_in, const char *from, const char *to) {
 	FILE *in = fopen(file, "rb");
 	if (!in) {
@@ -1344,7 +1345,11 @@ static bool file_follow(const char *file, const char *was_in, const char *from, 
 		if (raw + end > body && *body != '#' && body_length < sizeof(line)) {
 			snprintf(line, sizeof(line), "%.*s", (int)body_length, body);
 			resolve_entry(line, was_in, old, sizeof(old));
-			path_moved(old, sizeof(old), from, to);
+			if (from) {
+				path_moved(old, sizeof(old), from, to);
+			} else {
+				library_move_target(old, sizeof(old));
+			}
 			resolve_entry(line, base, now, sizeof(now));
 			// Not for an entry that led nowhere, nor one that is right as it is.
 			changes = strcasecmp(old, now) != 0 && entry_is_present(old) && entry_like(line, base, old, text, sizeof(text));
@@ -1377,13 +1382,13 @@ static bool file_follow(const char *file, const char *was_in, const char *from, 
 		ok = fflush(out) == 0 && !ferror(out) && fsync(fileno(out)) == 0 && ok;
 		ok = fclose(out) == 0 && ok && rename(temp, file) == 0;
 		if (ok) {
-			printf("playlists: '%s' follows '%s'\n", file, to);
+			printf("playlists: '%s' follows '%s'\n", file, to ? to : "its songs");
 		} else {
 			unlink(temp);
 		}
 	}
 	if (!ok) {
-		fprintf(stderr, "playlists: '%s' could not follow '%s'\n", file, to);
+		fprintf(stderr, "playlists: '%s' could not follow '%s'\n", file, to ? to : "its songs");
 	}
 	return ok;
 }
@@ -1448,4 +1453,9 @@ bool playlists_paths_moved(const char *from, const char *to) {
 		}
 	}
 	return ok;
+}
+
+void playlists_songs_moved(void) {
+	folder_follow(dir_path, dir_path, false, NULL, NULL);
+	folder_follow(playlist_data_path, playlist_data_path, false, NULL, NULL);
 }

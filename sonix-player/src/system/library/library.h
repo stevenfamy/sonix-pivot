@@ -182,7 +182,9 @@ bool library_card_returned(const char *root);
 // REORGANIZED on the scan thread when it is done, or STOPPED when it was not.
 //
 // And SCANNED on the scan thread when a library_scan_start() scan has gone
-// through to the end.
+// through to the end. And MOVED on the scan thread when songs have been found
+// under another path and what is kept of them has followed: pathmove_found() is
+// what it is for.
 typedef enum {
 	LIBRARY_UPDATE_LOOKING,
 	LIBRARY_UPDATE_ADDING,
@@ -191,6 +193,7 @@ typedef enum {
 	LIBRARY_UPDATE_REORGANIZING,
 	LIBRARY_UPDATE_REORGANIZED,
 	LIBRARY_UPDATE_SCANNED,
+	LIBRARY_UPDATE_MOVED,
 } library_update_event_t;
 typedef void (*library_update_listener_t)(library_update_event_t event, int added, int removed, int updated);
 void library_set_update_listener(library_update_listener_t listener);
@@ -490,6 +493,11 @@ void library_scan_release(void);
 long long library_move_note(const char *from, const char *to);
 long long library_move_noted(long long after, char *from, char *to, size_t size);
 void library_move_settled(long long id);
+#define LIBRARY_MOVES_ALL (-2)
+// Of all that are noted only the songs of the queue stay so.
+void library_moves_of_queue(void);
+// Whether a song that is noted so was at `path`; then it is where it is now.
+bool library_move_target(char *path, size_t size);
 
 // From here on whoever still names `from` means `to`: the plays, times and
 // queues written down, and library_followed(). Several add up; NULL ends it.

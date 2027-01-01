@@ -168,4 +168,8 @@ bool playlists_import(const char *source_path, bool overwrite, playlists_import_
 // could not be written.
 bool playlists_paths_moved(const char *from, const char *to);
 
+// The same for the songs library_move_target() knows, in the playlist files of
+// the player's own folders.
+void playlists_songs_moved(void);
+
 #endif // PLAYLISTS_H

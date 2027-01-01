@@ -200,6 +200,12 @@ static const char *const SCHEMA[] = {
 	// everywhere yet (see pathmove.h). Empty but for a power cut.
 	"CREATE TABLE IF NOT EXISTS PENDING_MOVES(id INTEGER PRIMARY KEY, source TEXT, target TEXT)",
 
+	// Local: the songs a scan has taken out of the index and not found again yet
+	// (see left_songs_follow()). Empty but for a scan that did not get to the end.
+	// The row without a path has in `size` the last id from before it.
+	"CREATE TABLE IF NOT EXISTS LEFT_SONGS(path TEXT COLLATE NOCASE PRIMARY KEY, size INT, mtime INT, name TEXT,"
+	" artist TEXT, album TEXT, album_key TEXT, track INT) WITHOUT ROWID",
+
 	"CREATE TABLE IF NOT EXISTS VERSION_TABLE( version_id INT,PRIMARY KEY(version_id))",
 	"CREATE TABLE IF NOT EXISTS COUNT_TABLE( cn INT)",
 };
@@ -257,6 +263,7 @@ static const char *const SCHEMA_INDEXES[] = {
 	"CREATE INDEX IF NOT EXISTS album_artist_link_path_idx ON ALBUM_ARTIST_LINK(path)",
 	"CREATE INDEX IF NOT EXISTS genre_link_name_idx ON GENRE_LINK(genre)",
 	"CREATE INDEX IF NOT EXISTS genre_link_path_idx ON GENRE_LINK(path)",
+	"CREATE INDEX IF NOT EXISTS pending_source_idx ON PENDING_MOVES(source COLLATE NOCASE)",
 };
 
 // Built only once every row has a key: an index on a column that is still half
@@ -5970,6 +5977,17 @@ static void scan_directory(const char *path, int depth) {
 static void prune_links(void);
 static void prune_names(void);
 
+// What of a song says that it is the same one under another path.
+#define LEFT_KEEP "INSERT OR REPLACE INTO LEFT_SONGS SELECT path,size,mtime,name,artist,album,album_key,dis_id FROM MEDIA_TABLE "
+
+// A run begins to take songs out: every `id` after `last` is a new one. One that
+// takes up a run cut short goes on from where that began. With db_lock held.
+static void left_songs_begin(int last) {
+	char sql[96];
+	snprintf(sql, sizeof(sql), "INSERT OR IGNORE INTO LEFT_SONGS(path,size) VALUES('',%d)", last);
+	exec(sql);
+}
+
 // A scan: the tables emptied, the card walked, every file read.
 static void full_scan_run(void) {
 	scan_incomplete = false;
@@ -5980,6 +5998,12 @@ static void full_scan_run(void) {
 	}
 
 	pthread_mutex_lock(&db_lock);
+	if (change_begin()) {
+		// After one cut short, what that one read in is as new as it was.
+		bool kept = exec(LEFT_KEEP "WHERE id<=COALESCE((SELECT size FROM LEFT_SONGS WHERE path=''),id)");
+		left_songs_begin(0);
+		change_end(kept);
+	}
 	exec("DELETE FROM MEDIA_TABLE");
 	exec("DELETE FROM ALBUM_TABLE");
 	exec("DELETE FROM ALBUM_GROUP_TABLE");
@@ -7044,34 +7068,44 @@ static bool moved_exec(const char *sql, const char *from, const char *to) {
 	return true;
 }
 
-// The rows of `table` go along, and take the place of one that is there.
-#define MOVED(table, c) \
-	"UPDATE OR REPLACE " table " SET " c "=" PATH_NEW(c) " WHERE " PATH_UNDER(c) " AND " c " COLLATE BINARY<>" PATH_NEW(c)
+// The rows of `table` go along, and take the place of one that is there. UNDER
+// says which, and NEW where to: PATH_UNDER and PATH_NEW for one file or folder.
+#define MOVED(table, c, UNDER, NEW) \
+	"UPDATE OR REPLACE " table " SET " c "=" NEW(c) " WHERE " UNDER(c) " AND " c " COLLATE BINARY<>" NEW(c)
 
-// What counts something is added up with what the new path has already: the file
-// that was there before under that name, or the same one, counted since.
+// What is kept apart from the index. What counts something is added up with what
+// the new path has already: the file that was there before under that name, or
+// the same one, counted since.
+#define MOVED_KEPT(UNDER, NEW)                                                                                             \
+	"UPDATE PLAY_COUNTS AS p SET plays=p.plays+q.plays, last_played=max(COALESCE(p.last_played,0),COALESCE(q.last_played,0))" \
+	" FROM PLAY_COUNTS q WHERE q.path=" NEW("p.path") " AND " UNDER("p.path") " AND p.path<>q.path",                       \
+	MOVED("PLAY_COUNTS", "path", UNDER, NEW),                                                                              \
+	"UPDATE LISTENING_DAYS AS p SET seconds=p.seconds+q.seconds, plays=p.plays+q.plays"                                    \
+	" FROM LISTENING_DAYS q WHERE q.path=" NEW("p.path") " AND q.day=p.day AND " UNDER("p.path") " AND p.path<>q.path",    \
+	MOVED("LISTENING_DAYS", "path", UNDER, NEW),                                                                           \
+	MOVED("FAVOURITES", "path", UNDER, NEW),                                                                               \
+	MOVED("PLAY_HISTORY", "path", UNDER, NEW),                                                                             \
+	MOVED("PLAYBACK_STATE", "path", UNDER, NEW),                                                                           \
+	MOVED("PLAYBACK_QUEUE", "path", UNDER, NEW),                                                                           \
+	"UPDATE OR REPLACE PINS SET value=" NEW("value") " WHERE kind=0 AND " UNDER("value"),                                  \
+	"UPDATE PLAYBACK_QUEUE_MIX SET value=" NEW("value") " WHERE filter=0 AND " UNDER("value")
+
 static const char *const MOVED_STEPS[] = {
-	"UPDATE PLAY_COUNTS AS p SET plays=p.plays+q.plays, last_played=max(COALESCE(p.last_played,0),COALESCE(q.last_played,0))"
-	" FROM PLAY_COUNTS q WHERE q.path=" PATH_NEW("p.path") " AND " PATH_UNDER("p.path") " AND p.path<>q.path",
-	MOVED("PLAY_COUNTS", "path"),
-	"UPDATE LISTENING_DAYS AS p SET seconds=p.seconds+q.seconds, plays=p.plays+q.plays"
-	" FROM LISTENING_DAYS q WHERE q.path=" PATH_NEW("p.path") " AND q.day=p.day AND " PATH_UNDER("p.path")
-	" AND p.path<>q.path",
-	MOVED("LISTENING_DAYS", "path"),
-	MOVED("FAVOURITES", "path"),
-	MOVED("PLAY_HISTORY", "path"),
-	MOVED("PLAYBACK_STATE", "path"),
-	MOVED("PLAYBACK_QUEUE", "path"),
-	"UPDATE OR REPLACE PINS SET value=" PATH_NEW("value") " WHERE kind=0 AND " PATH_UNDER("value"),
-	"UPDATE PLAYBACK_QUEUE_MIX SET value=" PATH_NEW("value") " WHERE filter=0 AND " PATH_UNDER("value"),
-	MOVED("MEDIA_TABLE", "path"),
-	MOVED("FOLDER_TABLE", "path"),
-	MOVED("CUE_STATE", "path"),
-	MOVED("CUE_STATE", "audio"),
-	MOVED("ARTIST_LINK", "path"),
-	MOVED("ALBUM_ARTIST_LINK", "path"),
-	MOVED("GENRE_LINK", "path"),
+	MOVED_KEPT(PATH_UNDER, PATH_NEW),
+	MOVED("MEDIA_TABLE", "path", PATH_UNDER, PATH_NEW),
+	MOVED("FOLDER_TABLE", "path", PATH_UNDER, PATH_NEW),
+	MOVED("CUE_STATE", "path", PATH_UNDER, PATH_NEW),
+	MOVED("CUE_STATE", "audio", PATH_UNDER, PATH_NEW),
+	MOVED("ARTIST_LINK", "path", PATH_UNDER, PATH_NEW),
+	MOVED("ALBUM_ARTIST_LINK", "path", PATH_UNDER, PATH_NEW),
+	MOVED("GENRE_LINK", "path", PATH_UNDER, PATH_NEW),
 };
+
+// The same for the songs in PENDING_MOVES, each from its `source` to its
+// `target`: the index has them there already.
+#define NOTED_UNDER(c) c " COLLATE NOCASE IN (SELECT source FROM PENDING_MOVES)"
+#define NOTED_NEW(c) "(SELECT target FROM PENDING_MOVES WHERE source=" c " COLLATE NOCASE)"
+static const char *const NOTED_STEPS[] = {MOVED_KEPT(NOTED_UNDER, NOTED_NEW)};
 
 // What the index still has at the new path is not there: nothing was.
 static const char *const MOVED_CLEAR[] = {
@@ -7083,6 +7117,7 @@ static const char *const MOVED_CLEAR[] = {
 	"DELETE FROM MEDIA_TABLE WHERE " PATH_UNDER("path"), // last: its count is looked at
 };
 
+// With `from` NULL the songs in PENDING_MOVES.
 static bool moved_playlists(const char *from, const char *to) {
 	sqlite3_stmt *lists = NULL;
 	if (sqlite3_prepare_v2(db, "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'M3U\\_%' ESCAPE '\\'", -1,
@@ -7096,8 +7131,10 @@ static bool moved_playlists(const char *from, const char *to) {
 		if (!table || !playlist_table(table + strlen(LIBRARY_PLAYLIST_PREFIX), quoted, sizeof(quoted))) {
 			continue;
 		}
-		char *sql = sqlite3_mprintf("UPDATE %s SET path=" PATH_NEW("path") " WHERE " PATH_UNDER("path"), quoted);
-		ok = sql && moved_exec(sql, from, to);
+		char *sql = sqlite3_mprintf(from ? "UPDATE %s SET path=" PATH_NEW("path") " WHERE " PATH_UNDER("path")
+										 : "UPDATE %s SET path=" NOTED_NEW("path") " WHERE " NOTED_UNDER("path"),
+									quoted);
+		ok = sql && (from ? moved_exec(sql, from, to) : exec(sql));
 		sqlite3_free(sql);
 	}
 	sqlite3_finalize(lists);
@@ -7107,6 +7144,30 @@ static bool moved_playlists(const char *from, const char *to) {
 // The album values the last move changed, for what the interface has in memory.
 #define MOVED_ALBUMS "CREATE TEMP TABLE IF NOT EXISTS MOVED_ALBUMS(old TEXT PRIMARY KEY, new TEXT)"
 #define MOVED_ROWS "CREATE TEMP TABLE IF NOT EXISTS MOVED_ROWS(id INTEGER PRIMARY KEY, album TEXT COLLATE NOCASE, old TEXT)"
+
+// What points at the album the songs in MOVED_ROWS were on goes along to the one
+// they are on. With db_lock held.
+static bool moved_albums_follow(void) {
+	// The song's own days, then whatever names an album nothing is on any more:
+	// that is the one most of its songs are on now.
+	return exec("UPDATE LISTENING_DAYS AS d SET album_value=m.album||char(31)||m.album_key FROM MOVED_ROWS r"
+				" JOIN MEDIA_TABLE m ON m.rowid=r.id WHERE m.album_key<>r.old AND d.path=m.path COLLATE BINARY"
+				" AND d.album_value=r.album||char(31)||r.old") &&
+		   exec("INSERT OR IGNORE INTO MOVED_ALBUMS SELECT r.album||char(31)||r.old, m.album||char(31)||m.album_key"
+				" FROM MOVED_ROWS r JOIN MEDIA_TABLE m ON m.rowid=r.id WHERE NOT EXISTS (SELECT 1 FROM MEDIA_TABLE x"
+				" WHERE x.album=r.album AND x.album_key=r.old) GROUP BY 1,2 ORDER BY COUNT(*) DESC") &&
+		   exec("UPDATE LISTENING_DAYS SET album_value=(SELECT new FROM MOVED_ALBUMS WHERE old=album_value)"
+				" WHERE album_value IN (SELECT old FROM MOVED_ALBUMS)") &&
+		   exec("UPDATE OR REPLACE PINS SET value=(SELECT new FROM MOVED_ALBUMS WHERE old=value)"
+				" WHERE kind=1 AND value IN (SELECT old FROM MOVED_ALBUMS)") &&
+		   exec("UPDATE PLAYBACK_QUEUE_ALBUM SET album=(SELECT new FROM MOVED_ALBUMS WHERE old=album)"
+				" WHERE album IN (SELECT old FROM MOVED_ALBUMS)") &&
+		   exec("UPDATE PLAYBACK_QUEUE_QUERY SET value=(SELECT new FROM MOVED_ALBUMS WHERE old=value)"
+				" WHERE filter=1 AND value IN (SELECT old FROM MOVED_ALBUMS)") &&
+		   exec("UPDATE PLAYBACK_QUEUE_MIX SET value=(SELECT new FROM MOVED_ALBUMS WHERE old=value)"
+				" WHERE filter=1 AND value IN (SELECT old FROM MOVED_ALBUMS)") &&
+		   exec("DELETE FROM MOVED_ROWS");
+}
 
 // A file without an album artist is on the album of its folder, and with "Join
 // albums" any album may be: the names those files carry are filed again, and
@@ -7139,26 +7200,7 @@ static bool moved_albums_rekey(const char *to) {
 	}
 	sqlite3_finalize(names);
 
-	// The song's own days, then whatever names an album nothing is on any more:
-	// that is the one most of its songs are on now.
-	return ok &&
-		   exec("UPDATE LISTENING_DAYS AS d SET album_value=m.album||char(31)||m.album_key FROM MOVED_ROWS r"
-				" JOIN MEDIA_TABLE m ON m.rowid=r.id WHERE m.album_key<>r.old AND d.path=m.path COLLATE BINARY"
-				" AND d.album_value=r.album||char(31)||r.old") &&
-		   exec("INSERT OR IGNORE INTO MOVED_ALBUMS SELECT r.album||char(31)||r.old, m.album||char(31)||m.album_key"
-				" FROM MOVED_ROWS r JOIN MEDIA_TABLE m ON m.rowid=r.id WHERE NOT EXISTS (SELECT 1 FROM MEDIA_TABLE x"
-				" WHERE x.album=r.album AND x.album_key=r.old) GROUP BY 1,2 ORDER BY COUNT(*) DESC") &&
-		   exec("UPDATE LISTENING_DAYS SET album_value=(SELECT new FROM MOVED_ALBUMS WHERE old=album_value)"
-				" WHERE album_value IN (SELECT old FROM MOVED_ALBUMS)") &&
-		   exec("UPDATE OR REPLACE PINS SET value=(SELECT new FROM MOVED_ALBUMS WHERE old=value)"
-				" WHERE kind=1 AND value IN (SELECT old FROM MOVED_ALBUMS)") &&
-		   exec("UPDATE PLAYBACK_QUEUE_ALBUM SET album=(SELECT new FROM MOVED_ALBUMS WHERE old=album)"
-				" WHERE album IN (SELECT old FROM MOVED_ALBUMS)") &&
-		   exec("UPDATE PLAYBACK_QUEUE_QUERY SET value=(SELECT new FROM MOVED_ALBUMS WHERE old=value)"
-				" WHERE filter=1 AND value IN (SELECT old FROM MOVED_ALBUMS)") &&
-		   exec("UPDATE PLAYBACK_QUEUE_MIX SET value=(SELECT new FROM MOVED_ALBUMS WHERE old=value)"
-				" WHERE filter=1 AND value IN (SELECT old FROM MOVED_ALBUMS)") &&
-		   exec("DELETE FROM MOVED_ROWS");
+	return ok && moved_albums_follow();
 }
 _Static_assert(LIBRARY_FILTER_ALBUM == 1 && LIBRARY_PIN_SONG == 0 && LIBRARY_PIN_ALBUM == 1, "in the statements above");
 
@@ -7304,6 +7346,105 @@ bool library_paths_moved(const char *from, const char *to) {
 	return ok;
 }
 
+// Renamed or moved by somebody else: a computer over USB, the app on the phone.
+// Once a run has been through the whole card, a song that is gone and a song that
+// is new are one when size, time of writing, title, artist, album and track
+// number are, and when no other song that was or is in the library has the same.
+// Then what is kept of it goes along. On the scan thread, with nothing locked.
+static void left_songs_follow(void) {
+#define LEFT_GONE "SELECT size FROM LEFT_SONGS g WHERE path<>'' AND NOT EXISTS (SELECT 1 FROM MEDIA_TABLE m WHERE m.path=g.path)"
+	static const char *const PAIR =
+		"INSERT INTO PENDING_MOVES(source,target) SELECT MAX(was),MAX(now) FROM ("
+		"SELECT size,mtime,name,artist,album,track,path AS was,NULL AS now,"
+		" EXISTS(SELECT 1 FROM MEDIA_TABLE m WHERE m.path=l.path) AS known FROM LEFT_SONGS l WHERE size IN (" LEFT_GONE ")"
+		" UNION ALL SELECT size,mtime,name,artist,album,dis_id,NULL,path,"
+		" id<=(SELECT size FROM LEFT_SONGS WHERE path='') OR EXISTS(SELECT 1 FROM LEFT_SONGS l WHERE l.path=m.path)"
+		" FROM MEDIA_TABLE m WHERE size IN (" LEFT_GONE "))"
+		" WHERE size>0 AND mtime>0 GROUP BY size,mtime,name COLLATE BINARY,artist COLLATE BINARY,album COLLATE BINARY,track"
+		" HAVING COUNT(was)=1 AND COUNT(now)=1 AND SUM(known)=0";
+
+	pthread_mutex_lock(&db_lock);
+	// A rename that is not written down everywhere yet comes first.
+	if (!db || count_rows("SELECT EXISTS(SELECT 1 FROM LEFT_SONGS) AND NOT EXISTS(SELECT 1 FROM PENDING_MOVES)") != 1 ||
+		!exec(MOVED_ALBUMS) || !exec(MOVED_ROWS) || !change_begin()) {
+		pthread_mutex_unlock(&db_lock);
+		return;
+	}
+	uint32_t started_ms = now_ms();
+	bool ok = count_rows("SELECT EXISTS(" LEFT_GONE ")") != 1 || exec(PAIR);
+
+	// The card has the last word: gone is gone from it, and not only from the
+	// folders that were looked at.
+	sqlite3_stmt *pairs = NULL;
+	ok = ok && sqlite3_prepare_v2(db, "SELECT id,source,target FROM PENDING_MOVES", -1, &pairs, NULL) == SQLITE_OK;
+	while (ok && sqlite3_step(pairs) == SQLITE_ROW) {
+		char was[600], now[600], sql[80];
+		struct stat st;
+		row_file((const char *)sqlite3_column_text(pairs, 1), was, sizeof(was));
+		row_file((const char *)sqlite3_column_text(pairs, 2), now, sizeof(now));
+		if (!file_gone(was) || stat(now, &st) != 0) {
+			snprintf(sql, sizeof(sql), "DELETE FROM PENDING_MOVES WHERE id=%lld", (long long)sqlite3_column_int64(pairs, 0));
+			ok = exec(sql);
+		}
+	}
+	sqlite3_finalize(pairs);
+
+	int songs = ok ? count_rows("SELECT COUNT(*) FROM PENDING_MOVES") : 0;
+	for (size_t i = 0; ok && songs > 0 && i < sizeof(NOTED_STEPS) / sizeof(NOTED_STEPS[0]); i++) {
+		ok = exec(NOTED_STEPS[i]);
+	}
+	if (ok && songs > 0) {
+		ok = moved_playlists(NULL, NULL) && exec("DELETE FROM MOVED_ROWS") &&
+			 exec("INSERT INTO MOVED_ROWS SELECT m.rowid,m.album,l.album_key FROM PENDING_MOVES p JOIN LEFT_SONGS l ON"
+				  " l.path=p.source JOIN MEDIA_TABLE m ON m.path=p.target WHERE m.album<>''") &&
+			 moved_albums_follow();
+	}
+	ok = ok && exec("DELETE FROM LEFT_SONGS");
+	ok = change_end(ok) && ok;
+	if (follow_count == 0) { // or the rename that is not round yet needs them
+		exec("DELETE FROM MOVED_ALBUMS");
+	}
+	if (ok && songs > 0) {
+		bump_all_generations();
+		stats_revision++;
+		pins_revision++;
+	}
+	sqlite3_db_release_memory(db);
+	pthread_mutex_unlock(&db_lock);
+	if (ok && songs > 0) {
+		printf("library: %d song(s) renamed or moved outside the player, followed in %u ms\n", songs, now_ms() - started_ms);
+		if (update_listener) {
+			update_listener(LIBRARY_UPDATE_MOVED, 0, 0, 0);
+		}
+	}
+}
+
+void library_moves_of_queue(void) {
+	pthread_mutex_lock(&db_lock);
+	if (db) {
+		exec("DELETE FROM PENDING_MOVES WHERE target COLLATE NOCASE NOT IN"
+			 " (SELECT path FROM PLAYBACK_QUEUE UNION ALL SELECT path FROM PLAYBACK_STATE)");
+	}
+	pthread_mutex_unlock(&db_lock);
+}
+
+bool library_move_target(char *path, size_t size) {
+	pthread_mutex_lock(&db_lock);
+	bool other = false;
+	sqlite3_stmt *stmt = NULL;
+	if (db && sqlite3_prepare_v2(db, "SELECT target FROM PENDING_MOVES WHERE source=?1 COLLATE NOCASE", -1, &stmt, NULL) ==
+				  SQLITE_OK) {
+		sqlite3_bind_text(stmt, 1, path, -1, SQLITE_TRANSIENT);
+		if (sqlite3_step(stmt) == SQLITE_ROW && (size_t)sqlite3_column_bytes(stmt, 0) < size) {
+			snprintf(path, size, "%s", (const char *)sqlite3_column_text(stmt, 0));
+			other = true;
+		}
+	}
+	sqlite3_finalize(stmt);
+	pthread_mutex_unlock(&db_lock);
+	return other;
+}
+
 bool library_album_followed(char *value, size_t size) {
 	bool other = false;
 	pthread_mutex_lock(&db_lock);
@@ -7356,12 +7497,32 @@ long long library_move_noted(long long after, char *from, char *to, size_t size)
 
 void library_move_settled(long long id) {
 	char sql[80];
-	snprintf(sql, sizeof(sql), "DELETE FROM PENDING_MOVES WHERE id=%lld", id);
+	snprintf(sql, sizeof(sql), id == LIBRARY_MOVES_ALL ? "DELETE FROM PENDING_MOVES" : "DELETE FROM PENDING_MOVES WHERE id=%lld", id);
 	pthread_mutex_lock(&db_lock);
-	if (db && id > 0) {
+	if (db && (id > 0 || id == LIBRARY_MOVES_ALL)) {
 		exec(sql);
 	}
 	pthread_mutex_unlock(&db_lock);
+}
+
+// Keeps what the walk found gone. In the transaction that takes it out.
+static bool left_songs_keep(const walk_t *w) {
+	left_songs_begin(scan_id_base);
+	sqlite3_stmt *row = NULL, *under = NULL;
+	bool ok = sqlite3_prepare_v2(db, LEFT_KEEP "WHERE rowid=?1", -1, &row, NULL) == SQLITE_OK &&
+			  sqlite3_prepare_v2(db, LEFT_KEEP "WHERE path>=?1 AND path<?2", -1, &under, NULL) == SQLITE_OK;
+	for (int i = 0; ok && i < w->gone.count; i++) {
+		sqlite3_bind_int64(row, 1, w->gone.ids[i]);
+		sqlite3_step(row);
+		sqlite3_reset(row);
+	}
+	for (int i = 0; ok && i < w->gone_folders.count; i++) {
+		bind_under(under, w->gone_folders.names[i]);
+		sqlite3_step(under);
+	}
+	sqlite3_finalize(row);
+	sqlite3_finalize(under);
+	return ok;
 }
 
 // Takes out what the walk found gone. Returns how many tracks went, or -1
@@ -7370,6 +7531,8 @@ void library_move_settled(long long id) {
 // Not when that would be every track there is: a mount point that moved, or a
 // card that died halfway, looks exactly like a card emptied on purpose, and
 // would empty the library with it.
+// With new files on it the card does answer: then it is the folder of them all
+// that has another name.
 static int update_take_out(const walk_t *w) {
 	if (w->lists_failed || (w->gone.count == 0 && w->gone_folders.count == 0)) {
 		return 0;
@@ -7377,7 +7540,7 @@ static int update_take_out(const walk_t *w) {
 	pthread_mutex_lock(&db_lock);
 	int total = count_rows("SELECT COUNT(*) FROM MEDIA_TABLE");
 	int going = walk_gone_rows(w);
-	if (going > 0 && going >= total) {
+	if (going > 0 && going >= total && w->found.count == 0) {
 		printf("library: none of the %d indexed files under %s was found; leaving the index alone\n", total, scan_root);
 		pthread_mutex_unlock(&db_lock);
 		return -1;
@@ -7385,7 +7548,7 @@ static int update_take_out(const walk_t *w) {
 
 	int removed = 0;
 	sqlite3_stmt *del = NULL;
-	if (exec("BEGIN") && sqlite3_prepare_v2(db, "DELETE FROM MEDIA_TABLE WHERE rowid = ?1", -1, &del, NULL) == SQLITE_OK) {
+	if (exec("BEGIN") && left_songs_keep(w) && sqlite3_prepare_v2(db, "DELETE FROM MEDIA_TABLE WHERE rowid = ?1", -1, &del, NULL) == SQLITE_OK) {
 		for (int i = 0; i < w->gone.count; i++) {
 			sqlite3_bind_int64(del, 1, w->gone.ids[i]);
 			sqlite3_step(del);
@@ -7443,6 +7606,7 @@ static int update_take_out(const walk_t *w) {
 // with their link rows. Returns how many tracks there were.
 static int forget_file(const char *file) {
 	static const char *const SQL[] = {
+		LEFT_KEEP "WHERE path = ?1 OR (path >= ?1 || '?track=' AND path < ?1 || '?track>')",
 		"DELETE FROM MEDIA_TABLE WHERE path = ?1 OR (path >= ?1 || '?track=' AND path < ?1 || '?track>')",
 		"DELETE FROM ARTIST_LINK WHERE path = ?1 OR (path >= ?1 || '?track=' AND path < ?1 || '?track>')",
 		"DELETE FROM ALBUM_ARTIST_LINK WHERE path = ?1 OR (path >= ?1 || '?track=' AND path < ?1 || '?track>')",
@@ -7450,12 +7614,15 @@ static int forget_file(const char *file) {
 	};
 	int tracks = 0;
 	pthread_mutex_lock(&db_lock);
+	if (db) {
+		left_songs_begin(scan_id_base);
+	}
 	for (size_t i = 0; db && i < sizeof(SQL) / sizeof(SQL[0]); i++) {
 		sqlite3_stmt *stmt = NULL;
 		if (sqlite3_prepare_v2(db, SQL[i], -1, &stmt, NULL) == SQLITE_OK) {
 			sqlite3_bind_text(stmt, 1, file, -1, SQLITE_TRANSIENT);
 			sqlite3_step(stmt);
-			if (i == 0) {
+			if (i == 1) {
 				tracks = sqlite3_changes(db);
 			}
 			sqlite3_finalize(stmt);
@@ -7575,7 +7742,8 @@ static void update_run(void) {
 		scan_db_failed = true;
 		scan_cancel = true;
 	}
-	scan_id_base = count_rows("SELECT MAX(id) FROM MEDIA_TABLE");
+	scan_id_base = count_rows("SELECT MAX(COALESCE((SELECT MAX(id) FROM MEDIA_TABLE),0),"
+							  "COALESCE((SELECT size FROM LEFT_SONGS WHERE path=''),0))");
 	// Room for the path index, which every folder looked into is compared
 	// against. Given back below.
 	exec("PRAGMA cache_size=-2048");
@@ -7815,6 +7983,7 @@ static bool scan_rest(void) {
 	for (bool cut = false;; cut = true) {
 		bool finished = cut || scan_mode == SCAN_UPDATE ? update_outcome == LIBRARY_UPDATE_FINISHED : true;
 		if (finished && !scan_cancel && !scan_db_failed && !scan_incomplete) {
+			left_songs_follow(); // before what is gone is hidden
 			playlists_follow_library();
 		}
 		if (!scan_was_held()) {

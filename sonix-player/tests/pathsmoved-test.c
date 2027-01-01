@@ -1,6 +1,7 @@
 // Renaming and moving: what the player keeps by path goes along, whatever the
 // names are, whatever stands at the new one, whatever is going on meanwhile.
 #include <assert.h>
+#include <sys/time.h>
 #include "src/system/library/library.c"
 #include "src/system/library/pathmove.c"
 
@@ -694,6 +695,292 @@ static void check_many(void) {
 	assert(number("SELECT COUNT(*) FROM ALBUM_GROUP_TABLE WHERE album GLOB 'A[0-9]*'") == MANY / 12);
 }
 
+// ---------------------------------------------------------------------------
+// Renamed or moved by somebody else: a computer over USB, the app on the phone.
+// The scan finds one name gone and another new.
+// ---------------------------------------------------------------------------
+
+static void outside(const char *from, const char *to) {
+	char a[600];
+	snprintf(a, sizeof(a), "%s", at(from));
+	assert(rename(a, at(to)) == 0);
+}
+
+// As it is for the player: what the scan found goes to the files of the card, and
+// of the songs in the queue both names to the interface.
+static int in_queue;
+static void tell(library_update_event_t event, int added, int removed, int updated) {
+	(void)added, (void)removed, (void)updated;
+	if (event == LIBRARY_UPDATE_MOVED) {
+		char *moves = pathmove_found();
+		in_queue = 0;
+		for (const char *p = moves; p && *p; p += strlen(p) + 1) {
+			in_queue++;
+		}
+		free(moves);
+	}
+}
+
+static void write_time(const char *name, time_t when) {
+	struct timeval times[2] = {{.tv_sec = when}, {.tv_sec = when}};
+	assert(utimes(at(name), times) == 0);
+}
+
+static void song(const char *name, const char *text) {
+	put(name, text);
+	write_time(name, 1700000000);
+}
+
+// Nothing has gone anywhere: all of it is where it was, whether the song is
+// there at the moment or not.
+static bool stays(const char *name) {
+	char *sql = sqlite3_mprintf("SELECT (SELECT COUNT(*) FROM FAVOURITES WHERE path=%Q)+(SELECT COUNT(*) FROM FAVOURITES)"
+								"+(SELECT plays=7 FROM PLAY_COUNTS WHERE path=%Q)+(SELECT COUNT(*) FROM M3U_Mine WHERE path=%Q)",
+								at(name), at(name), at(name));
+	bool ok = number(sql) == 4;
+	sqlite3_free(sql);
+	return ok;
+}
+
+static void check_outside(scan_mode_t mode) {
+	static const char *const FOLDERS[] = {"usb", "usb/in", "usb/to"};
+	for (size_t i = 0; i < 3; i++) {
+		folder(FOLDERS[i]);
+	}
+	song("usb/in/01 One [Usb].mp3", "one");
+	song("usb/in/02 Two [Usb].mp3", "two2");
+	song("usb/in/03 Same [Usb].mp3", "same5");
+	song("usb/to/03 Same [Usb].mp3", "same5");
+	song("usb/in/plain.mp3", "plain, no tags");
+	run(mode);
+
+	// Renamed, and the playlist file that names it.
+	mark(at("usb/in/01 One [Usb].mp3"));
+	put("Playlist/usb.m3u", "#EXTM3U\n../usb/in/01 One [Usb].mp3\n../usb/in/02 Two [Usb].mp3\n");
+	outside("usb/in/01 One [Usb].mp3", "usb/in/11 One [Usb].mp3");
+	run(mode);
+	assert(marked("usb/in/11 One [Usb].mp3"));
+	assert(count("SELECT COUNT(*) FROM FAVOURITES") == 1 && count("SELECT COUNT(*) FROM M3U_Mine") == 1);
+	assert(reads("Playlist/usb.m3u", "#EXTM3U\n../usb/in/11 One [Usb].mp3\n../usb/in/02 Two [Usb].mp3\n"));
+	assert(unlink(at("Playlist/usb.m3u")) == 0);
+
+	// Into another folder, tags or none; a play counted there already is added.
+	mark(at("usb/in/plain.mp3"));
+	outside("usb/in/11 One [Usb].mp3", "usb/to/11 One [Usb].mp3");
+	outside("usb/in/plain.mp3", "usb/to/plain.mp3");
+	run_sql("INSERT INTO PLAY_COUNTS VALUES('@/usb/to/plain.mp3',1,50)");
+	run(mode);
+	assert(in_queue == 2 * 2);
+	assert(marked("usb/to/11 One [Usb].mp3"));
+	assert(count("SELECT plays=8 AND last_played=100 FROM PLAY_COUNTS WHERE path='@/usb/to/plain.mp3'") == 1);
+	assert(count("SELECT COUNT(*) FROM PLAY_COUNTS") == 2);
+	clean();
+
+	// Without tags and under another name: that is a guess.
+	mark(at("usb/to/plain.mp3"));
+	outside("usb/to/plain.mp3", "usb/to/other.mp3");
+	run(mode);
+	assert(stays("usb/to/plain.mp3"));
+	outside("usb/to/other.mp3", "usb/to/plain.mp3");
+	run(mode);
+	assert(stays("usb/to/plain.mp3"));
+	clean();
+
+	// Two of one song: which of them it was nobody can say.
+	mark(at("usb/in/03 Same [Usb].mp3"));
+	outside("usb/in/03 Same [Usb].mp3", "usb/in/04 Same [Usb].mp3");
+	run(mode);
+	assert(stays("usb/in/03 Same [Usb].mp3"));
+	// One deleted, the other where it was all along.
+	assert(unlink(at("usb/in/04 Same [Usb].mp3")) == 0);
+	run(mode);
+	assert(stays("usb/in/03 Same [Usb].mp3"));
+	outside("usb/to/03 Same [Usb].mp3", "usb/in/03 Same [Usb].mp3");
+	run(mode);
+	assert(stays("usb/in/03 Same [Usb].mp3"));
+	// A copy beside the one that stays, and two copies of one that goes.
+	song("usb/to/05 Same [Usb].mp3", "same5");
+	run(mode);
+	assert(stays("usb/in/03 Same [Usb].mp3"));
+	assert(unlink(at("usb/to/05 Same [Usb].mp3")) == 0);
+	run(mode);
+	outside("usb/in/03 Same [Usb].mp3", "usb/to/06 Same [Usb].mp3");
+	song("usb/to/07 Same [Usb].mp3", "same5");
+	run(mode);
+	assert(stays("usb/in/03 Same [Usb].mp3"));
+	clean();
+
+	// Another size, another time, another title: another song.
+	static const struct {
+		const char *name, *text;
+		time_t when;
+	} OTHERS[] = {{"usb/to/08 Two [Usb].mp3", "two22", 1700000000},
+				  {"usb/to/08 Two [Usb].mp3", "two2", 1700000100},
+				  {"usb/to/08 Too [Usb].mp3", "two2", 1700000000},
+				  {"usb/to/08 Two [Usc].mp3", "two2", 1700000000}};
+	for (size_t i = 0; i < sizeof(OTHERS) / sizeof(OTHERS[0]); i++) {
+		mark(at("usb/in/02 Two [Usb].mp3"));
+		assert(unlink(at("usb/in/02 Two [Usb].mp3")) == 0);
+		put(OTHERS[i].name, OTHERS[i].text);
+		write_time(OTHERS[i].name, OTHERS[i].when);
+		run(mode);
+		assert(stays("usb/in/02 Two [Usb].mp3"));
+		assert(unlink(at(OTHERS[i].name)) == 0);
+		song("usb/in/02 Two [Usb].mp3", "two2");
+		run(mode);
+		assert(stays("usb/in/02 Two [Usb].mp3"));
+		clean();
+	}
+
+	// A folder, with an album that is known by its folder: its pin, its days.
+	mark(at("usb/to/11 One [Usb].mp3"));
+	run_sql("INSERT INTO PINS(kind,value) SELECT 1,album||char(31)||album_key FROM MEDIA_TABLE WHERE path='@/usb/to/11 One [Usb].mp3'");
+	outside("usb/to", "usb/went");
+	run(mode);
+	assert(marked("usb/went/11 One [Usb].mp3"));
+	assert(count("SELECT COUNT(*) FROM PINS p JOIN MEDIA_TABLE m ON p.value=m.album||char(31)||m.album_key"
+				 " WHERE p.kind=1 AND m.path='@/usb/went/11 One [Usb].mp3'") == 1);
+	assert(count("SELECT COUNT(*) FROM LISTENING_DAYS d JOIN MEDIA_TABLE m ON d.album_value=m.album||char(31)||m.album_key"
+				 " WHERE d.path='@/usb/went/11 One [Usb].mp3' AND m.path=d.path") == 1);
+	clean();
+
+	// The tracks of a sheet.
+	put("usb/went/disc.cue", "FILE \"disc.wav\" WAVE\n  TRACK 01 AUDIO\n    TITLE \"A\"\n    INDEX 01 00:00:00\n"
+							 "  TRACK 02 AUDIO\n    TITLE \"B\"\n    INDEX 01 01:00:00\n");
+	put("usb/went/disc.wav", "x");
+	run(mode);
+	mark(at("usb/went/disc.cue?track=2"));
+	outside("usb/went", "usb/to");
+	run(mode);
+	assert(marked("usb/to/disc.cue?track=2"));
+	assert(unlink(at("usb/to/disc.cue")) == 0 && unlink(at("usb/to/disc.wav")) == 0);
+	run(mode);
+	clean();
+
+	// A folder that cannot be read is not gone, and nothing is concluded from
+	// what was not seen.
+	if (geteuid() != 0) {
+		mark(at("usb/in/02 Two [Usb].mp3"));
+		song("usb/to/02 Two [Usb].mp3", "two2");
+		assert(chmod(at("usb/in"), 0) == 0);
+		run(mode);
+		assert(chmod(at("usb/in"), 0700) == 0);
+		assert(marked("usb/in/02 Two [Usb].mp3"));
+		run(mode);
+		assert(marked("usb/in/02 Two [Usb].mp3"));
+		assert(unlink(at("usb/to/02 Two [Usb].mp3")) == 0);
+		run(mode);
+		clean();
+	}
+
+	// A scan that was stopped, and the next one to the end.
+	mark(at("usb/in/02 Two [Usb].mp3"));
+	outside("usb/in/02 Two [Usb].mp3", "usb/to/02 Two [Usb].mp3");
+	scan_reached = false;
+	scan_slow = true;
+	assert(scan_launch(card, mode));
+	while (!scan_reached) {
+		usleep(1000);
+	}
+	library_scan_stop();
+	scan_slow = false;
+	wait_scan();
+	assert(stays("usb/in/02 Two [Usb].mp3"));
+	run(SCAN_UPDATE);
+	assert(marked("usb/to/02 Two [Usb].mp3"));
+	clean();
+
+	// A folder that is not among the chosen ones any more has gone nowhere.
+	mark(at("usb/to/02 Two [Usb].mp3"));
+	folder("usb2");
+	song("usb2/02 Two [Usb].mp3", "two2");
+	const char *names[] = {"usb2"};
+	library_scan_folders_set(names, 1);
+	run(mode);
+	library_scan_folders_set(NULL, 0);
+	assert(marked("usb/to/02 Two [Usb].mp3"));
+	run(mode);
+	assert(marked("usb/to/02 Two [Usb].mp3"));
+	clean();
+
+	assert(number("SELECT COUNT(*) FROM LEFT_SONGS") == 0);
+	check_settled("moved outside");
+	assert(filetree_remove(at("usb")) && filetree_remove(at("usb2")));
+	run(mode);
+}
+
+// Everything is in one folder, and that has another name.
+static void check_outside_all(scan_mode_t mode) {
+	char other[500];
+	snprintf(other, sizeof(other), "%s2", card);
+	assert(mkdir(other, 0777) == 0);
+	char kept[500];
+	snprintf(kept, sizeof(kept), "%s", card);
+	snprintf(card, sizeof(card), "%s", other);
+	library_close();
+	folder(".local");
+	folder("Music");
+	song("Music/01 One [All].mp3", "one");
+	song("Music/02 Two [All].mp3", "two2");
+	library_set_card_root(card);
+	assert(library_open(at(".local/library.db")));
+	library_playlist_writer_t *w = library_playlist_write_begin("Mine");
+	assert(w && library_playlist_write_end(w, true));
+	run(SCAN_FULL);
+	mark(at("Music/01 One [All].mp3"));
+	outside("Music", "Musik");
+	run(mode);
+	assert(marked("Musik/01 One [All].mp3"));
+	assert(number("SELECT COUNT(*) FROM MEDIA_TABLE") == 2);
+
+	// The card shows nothing: nothing has gone anywhere.
+	outside("Musik", ".away");
+	run(mode);
+	outside(".away", "Musik");
+	run(mode);
+	assert(stays("Musik/01 One [All].mp3"));
+	library_close();
+	assert(filetree_remove(card));
+	snprintf(card, sizeof(card), "%s", kept);
+	library_set_card_root(card);
+	assert(library_open(at(".local/library.db")));
+}
+
+static void check_outside_many(void) {
+	enum { MANY = 5000 };
+	clean();
+	folder("lot");
+	for (int i = 0; i < MANY; i++) {
+		char name[80], text[40];
+		if (i % 12 == 0) {
+			snprintf(name, sizeof(name), "lot/%d", i / 12);
+			folder(name);
+		}
+		snprintf(name, sizeof(name), "lot/%d/%02d Song %d [Lot %d].mp3", i / 12, i % 12, i, i / 12);
+		snprintf(text, sizeof(text), "%d", i);
+		song(name, text);
+	}
+	run(SCAN_FULL);
+	assert(exec("INSERT INTO PLAY_COUNTS SELECT path,rowid,1 FROM MEDIA_TABLE WHERE path LIKE '%/lot/%'") &&
+		   exec("INSERT INTO M3U_Mine(idx,path,present) SELECT rowid,path,1 FROM MEDIA_TABLE WHERE path LIKE '%/lot/%'"));
+	for (int i = 0; i < 3; i++) {
+		uint32_t started = now_ms();
+		run(SCAN_FULL);
+		printf("%d songs scanned in %u ms, nothing moved\n", MANY, now_ms() - started);
+	}
+	outside("lot", "lot2");
+	uint32_t started = now_ms();
+	run(SCAN_FULL);
+	printf("%d songs scanned in %u ms, all moved\n", MANY, now_ms() - started);
+	assert(count("SELECT COUNT(*) FROM PLAY_COUNTS WHERE path LIKE '@/lot2/%'") == MANY && in_queue == 0);
+	assert(count("SELECT COUNT(*) FROM M3U_Mine WHERE path LIKE '@/lot2/%' AND present=1") == MANY);
+	outside("lot2", "lot");
+	started = now_ms();
+	run(SCAN_UPDATE);
+	printf("%d songs updated in %u ms, all moved\n", MANY, now_ms() - started);
+	assert(count("SELECT COUNT(*) FROM PLAY_COUNTS WHERE path LIKE '@/lot/%'") == MANY);
+}
+
 int main(int argc, char **argv) {
 	assert(argc == 2);
 	snprintf(card, sizeof(card), "%s/card", argv[1]);
@@ -724,6 +1011,12 @@ int main(int argc, char **argv) {
 	check_temporary();
 	check_lyrics();
 	check_refused();
+	library_set_update_listener(tell);
+	check_outside(SCAN_UPDATE);
+	check_outside(SCAN_FULL);
+	check_outside_all(SCAN_UPDATE);
+	check_outside_all(SCAN_FULL);
+	check_outside_many();
 	check_many();
 	library_close();
 	puts("pathsmoved ok");

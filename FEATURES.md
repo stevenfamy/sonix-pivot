@@ -33,7 +33,7 @@ This is everything Sonix Pivot can do today, on the **HiBy R1**.
 - **Albums with the same name stay apart** when they belong to different artists or folders.
 - **Split artists and genres** - a track with "A & B" or "A feat. B" shows up under both names. You choose the symbols that split them, and you can add names that must never be split.
 - **Join albums** - tracks of the same album in the same folder become one album, even if the artists are different. **Merge albums by name** does it across folders.
-- **Detect changes** - new tracks are added by themselves when the player starts, when the microSD goes back in, after USB or after Wi-Fi transfer. It can also pick up tracks you retagged.
+- **Detect changes** - new tracks are added by themselves when the player starts, when the microSD goes back in, after USB or after Wi-Fi transfer. It can also pick up tracks you retagged. A song you renamed or moved outside the player, from a computer over USB or an app on the phone, keeps its favourites, play counts, history, pins and places in playlists, as long as it is the same file with the same tags and there is only one of it.
 - **Album page** - the artist and album in capitals over the cover, with the year, number of tracks and length beside it and round Play and Shuffle buttons, then the numbered tracks with their length and play count.
 - **Tapping an artist, a genre or a year** can open its albums instead of its tracks.
 - **Show artist** under the title in the lists you choose.

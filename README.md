@@ -146,7 +146,11 @@ with Microsoft or HiBy.
 - **files** shows the way to a folder as words: tap one to go back up to it. Moving
   and copying pick their folder the same way, and never write over a file. What is
   renamed or moved there keeps its favourites, play counts, history, pins and places
-  in playlists, also while it plays.
+  in playlists, also while it plays. So does a song renamed or moved from a computer
+  over USB or from an app on the phone: the next scan, or **detect changes**, pairs the
+  file that is gone with the one that is new when size, date and tags are the same and
+  there is only one of each. Of copies, and of a song without tags that got another
+  name, nothing is guessed.
 - **dac** shows every sample rate the player offers a computer, with the one in
   use large in its place. It can be turned on again after a start that failed, a
   rate the output refuses stays on the page as an error, and turning it off never

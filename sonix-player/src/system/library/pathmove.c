@@ -261,24 +261,59 @@ pathmove_result_t pathmove(const char *from, const char *to, void (*advance)(siz
 	return result;
 }
 
+static void in_memory(const char *from, const char *to) {
+	playlist_paths_moved(from, to);
+	device_state_paths_moved(from, to);
+	audio_paths_moved(from, to);
+	audiobook_paths_moved(from, to);
+	playhistory_paths_moved(from, to);
+	playcount_paths_moved(from, to);
+	lastfm_paths_moved(from, to);
+}
+
 void pathmove_settle(void) {
 	for (int i = 0; i < step_count; i++) {
-		if (!steps[i].done) {
-			continue;
+		if (steps[i].done) {
+			in_memory(steps[i].from, steps[i].to);
 		}
-		const char *from = steps[i].from, *to = steps[i].to;
-		playlist_paths_moved(from, to);
-		device_state_paths_moved(from, to);
-		audio_paths_moved(from, to);
-		audiobook_paths_moved(from, to);
-		playhistory_paths_moved(from, to);
-		playcount_paths_moved(from, to);
-		lastfm_paths_moved(from, to);
 	}
 	library_follow(NULL, NULL);
 	free(steps);
 	steps = NULL;
 	step_count = 0;
+}
+
+char *pathmove_found(void) {
+	playlists_songs_moved();
+	library_moves_of_queue(); // what is in memory is the queue and the song that plays
+	// Each name with its end, old and new by turns, and an empty one after them.
+	char from[FILETREE_PATH_MAX], to[FILETREE_PATH_MAX];
+	char *moves = NULL;
+	size_t used = 0, room = 0;
+	for (long long id = 0; (id = library_move_noted(id, from, to, sizeof(from))) != 0;) {
+		size_t a = strlen(from) + 1, b = strlen(to) + 1;
+		if (used + a + b + 1 > room) {
+			char *grown = realloc(moves, room = (used + a + b + 1) * 2);
+			if (!grown) {
+				break; // the queue finds out when it gets there
+			}
+			moves = grown;
+		}
+		memcpy(moves + used, from, a);
+		memcpy(moves + used + a, to, b);
+		used += a + b;
+		moves[used] = '\0';
+	}
+	library_move_settled(LIBRARY_MOVES_ALL);
+	return moves;
+}
+
+void pathmove_found_settle(char *moves) {
+	for (const char *from = moves, *to; from && *from; from = to + strlen(to) + 1) {
+		to = from + strlen(from) + 1;
+		in_memory(from, to);
+	}
+	free(moves);
 }
 
 // Whether the folder has the name of `path` letter for letter: stat() finds it

@@ -38,6 +38,13 @@ void pathmove_settle(void);
 // taken from them.
 void pathmove_finish(void);
 
+// The songs a scan has found under another path (LIBRARY_UPDATE_MOVED), on the
+// scan thread: the playlist files follow. What it returns goes to
+// pathmove_found_settle() on the interface thread: everything that holds a path
+// in memory goes along. It is freed there.
+char *pathmove_found(void);
+void pathmove_found_settle(char *moves);
+
 // Whether a path is one of something on the card, spelled out: under the root
 // and not the root, with no "", "." or ".." on the way.
 static inline bool path_spelled_out(const char *path, const char *root) {
