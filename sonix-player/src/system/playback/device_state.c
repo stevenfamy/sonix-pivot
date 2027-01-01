@@ -1210,6 +1210,11 @@ static bool random_albums_pick(const char *avoid, char *out, size_t size) {
 	return found;
 }
 
+bool device_state_play_album(const char *album) {
+	random_albums.on = false;
+	return start_album(album, true);
+}
+
 bool device_state_play_random_album(library_filter_t filter, const char *value) {
 	random_albums.on = false;
 	random_albums.depth = 0;

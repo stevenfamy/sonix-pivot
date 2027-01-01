@@ -747,6 +747,17 @@ void library_pin_remove(library_pin_kind_t kind, const char *value);
 // interface thread.
 int library_recent_albums(library_pin_t *out, int max);
 
+// Looks an album, artist or song up again: false when it is not there now, and
+// its first track otherwise.
+bool library_pin_find(library_pin_t *pin);
+
+// The values of the albums nobody has played for the longest time, or ever: the
+// most forgotten third, and at least 12 when there are as many. In random order,
+// but those of fewer than three songs come last, and only when there are not
+// enough others. The caller frees each and the array. 0 when there is none, no
+// card, or the library changed meanwhile. Not on the interface thread.
+int library_forgotten_albums(char ***out);
+
 // Changes with any of the above, and with what they are made of.
 unsigned library_home_revision(void);
 // The same without what has been listened to, which counts on as it plays.

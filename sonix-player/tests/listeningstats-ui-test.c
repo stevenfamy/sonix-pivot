@@ -11,6 +11,7 @@ static time_t test_now(time_t *out) {
 #define time test_now
 #include "src/gui/library/statspage.c"
 #undef time
+#include "src/gui/library/pickspage.h"
 #include "src/gui/shell/main_menu.h"
 #include "src/gui/shell/morepage.h"
 #include "src/system/device/power.h"
@@ -83,6 +84,17 @@ static void finger_drag(int x, int y, int dx, int dy) {
 }
 static void click_word(stats_period_t p) {
 	lv_obj_send_event(lv_obj_get_child(heads[page()].strip, p), LV_EVENT_CLICKED, NULL);
+}
+static char picks[4][256];
+// The names of the albums on the page that are not hidden.
+static void picked(char out[4][256]) {
+	memset(out, 0, 4 * 256);
+	int count = 0;
+	for (unsigned i = 0; i < lv_obj_get_child_count(pickspage_screen); i++) {
+		lv_obj_t *box = lv_obj_get_child(pickspage_screen, i);
+		if (lv_obj_get_child_count(box) == 3 && !lv_obj_is_hidden(box) && count < 4)
+			snprintf(out[count++], 256, "%s", lv_label_get_text(lv_obj_get_child(box, 1)));
+	}
 }
 static void check_sections(void) {
 	lv_obj_update_layout(statspage_screen);
@@ -494,8 +506,42 @@ static void test_tick(lv_timer_t *timer) {
 	case 32:
 		assert(player_sheet_is_open());
 		puts("PASS: at the ends a swipe goes back, or opens the player");
+		player_sheet_close(false);
+		switch_screen(pickspage_screen);
+		break;
+	case 33: {
+		// The four albums to pick from stay through a card that is pulled and put back.
+		lv_obj_t *word = test_find_label(pickspage_screen, "four others");
+		assert(word && !lv_obj_is_hidden(word));
+		picked(picks);
+		assert(picks[0][0] && picks[3][0] && strcmp(picks[0], picks[3]));
+		library_close();
+		break;
+	}
+	case 34: {
+		lv_obj_t *note = test_find_label(pickspage_screen, "No microSD card inserted");
+		assert(note && !lv_obj_is_hidden(note));
+		assert(lv_obj_is_hidden(test_find_label(pickspage_screen, "four others")));
+		assert(library_open(test_db));
+		break;
+	}
+	case 35: {
+		char now[4][256];
+		picked(now);
+		assert(!memcmp(now, picks, sizeof(now)));
+		lv_obj_send_event(test_find_label(pickspage_screen, "four others"), LV_EVENT_CLICKED, NULL);
+		break;
+	}
+	case 36: {
+		char now[4][256];
+		picked(now);
+		for (int i = 0; i < 4; i++)
+			for (int j = 0; j < 4; j++)
+				assert(now[i][0] && strcmp(now[i], picks[j]));
+		puts("PASS: albums to pick from, dealt again, and kept while the card is away");
 		fflush(stdout);
 		exit(0);
+	}
 	}
 	fflush(stdout);
 }

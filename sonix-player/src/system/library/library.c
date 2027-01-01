@@ -10128,6 +10128,112 @@ int library_recent_albums(library_pin_t *out, int max) {
 	return count;
 }
 
+bool library_pin_find(library_pin_t *pin) {
+	pthread_mutex_lock(&db_lock);
+	bool found = db && pin_find_locked(pin);
+	pthread_mutex_unlock(&db_lock);
+	return found;
+}
+
+#define FORGOTTEN_STEP 16 // albums looked at before the others get the library
+#define FORGOTTEN_SONGS 3 // below it is no album to sit down with
+#define FORGOTTEN_LEAST 12
+
+typedef struct {
+	sqlite3_int64 row, last; // of ALBUM_GROUP_TABLE; when it was played, 0 for never
+	unsigned chance;
+	bool small;
+} forgotten_t;
+
+static int forgotten_first(const void *a, const void *b) {
+	const forgotten_t *x = a, *y = b;
+	if (x->small != y->small) {
+		return x->small - y->small;
+	}
+	if (x->last != y->last) {
+		return x->last < y->last ? -1 : 1;
+	}
+	return (x->chance > y->chance) - (x->chance < y->chance);
+}
+
+// The next of all the albums, in the order of their rows. With db_lock held.
+// False when that was the last of them.
+static bool forgotten_read(forgotten_t **all, int *count, sqlite3_int64 *after) {
+	sqlite3_stmt *stmt = NULL;
+	int rows = 0;
+	forgotten_t *grown = realloc(*all, (size_t)(*count + FORGOTTEN_STEP) * sizeof(*grown));
+	if (!grown) {
+		return false;
+	}
+	*all = grown;
+	if (sqlite3_prepare_v2(db,
+						   "SELECT g.rowid, COUNT(m.path), COALESCE(MAX(c.last_played), 0) FROM"
+						   " (SELECT rowid, album, album_key FROM ALBUM_GROUP_TABLE WHERE rowid > ?1 ORDER BY rowid LIMIT ?2) g"
+						   " LEFT JOIN MEDIA_TABLE m ON m.album = g.album AND m.album_key = g.album_key AND g.album <> ''"
+						   " LEFT JOIN PLAY_COUNTS c ON c.path = m.path GROUP BY g.rowid ORDER BY g.rowid",
+						   -1, &stmt, NULL) == SQLITE_OK) {
+		sqlite3_bind_int64(stmt, 1, *after);
+		sqlite3_bind_int(stmt, 2, FORGOTTEN_STEP);
+		while (rows < FORGOTTEN_STEP && sqlite3_step(stmt) == SQLITE_ROW) {
+			rows++;
+			*after = sqlite3_column_int64(stmt, 0);
+			int songs = sqlite3_column_int(stmt, 1);
+			if (songs > 0) {
+				forgotten_t *album = &(*all)[(*count)++];
+				*album = (forgotten_t){*after, sqlite3_column_int64(stmt, 2), 0, songs < FORGOTTEN_SONGS};
+				sqlite3_randomness(sizeof(album->chance), &album->chance);
+			}
+		}
+	}
+	sqlite3_finalize(stmt);
+	return rows == FORGOTTEN_STEP;
+}
+
+int library_forgotten_albums(char ***out) {
+	forgotten_t *all = NULL;
+	int count = 0, found = 0;
+	sqlite3_int64 after = 0;
+	*out = NULL;
+	pthread_mutex_lock(&db_lock);
+	unsigned media = generation[GEN_MEDIA]; // closing it counts as well
+	while (db && generation[GEN_MEDIA] == media && forgotten_read(&all, &count, &after)) {
+		pthread_mutex_unlock(&db_lock);
+		usleep(1000); // for whoever waits for it
+		pthread_mutex_lock(&db_lock);
+	}
+	int large = 0;
+	for (int i = 0; i < count; i++) {
+		large += !all[i].small;
+	}
+	int third = ((large >= FORGOTTEN_LEAST ? large : count) + 2) / 3;
+	int most = third > FORGOTTEN_LEAST ? third : FORGOTTEN_LEAST;
+	sqlite3_stmt *stmt = NULL;
+	if (count > 0 && db && generation[GEN_MEDIA] == media &&
+		sqlite3_prepare_v2(db, "SELECT " ALBUM_GROUP_VALUE " FROM ALBUM_GROUP_TABLE WHERE rowid = ?1", -1, &stmt, NULL) ==
+			SQLITE_OK &&
+		(*out = calloc((size_t)count, sizeof(**out)))) {
+		qsort(all, (size_t)count, sizeof(*all), forgotten_first);
+		count = count < most ? count : most;
+		for (int i = 0; i < count; i++) {
+			all[i].last = 0; // from here on only chance counts
+			sqlite3_randomness(sizeof(all[i].chance), &all[i].chance);
+		}
+		qsort(all, (size_t)count, sizeof(*all), forgotten_first);
+		for (int i = 0; i < count; i++) {
+			sqlite3_reset(stmt);
+			sqlite3_bind_int64(stmt, 1, all[i].row);
+			const char *value = sqlite3_step(stmt) == SQLITE_ROW ? (const char *)sqlite3_column_text(stmt, 0) : NULL;
+			if (value && ((*out)[found] = strdup(value))) {
+				found++;
+			}
+		}
+	}
+	sqlite3_finalize(stmt);
+	pthread_mutex_unlock(&db_lock);
+	free(all);
+	return found;
+}
+
 // ---------------------------------------------------------------------------
 // What a mix goes on with
 // ---------------------------------------------------------------------------

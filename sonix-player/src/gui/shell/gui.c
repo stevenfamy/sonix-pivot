@@ -1,5 +1,6 @@
 #include "gui.h"
 #include "src/gui/library/downloadpage.h"
+#include "src/gui/library/pickspage.h"
 #include "src/gui/library/statspage.h"
 
 #include <pthread.h>
@@ -609,6 +610,7 @@ void gui_init(gui_config_t *cfg) {
 	corners_init(cfg);
 
 	stopwatch_init(cfg);
+	pickspage_init(cfg);
 	downloadpage_init(cfg);
 	main_menu_init(cfg);
     statspage_init(cfg);

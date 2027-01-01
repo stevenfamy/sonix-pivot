@@ -138,6 +138,10 @@ bool device_state_advance_auto(char *out_path, size_t out_size);
 // phone sent.
 bool device_state_mix_song(library_mix_t *out);
 
+// Starts one record, an album value, from its first track, its tracks in their
+// order. The playback mode is left as it is. False when it has none.
+bool device_state_play_album(const char *album);
+
 // Starts one record of the album list `filter`/`value` (LIBRARY_LIST_ALBUMS:
 // every record, one artist's, one genre's, one year's) picked at random, its
 // tracks in their order. With the next album set for the end of the queue

@@ -9,6 +9,7 @@
 #include "src/gui/library/downloadpage.h"
 #include "src/gui/library/filespage.h"
 #include "src/gui/library/music.h"
+#include "src/gui/library/pickspage.h"
 #include "src/gui/library/statspage.h"
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/settings/musictiles.h"
@@ -51,6 +52,7 @@ static const tile_choice_t tiles[] = {
 	{"downloads", {"downloads", NULL, &downloadpage_screen, NULL}},
 	{"metronome", {"metronome", NULL, &metronomepage_screen, NULL}},
 	{"stopwatch", {"stopwatch", NULL, &stopwatch_screen, NULL}},
+	{"picks", {"picks", NULL, &pickspage_screen, NULL}},
 	{"music", {"music", NULL, NULL, music_open}},
 	{"stats", {"stats", NULL, &statspage_screen, NULL}},
 	{"wireless", {"wireless", NULL, &wifisettings_screen, NULL}},
