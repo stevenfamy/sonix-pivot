@@ -7,6 +7,7 @@
 #include "src/gui/shell/confirm.h"
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/shell/icons.h"
+#include "src/gui/audio/eqpage.h"
 #include "src/gui/audio/peqsettings.h"
 #include "src/gui/audio/peqautoeq.h"
 #include "src/gui/shell/metrotext.h"
@@ -725,12 +726,21 @@ static void reset_band_cb(lv_event_t *e) {
 				 NULL);
 }
 
+// The band of another output now: what was asked or typed was for the last one's.
+static void band_screen_refresh_cb(lv_event_t *e) {
+	(void)e;
+	confirm_withdraw(do_reset_band);
+	entry_hide();
+	band_page_refresh();
+}
+
 static void build_band_page(gui_config_t *cfg) {
 	band_screen = lv_obj_create(NULL);
 	lv_obj_t *container = settingsrow_page(band_screen, cfg, "peq_band");
 	band_title = settingsrow_page_title(band_screen);
 	settingsrow_title_corner_slots(band_title, cfg, 1);
 	corner_button(band_screen, cfg, 0, &icon_reset, reset_band_cb);
+	eqpage_add_output_line(container);
 
 	settingsrow_toggle(container, "peq_on_2", &band_on_switch, band_on_cb);
 
@@ -746,6 +756,7 @@ static void build_band_page(gui_config_t *cfg) {
 	gain_card = settingsrow_slider(container, "gain", GAIN_STEPS, &gain_value, &gain_slider, gain_cb);
 	settingsrow_slider(container, "Q", Q_STEPS, &q_value, &q_slider, q_cb);
 	lv_obj_add_event_cb(band_screen, save_cb, LV_EVENT_SCREEN_UNLOADED, NULL);
+	lv_obj_add_event_cb(band_screen, band_screen_refresh_cb, LV_EVENT_REFRESH, NULL);
 
 	build_entry_layer(cfg);
 	entry_attach(gain_value, ENTRY_GAIN);
@@ -960,6 +971,9 @@ static void autoeq_timer_cb(lv_timer_t *timer) {
 static void screen_loaded_cb(lv_event_t *e) {
 	(void)e;
 
+	confirm_withdraw(do_reset);
+	eqpage_paint_outputs();
+
 	// The switch as well, and not only at build time: the parametric can also
 	// be turned on from the control centre, so the page must show the engine's
 	// state on every load.
@@ -1021,6 +1035,7 @@ void peqpage_init(gui_config_t *cfg) {
 	peqsettings_set_reload_cb(reload_after_preset);
 	peqautoeq_set_reload_cb(reload_after_preset);
 
+	eqpage_add_output_line(container);
 	settingsrow_toggle(container, "on", &enable_switch, enable_cb);
 	if (peq_get_enabled()) {
 		lv_obj_add_state(enable_switch, LV_STATE_CHECKED);

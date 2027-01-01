@@ -253,6 +253,44 @@ typedef bool (*mseb_preset_cb_t)(const char *name, void *user);
 int mseb_preset_for_each(mseb_preset_cb_t cb, void *user);
 
 // ---------------------------------------------------------------------------
+// An equaliser for each output: the graphic equaliser, the parametric and MSEB,
+// all there is of them, remembered for the jack, for USB-C and for each
+// Bluetooth device. [eq_outputs]; eq.c has how it is written.
+// ---------------------------------------------------------------------------
+
+// The Bluetooth devices remembered; the one unused longest makes room.
+#define EQ_OUTPUTS_BT_MAX 16
+
+// What an output is called here: one of these two, or the address of a
+// Bluetooth device. Never to be shown or logged.
+#define EQ_OUTPUT_JACK "jack"
+#define EQ_OUTPUT_USB "usb"
+#define EQ_OUTPUT_ID_MAX 18
+
+// Off, there is one equaliser for all. Switching it either way leaves what is
+// heard as it is; on again, the other outputs still have theirs. Saved.
+bool eq_output_own(void);
+void eq_output_set_own(bool on);
+
+// The sound goes to this ALSA device from here on: the settings of what is behind
+// it take the place of the ones in use, and an output never heard before starts
+// with those. Before the first block for it is processed. Any thread, and nothing
+// when it is the same output. The file is not written: `changed` is for that.
+void eq_output_use(const char *pcm);
+
+// The output in use, "" before the first.
+void eq_output_now(char id[EQ_OUTPUT_ID_MAX]);
+
+// Called after the settings have changed hands, on whatever thread that was. From
+// then until eq_output_seen() the values of bands, MSEB and the pre-amplifier
+// cannot be set: what is on screen is the last output's. So it must be called.
+void eq_output_set_cb(void (*changed)(void));
+void eq_output_seen(void);
+
+// The settings of a Bluetooth device that is forgotten go. Saved.
+void eq_output_forget(const char *mac);
+
+// ---------------------------------------------------------------------------
 // Soundfield -- the stock player's "Sound Field" module (Campo sonoro in its
 // Italian strings), rebuilt from the original's own DSP loop (decompile
 // FUN_00631a4c). It is a mid/side width control:

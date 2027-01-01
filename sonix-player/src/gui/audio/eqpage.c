@@ -15,6 +15,7 @@
 #include "src/gui/shell/switcher.h"
 #include "src/gui/shell/theme.h"
 #include "src/system/audio/eq.h"
+#include "src/system/bluetooth/bluetooth.h"
 #include "src/system/core/lang.h"
 
 #define STRIP_HEIGHT 56
@@ -51,6 +52,7 @@ static struct {
 	lv_obj_t *band_btns[3];
 	lv_obj_t *width_pills[EQ_WIDTHS];
 	lv_obj_t *headroom;
+	lv_obj_t *own_sw;
 
 	int selected;
 	bool pressing;
@@ -374,6 +376,102 @@ static void strip_pressed_cb(lv_event_t *e) {
 }
 
 // ---------------------------------------------------------------------------
+// Which output it is for
+// ---------------------------------------------------------------------------
+
+// The three main pages and the one of a parametric band.
+static lv_obj_t *output_lines[4];
+
+// The name of a Bluetooth device, or only "Bluetooth" for one that has none: its
+// address is no name.
+static void output_name(const char *id, char *out, size_t size) {
+	if (strcmp(id, EQ_OUTPUT_JACK) == 0) {
+		snprintf(out, size, "%s", tr("musicsettings_volume_limit_phones"));
+		return;
+	}
+	if (strcmp(id, EQ_OUTPUT_USB) == 0) {
+		snprintf(out, size, "%s", tr("musicsettings_volume_limit_usb"));
+		return;
+	}
+	snprintf(out, size, "%s", tr("bluetooth"));
+	bt_device_t paired[BT_MAX_DEVICES];
+	int count = bluetooth_get_paired(paired, BT_MAX_DEVICES);
+	for (int i = 0; i < count; i++) {
+		if (strcasecmp(paired[i].mac, id) == 0 && paired[i].name[0] && strcasecmp(paired[i].name, id) != 0) {
+			snprintf(out, size, "%s", paired[i].name);
+		}
+	}
+}
+
+void eqpage_paint_outputs(void) {
+	char id[EQ_OUTPUT_ID_MAX], name[BT_NAME_MAX + 64], text[BT_NAME_MAX + 128];
+	eq_output_now(id);
+	bool shown = eq_output_own() && id[0];
+	if (shown) {
+		output_name(id, name, sizeof(name));
+		snprintf(text, sizeof(text), tr("eq_output"), name);
+	}
+	for (size_t i = 0; i < sizeof(output_lines) / sizeof(output_lines[0]) && output_lines[i]; i++) {
+		lv_obj_set_hidden(output_lines[i], !shown);
+		if (shown) {
+			lv_label_set_text(output_lines[i], text);
+		}
+	}
+}
+
+void eqpage_add_output_line(lv_obj_t *parent) {
+	size_t i = 0;
+	while (output_lines[i]) {
+		i++;
+	}
+	lv_obj_t *line = output_lines[i] = lv_label_create(parent);
+	lv_obj_add_style(line, &theme_style_text_dim, 0);
+	lv_obj_set_style_text_font(line, fonts_metro_line(), 0);
+	lv_label_set_long_mode(line, LV_LABEL_LONG_DOT);
+	lv_obj_set_size(line, lv_pct(100), lv_font_get_line_height(fonts_metro_line()));
+	eqpage_paint_outputs();
+}
+
+static void output_changed_cb(void *unused) {
+	(void)unused;
+	eq_save();
+	eqpage_paint_outputs();
+	lv_obj_t *page = lv_screen_active();
+	for (size_t i = 0; i < sizeof(output_lines) / sizeof(output_lines[0]) && output_lines[i]; i++) {
+		if (lv_obj_get_screen(output_lines[i]) != page) {
+			continue;
+		}
+		// What the finger was moving belongs to the output before this one.
+		for (lv_indev_t *indev = lv_indev_get_next(NULL); indev; indev = lv_indev_get_next(indev)) {
+			if (lv_indev_get_type(indev) == LV_INDEV_TYPE_POINTER) {
+				lv_indev_wait_release(indev);
+			}
+		}
+	}
+	eq_output_seen();
+	lv_obj_send_event(page, LV_EVENT_REFRESH, NULL);
+}
+
+// On the playback thread, or on this one.
+static void output_changed(void) {
+	if (!gui_post(output_changed_cb, NULL)) {
+		eq_output_seen();
+	}
+}
+
+static void own_cb(lv_event_t *e) {
+	(void)e;
+	eq_output_set_own(lv_obj_has_state(eq.own_sw, LV_STATE_CHECKED));
+	// The line comes or goes at the top of the page; the switch stays under the finger.
+	lv_area_t before, after;
+	lv_obj_get_coords(eq.own_sw, &before);
+	eqpage_paint_outputs();
+	lv_obj_update_layout(eq.screen);
+	lv_obj_get_coords(eq.own_sw, &after);
+	lv_obj_scroll_by_bounded(lv_obj_get_parent(eq.board), 0, before.y1 - after.y1, LV_ANIM_OFF);
+}
+
+// ---------------------------------------------------------------------------
 // The chosen band and the rest
 // ---------------------------------------------------------------------------
 
@@ -570,8 +668,19 @@ static void presets_cb(lv_event_t *e) {
 
 static void screen_loaded_cb(lv_event_t *e) {
 	(void)e;
+	eqpage_paint_outputs();
 	build_words();
 	eqpage_refresh();
+}
+
+// Something outside the page has changed what it shows.
+static void screen_refresh_cb(lv_event_t *e) {
+	(void)e;
+	confirm_withdraw(reset_action);
+	eqpage_refresh();
+	if (eq.lit) {
+		lv_obj_scroll_to_view(eq.lit, LV_ANIM_ON);
+	}
 }
 
 static void screen_unloaded_cb(lv_event_t *e) {
@@ -683,6 +792,7 @@ void eqpage_init(gui_config_t *cfg) {
 	lv_obj_set_scroll_dir(container, LV_DIR_VER);
 	lv_obj_set_style_pad_top(container, 0, 0);
 
+	eqpage_add_output_line(container);
 	build_strip(container);
 	build_board(container);
 	build_band_row(container);
@@ -699,11 +809,17 @@ void eqpage_init(gui_config_t *cfg) {
 	eq.headroom = note(container, NULL);
 	note(container, "eq_page_note");
 
+	settingsrow_toggle(container, "eq_own", &eq.own_sw, own_cb);
+	lv_obj_set_state(eq.own_sw, LV_STATE_CHECKED, eq_output_own());
+	note(container, "eq_own_note");
+	eq_output_set_cb(output_changed);
+
 	eq.reset_btn = metrolist_button(eq.screen, cfg, 0, &icon_reset, reset_cb);
 	metrolist_button(eq.screen, cfg, 1, &icon_music_settings, presets_cb);
 
 	eqpage_refresh();
 	lv_obj_add_event_cb(eq.screen, screen_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
+	lv_obj_add_event_cb(eq.screen, screen_refresh_cb, LV_EVENT_REFRESH, NULL);
 	lv_obj_add_event_cb(eq.screen, screen_unloaded_cb, LV_EVENT_SCREEN_UNLOADED, NULL);
 	switcher_attach_back_gesture(eq.screen);
 	theme_register_refresh(eqpage_refresh);

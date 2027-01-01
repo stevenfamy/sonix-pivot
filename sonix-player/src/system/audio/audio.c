@@ -1552,6 +1552,7 @@ static snd_pcm_t *open_pcm_device_now(int channels, int sample_rate, int bits_pe
 		// open would move the listener to the jack for good.
 		if (err >= 0 && bluetooth && !bluetooth_audio_active()) {
 			audio_set_output_device(NULL);
+			snprintf(device, sizeof(device), "%s", AUDIO_DEFAULT_PCM);
 		}
 	}
 
@@ -1564,6 +1565,11 @@ static snd_pcm_t *open_pcm_device_now(int channels, int sample_rate, int bits_pe
 		fprintf(stderr, "audio[%ld]: opening '%s' took %d attempts (%d ms)\n", log_ms(), device, attempts,
 				attempts * 50);
 	}
+
+	// The equaliser of this output, before anything is processed for it. By the
+	// route's name, as the volume goes: a busy link that the jack stands in for
+	// keeps its own.
+	eq_output_use(device);
 
 	snd_pcm_hw_params_t *hw_params;
 	snd_pcm_hw_params_alloca(&hw_params);

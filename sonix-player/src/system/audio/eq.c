@@ -3,6 +3,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <math.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -56,6 +57,18 @@ static char peq_preset_dir[512];
 #define PRESET_TEMP_MAX 704 // a path of 700 and ".tmp"
 static volatile int mseb_enabled;
 static volatile unsigned settings_version = 1;
+
+// Who changes the three equalisers holds this: the interface thread, and the
+// playback thread when it opens another output (eq_output_use). Never held while
+// a file is written. The audio path does not take it.
+static pthread_mutex_t settings_lock = PTHREAD_MUTEX_INITIALIZER;
+static void lock(void) { pthread_mutex_lock(&settings_lock); }
+static void unlock(void) { pthread_mutex_unlock(&settings_lock); }
+
+// Another output's settings are in and the pages still show the last one's: a
+// finger that is dragging there must not put its value into them. The four
+// setters a finger drives do nothing until eq_output_seen().
+static bool output_unseen;
 
 // Soundfield: on/off and the stereo width in hundredths (100 = untouched).
 // It sits outside `settings_version` on purpose -- it has no coefficients to
@@ -267,6 +280,9 @@ static void band_store(int i) {
 	config_set_int("eq", key, band_tenths[i]);
 }
 
+static void output_init(void);
+static void outputs_unmark(const char *name);
+
 void eq_init(void) {
 	eq_enabled = (int)config_get_int("eq", "enabled", 0);
 	bool flat = true;
@@ -322,14 +338,17 @@ void eq_init(void) {
 	}
 
 	peq_load();
+	output_init();
 
 	settings_version++;
 }
 
 void eq_set_enabled(bool enabled) {
+	lock();
 	eq_enabled = enabled ? 1 : 0;
 	settings_version++;
 	config_set_int("eq", "enabled", eq_enabled);
+	unlock();
 	config_save();
 }
 
@@ -343,10 +362,7 @@ static void own_preset_current(const char *name) {
 	config_set("eq", "preset", mark);
 }
 
-void eq_set_band_tenths(int band, int tenths) {
-	if (band < 0 || band >= EQ_BANDS) {
-		return;
-	}
+static void band_set(int band, int tenths) {
 	tenths = band_clamp(tenths);
 	if (tenths != band_tenths[band]) {
 		config_set("eq", "preset", "");
@@ -354,6 +370,17 @@ void eq_set_band_tenths(int band, int tenths) {
 	band_tenths[band] = tenths;
 	settings_version++;
 	band_store(band);
+}
+
+void eq_set_band_tenths(int band, int tenths) {
+	if (band < 0 || band >= EQ_BANDS) {
+		return;
+	}
+	lock();
+	if (!output_unseen) {
+		band_set(band, tenths);
+	}
+	unlock();
 }
 
 int eq_get_band_tenths(int band) { return (band >= 0 && band < EQ_BANDS) ? band_tenths[band] : 0; }
@@ -364,12 +391,14 @@ void eq_set_width(int width) {
 	if (width < 0 || width >= EQ_WIDTHS) {
 		return;
 	}
+	lock();
 	if (width != eq_width) {
 		config_set("eq", "preset", "");
 	}
 	eq_width = width;
 	settings_version++;
 	config_set_int("eq", "width", width);
+	unlock();
 	config_save();
 }
 
@@ -391,9 +420,11 @@ const char *const mseb_band_name[MSEB_BANDS] = {
 };
 
 void mseb_set_enabled(bool enabled) {
+	lock();
 	mseb_enabled = enabled ? 1 : 0;
 	settings_version++;
 	config_set_int("mseb", "enabled", mseb_enabled);
+	unlock();
 	config_save();
 }
 
@@ -403,14 +434,12 @@ void mseb_set_value(int band, int value) {
 	if (band < 0 || band >= MSEB_BANDS) {
 		return;
 	}
-	if (value < -mseb_range) {
-		value = -mseb_range;
+	lock();
+	if (!output_unseen) {
+		mseb_value[band] = clamp_int(value, -mseb_range, mseb_range);
+		settings_version++;
 	}
-	if (value > mseb_range) {
-		value = mseb_range;
-	}
-	mseb_value[band] = value;
-	settings_version++;
+	unlock();
 }
 
 int mseb_get_value(int band) { return (band >= 0 && band < MSEB_BANDS) ? mseb_value[band] : 0; }
@@ -439,10 +468,12 @@ void eq_apply_preset(const eq_preset_t *preset) {
 	if (!preset) {
 		return;
 	}
+	lock();
 	for (int i = 0; i < EQ_BANDS; i++) {
-		eq_set_band_tenths(i, preset->gain_db[i] * 10);
+		band_set(i, preset->gain_db[i] * 10);
 	}
 	config_set("eq", "preset", preset->name);
+	unlock();
 	config_save();
 }
 
@@ -560,7 +591,10 @@ bool eq_preset_save(const char *name) {
 	if (!preset_finish(f, temp, path)) {
 		return false;
 	}
+	lock();
+	outputs_unmark(name);
 	own_preset_current(name);
+	unlock();
 	config_save();
 	return true;
 }
@@ -577,6 +611,7 @@ bool eq_preset_load(const char *name) {
 	if (!preset_read(path, tenths, &width)) {
 		return false;
 	}
+	lock();
 	for (int i = 0; i < EQ_BANDS; i++) {
 		band_tenths[i] = tenths[i];
 		band_store(i);
@@ -587,6 +622,7 @@ bool eq_preset_load(const char *name) {
 	}
 	own_preset_current(name);
 	settings_version++;
+	unlock();
 	config_save();
 	return true;
 }
@@ -600,11 +636,14 @@ bool eq_preset_delete(const char *name) {
 	if (remove(path) != 0) {
 		return false;
 	}
+	lock();
+	outputs_unmark(name);
 	const char *current = eq_preset_current();
 	if (current[0] == '/' && strcasecmp(current + 1, name) == 0) {
 		config_set("eq", "preset", "");
-		config_save();
 	}
+	unlock();
+	config_save();
 	return true;
 }
 
@@ -644,9 +683,11 @@ void eq_reset(void) { eq_apply_preset(&EQ_DEFAULT_PRESETS[0]); }
 // ---------------------------------------------------------------------------
 
 void peq_set_enabled(bool enabled) {
+	lock();
 	peq_enabled = enabled ? 1 : 0;
 	settings_version++;
 	config_set_int("peq", "enabled", peq_enabled);
+	unlock();
 	config_save();
 }
 
@@ -670,20 +711,28 @@ void peq_set_band(int index, const peq_band_t *band) {
 
 	peq_band_t next = *band;
 	peq_clamp_band(&next);
-	peq_bands[index] = next;
+	lock();
+	if (!output_unseen) {
+		peq_bands[index] = next;
 
-	// Version bumped after the value: it is what the audio thread watches to
-	// know there is something new to read.
-	settings_version++;
-	peq_store_band(index);
+		// Version bumped after the value: it is what the audio thread watches to
+		// know there is something new to read.
+		settings_version++;
+		peq_store_band(index);
+	}
+	unlock();
 }
 
 int peq_get_preamp(void) { return peq_preamp_tenths; }
 
 void peq_set_preamp(int tenths) {
-	peq_preamp_tenths = clamp_int(tenths, PEQ_PREAMP_MIN_TENTHS, PEQ_PREAMP_MAX_TENTHS);
-	settings_version++;
-	config_set_int("peq", "preamp", peq_preamp_tenths);
+	lock();
+	if (!output_unseen) {
+		peq_preamp_tenths = clamp_int(tenths, PEQ_PREAMP_MIN_TENTHS, PEQ_PREAMP_MAX_TENTHS);
+		settings_version++;
+		config_set_int("peq", "preamp", peq_preamp_tenths);
+	}
+	unlock();
 }
 
 void peq_save(void) { config_save(); }
@@ -1072,14 +1121,16 @@ bool peq_preset_load(const char *name, int *ignored) {
 
 	// Into the chain and the config together, with one write to the card at
 	// the end rather than one per band.
+	lock();
 	for (int i = 0; i < PEQ_BANDS; i++) {
 		peq_bands[i] = bands[i];
 		peq_store_band(i);
 	}
 	peq_preamp_tenths = preamp;
 	config_set_int("peq", "preamp", peq_preamp_tenths);
-	config_save();
 	settings_version++;
+	unlock();
+	config_save();
 
 	if (ignored) {
 		*ignored = dropped;
@@ -1163,6 +1214,7 @@ void mseb_set_range(int range) {
 	if (range != 20 && range != 40 && range != 100) {
 		range = MSEB_RANGE_DEFAULT;
 	}
+	lock();
 	mseb_range = range;
 
 	// A narrower range has to bring the values that no longer fit back inside
@@ -1178,14 +1230,17 @@ void mseb_set_range(int range) {
 	settings_version++;
 
 	config_set_int("mseb", "range", range);
+	unlock();
 	mseb_save();
 }
 
 void mseb_reset(void) {
+	lock();
 	for (int i = 0; i < MSEB_BANDS; i++) {
 		mseb_value[i] = 0;
 	}
 	settings_version++;
+	unlock();
 	mseb_save();
 }
 
@@ -1301,13 +1356,393 @@ bool mseb_preset_delete(const char *name) {
 	return remove(path) == 0;
 }
 
-void mseb_save(void) {
+static void mseb_store(void) {
 	for (int i = 0; i < MSEB_BANDS; i++) {
 		char key[16];
 		snprintf(key, sizeof(key), "v%d", i);
 		config_set_int("mseb", key, mseb_value[i]);
 	}
+}
+
+void mseb_save(void) {
+	lock();
+	mseb_store();
+	unlock();
 	config_save();
+}
+
+// ---------------------------------------------------------------------------
+// An equaliser for each output
+//
+// [eq], [peq] and [mseb] always hold what is heard, so a build that knows
+// nothing of outputs finds the equaliser it expects. Beside them [eq_outputs]
+// has one record for each output heard so far: what is heard goes into the
+// record of the output left, and the record of the one come to takes its place.
+//
+//     on = 1
+//     now = jack                 whose settings [eq], [peq] and [mseb] are
+//     o0 = jack 7 1 1 50 ...     id, when it was used last (a count, for the
+//                                clock may be wrong), the graphic equaliser: on,
+//                                width, bands; MSEB: on, range, values
+//     o0a, o0b                   the parametric: on, preamp, five bands; the
+//                                other five. A band is on, shape, Hz, gain, Q
+//     o0p                        the preset mark ([eq] preset)
+//
+// The record of the output in use is behind what is heard until it is left.
+// ---------------------------------------------------------------------------
+
+#define OUTPUTS "eq_outputs"
+enum { SLOT_JACK, SLOT_USB, SLOT_BT, SLOTS = SLOT_BT + EQ_OUTPUTS_BT_MAX };
+#define VALUE_MAX 160 // of one setting, as in config.c
+#define USED_MAX 1000000000
+
+typedef struct {
+	int eq_on, width, tenths[EQ_BANDS];
+	int mseb_on, range, values[MSEB_BANDS];
+	int peq_on, preamp;
+	peq_band_t bands[PEQ_BANDS];
+	char mark[VALUE_MAX];
+} eq_state_t;
+
+static bool own;						 // the switch
+static char output_now[EQ_OUTPUT_ID_MAX]; // "" until the first is known
+static bool output_forgotten;			 // the one in use has just been forgotten: nothing is kept of it
+static volatile unsigned output_version; // settings_version as another output's settings came in
+static void (*output_cb)(void);
+
+// "jack", "usb" or an address in capitals; "" for what is none of them.
+static void output_id(const char *text, char id[EQ_OUTPUT_ID_MAX]) {
+	id[0] = '\0';
+	if (strcmp(text, EQ_OUTPUT_JACK) == 0 || strcmp(text, EQ_OUTPUT_USB) == 0) {
+		snprintf(id, EQ_OUTPUT_ID_MAX, "%s", text);
+		return;
+	}
+	char mac[EQ_OUTPUT_ID_MAX] = "";
+	for (int i = 0; i < 17; i++) {
+		char c = text[i];
+		if (i % 3 == 2 ? c != ':' : !c || !strchr("0123456789abcdefABCDEF", c)) {
+			return;
+		}
+		mac[i] = c >= 'a' ? (char)(c - 'a' + 'A') : c;
+	}
+	memcpy(id, mac, sizeof(mac));
+}
+
+static const char *slot_get(int slot, const char *part) {
+	char key[16];
+	snprintf(key, sizeof(key), "o%d%s", slot, part);
+	return config_get(OUTPUTS, key, "");
+}
+
+static void slot_put(int slot, const char *part, const char *value) {
+	char key[16];
+	snprintf(key, sizeof(key), "o%d%s", slot, part);
+	if (value[0] || config_get(OUTPUTS, key, NULL)) { // no line for what was never there
+		config_set(OUTPUTS, key, value);
+	}
+}
+
+// Whose record it is, and when that was used last. "" for none, and for one that
+// cannot be read.
+static int slot_owner(int slot, char id[EQ_OUTPUT_ID_MAX]) {
+	char first[EQ_OUTPUT_ID_MAX + 1] = "";
+	int used = 0;
+	sscanf(slot_get(slot, ""), "%18s %d", first, &used);
+	output_id(first, id);
+	return used > 0 && used < USED_MAX ? used : 0;
+}
+
+static int slot_of(const char *id) {
+	for (int i = 0; i < SLOTS; i++) {
+		char owner[EQ_OUTPUT_ID_MAX];
+		slot_owner(i, owner);
+		if (owner[0] && strcmp(owner, id) == 0) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+// Exactly `count` numbers and nothing else, or false.
+static bool read_numbers(const char *text, int *out, int count) {
+	for (int i = 0; i < count; i++) {
+		char *end;
+		long n = strtol(text, &end, 10);
+		if (end == text) {
+			return false;
+		}
+		out[i] = n < -1000000 ? -1000000 : n > 1000000 ? 1000000 : (int)n;
+		text = end;
+	}
+	return text[strspn(text, " ")] == '\0';
+}
+
+static void add_number(char *text, int n) {
+	size_t len = strlen(text);
+	snprintf(text + len, VALUE_MAX - len, " %d", n);
+}
+
+static void slot_write(const char *id, const eq_state_t *s) {
+	int slot = slot_of(id), last = 0, oldest = SLOT_BT, oldest_used = USED_MAX;
+	for (int i = 0; i < SLOTS; i++) {
+		char owner[EQ_OUTPUT_ID_MAX];
+		int used = slot_owner(i, owner);
+		used = owner[0] ? used : -1; // a free one before any other
+		last = used > last ? used : last;
+		if (i >= SLOT_BT && used < oldest_used) {
+			oldest = i;
+			oldest_used = used;
+		}
+	}
+	if (slot < 0) {
+		slot = strcmp(id, EQ_OUTPUT_JACK) == 0 ? SLOT_JACK : strcmp(id, EQ_OUTPUT_USB) == 0 ? SLOT_USB : oldest;
+	}
+
+	char text[VALUE_MAX];
+	snprintf(text, sizeof(text), "%s", id);
+	add_number(text, last + 1);
+	add_number(text, s->eq_on);
+	add_number(text, s->width);
+	for (int i = 0; i < EQ_BANDS; i++) {
+		add_number(text, s->tenths[i]);
+	}
+	add_number(text, s->mseb_on);
+	add_number(text, s->range);
+	for (int i = 0; i < MSEB_BANDS; i++) {
+		add_number(text, s->values[i]);
+	}
+	slot_put(slot, "", text);
+
+	snprintf(text, sizeof(text), "%d %d", s->peq_on, s->preamp);
+	for (int i = 0; i < PEQ_BANDS; i++) {
+		const peq_band_t *b = &s->bands[i];
+		if (i == PEQ_BANDS / 2) {
+			slot_put(slot, "a", text);
+			text[0] = '\0';
+		}
+		add_number(text, b->on ? 1 : 0);
+		add_number(text, b->type);
+		add_number(text, b->freq);
+		add_number(text, b->gain_tenths);
+		add_number(text, b->q_cent);
+	}
+	slot_put(slot, "b", text);
+	slot_put(slot, "p", s->mark);
+}
+
+static bool range_known(int range) { return range == 20 || range == 40 || range == 100; }
+
+// False for an output never heard, and for a record of which anything is
+// missing: half an equaliser is none.
+static bool slot_read(const char *id, eq_state_t *s) {
+	int slot = slot_of(id);
+	if (slot < 0) {
+		return false;
+	}
+	int main[1 + 2 + EQ_BANDS + 2 + MSEB_BANDS];
+	int peq[2][2 + PEQ_BANDS / 2 * 5];
+	const char *text = slot_get(slot, "");
+	if (!read_numbers(text + strcspn(text, " "), main, (int)(sizeof(main) / sizeof(main[0]))) ||
+		!read_numbers(slot_get(slot, "a"), peq[0], 2 + PEQ_BANDS / 2 * 5) ||
+		!read_numbers(slot_get(slot, "b"), peq[1] + 2, PEQ_BANDS / 2 * 5)) {
+		return false;
+	}
+
+	const int *n = main + 1; // past the count
+	s->eq_on = *n++ != 0;
+	s->width = clamp_int(*n++, 0, EQ_WIDTHS - 1);
+	for (int i = 0; i < EQ_BANDS; i++) {
+		s->tenths[i] = band_clamp(*n++);
+	}
+	s->mseb_on = *n++ != 0;
+	s->range = range_known(*n) ? *n : MSEB_RANGE_DEFAULT;
+	n++;
+	for (int i = 0; i < MSEB_BANDS; i++) {
+		s->values[i] = clamp_int(*n++, -s->range, s->range);
+	}
+	s->peq_on = peq[0][0] != 0;
+	s->preamp = clamp_int(peq[0][1], PEQ_PREAMP_MIN_TENTHS, PEQ_PREAMP_MAX_TENTHS);
+	for (int i = 0; i < PEQ_BANDS; i++) {
+		const int *b = peq[i / (PEQ_BANDS / 2)] + 2 + i % (PEQ_BANDS / 2) * 5;
+		s->bands[i] = (peq_band_t){b[0] != 0, b[1], b[2], b[3], b[4]};
+		peq_clamp_band(&s->bands[i]);
+	}
+	snprintf(s->mark, sizeof(s->mark), "%s", slot_get(slot, "p"));
+	return true;
+}
+
+// Bit-perfect holds the three off and has written down which were on
+// (bit_perfect_hold() in musicsettings.c). For as long as it does, the switches
+// an output is left with and comes with are those.
+#define HOLD "bit_perfect_hold"
+static bool held(void) { return config_get_int(HOLD, "held", 0) != 0; }
+
+static void state_take(eq_state_t *s) {
+	const bool hold = held();
+	s->eq_on = hold ? config_get_int(HOLD, "eq", 0) != 0 : eq_enabled;
+	s->peq_on = hold ? config_get_int(HOLD, "peq", 0) != 0 : peq_enabled;
+	s->mseb_on = hold ? config_get_int(HOLD, "mseb", 0) != 0 : mseb_enabled;
+	s->width = eq_width;
+	s->preamp = peq_preamp_tenths;
+	s->range = mseb_range;
+	for (int i = 0; i < EQ_BANDS; i++) {
+		s->tenths[i] = band_tenths[i];
+	}
+	for (int i = 0; i < MSEB_BANDS; i++) {
+		s->values[i] = mseb_value[i];
+	}
+	memcpy(s->bands, peq_bands, sizeof(s->bands));
+	snprintf(s->mark, sizeof(s->mark), "%s", eq_preset_current());
+}
+
+static void state_put(const eq_state_t *s) {
+	const bool hold = held();
+	if (hold) {
+		config_set_int(HOLD, "eq", s->eq_on);
+		config_set_int(HOLD, "peq", s->peq_on);
+		config_set_int(HOLD, "mseb", s->mseb_on);
+	}
+	eq_enabled = !hold && s->eq_on;
+	peq_enabled = !hold && s->peq_on;
+	mseb_enabled = !hold && s->mseb_on;
+	eq_width = s->width;
+	peq_preamp_tenths = s->preamp;
+	mseb_range = s->range;
+	for (int i = 0; i < EQ_BANDS; i++) {
+		band_tenths[i] = s->tenths[i];
+		band_store(i);
+	}
+	for (int i = 0; i < MSEB_BANDS; i++) {
+		mseb_value[i] = s->values[i];
+	}
+	for (int i = 0; i < PEQ_BANDS; i++) {
+		peq_bands[i] = s->bands[i];
+		peq_store_band(i);
+	}
+	mseb_store();
+	config_set_int("eq", "enabled", eq_enabled);
+	config_set_int("eq", "width", eq_width);
+	config_set("eq", "preset", s->mark);
+	config_set_int("peq", "enabled", peq_enabled);
+	config_set_int("peq", "preamp", peq_preamp_tenths);
+	config_set_int("mseb", "enabled", mseb_enabled);
+	config_set_int("mseb", "range", mseb_range);
+
+	// Once, and last: one rebuild.
+	output_version = settings_version + 1;
+	settings_version++;
+}
+
+static void output_init(void) {
+	own = config_get_int(OUTPUTS, "on", 0) != 0;
+	output_id(own ? config_get(OUTPUTS, "now", "") : "", output_now);
+	output_forgotten = false;
+}
+
+static void output_keep(void) {
+	if (output_now[0] && !output_forgotten) {
+		eq_state_t s;
+		state_take(&s);
+		slot_write(output_now, &s);
+	}
+}
+
+void eq_output_use(const char *pcm) {
+	char id[EQ_OUTPUT_ID_MAX];
+	const char *address = strncmp(pcm, "bluealsa", 8) == 0 ? strstr(pcm, "DEV=") : NULL;
+	if (address) {
+		output_id(address + 4, id);
+	} else {
+		output_id(strncmp(pcm, "plughw:", 7) == 0 ? EQ_OUTPUT_USB : EQ_OUTPUT_JACK, id);
+	}
+
+	lock();
+	bool moved = id[0] && strcmp(id, output_now) != 0;
+	if (moved) {
+		if (own) {
+			output_keep();
+			eq_state_t s;
+			bool known = slot_read(id, &s);
+			if (known) {
+				state_put(&s);
+			} else {
+				state_take(&s); // the first time: it starts with what is set
+			}
+			slot_write(id, &s);
+			config_set(OUTPUTS, "now", id);
+			fprintf(stderr, "eq: the settings of %s%s\n", address ? "a Bluetooth device" : id, known ? "" : ", a new one");
+		}
+		snprintf(output_now, sizeof(output_now), "%s", id);
+		output_forgotten = false;
+	}
+	moved = moved && own && output_cb;
+	output_unseen = output_unseen || moved;
+	unlock();
+	if (moved) {
+		output_cb();
+	}
+}
+
+void eq_output_set_cb(void (*changed)(void)) { output_cb = changed; }
+
+void eq_output_seen(void) {
+	lock();
+	output_unseen = false;
+	unlock();
+}
+
+bool eq_output_own(void) { return own; }
+
+void eq_output_set_own(bool on) {
+	lock();
+	own = on;
+	config_set_int(OUTPUTS, "on", on ? 1 : 0);
+	config_set(OUTPUTS, "now", output_forgotten ? "" : output_now);
+	output_keep();
+	unlock();
+	config_save();
+}
+
+void eq_output_now(char id[EQ_OUTPUT_ID_MAX]) {
+	lock();
+	snprintf(id, EQ_OUTPUT_ID_MAX, "%s", output_now);
+	unlock();
+}
+
+void eq_output_forget(const char *mac) {
+	char id[EQ_OUTPUT_ID_MAX];
+	output_id(mac, id);
+	if (!id[0]) {
+		return;
+	}
+	lock();
+	int slot = slot_of(id);
+	if (slot >= SLOT_BT) {
+		slot_put(slot, "", "");
+		slot_put(slot, "a", "");
+		slot_put(slot, "b", "");
+		slot_put(slot, "p", "");
+	}
+	if (strcmp(id, output_now) == 0) {
+		// Still being played to, for a moment: what is heard stays until the next
+		// output comes, and is not written down for this one again.
+		output_forgotten = true;
+		if (own) {
+			config_set(OUTPUTS, "now", "");
+		}
+	}
+	unlock();
+	config_save();
+}
+
+// A preset saved anew or deleted is no longer what an output was left with.
+static void outputs_unmark(const char *name) {
+	for (int i = 0; i < SLOTS; i++) {
+		const char *mark = slot_get(i, "p");
+		if (mark[0] == '/' && strcasecmp(mark + 1, name) == 0) {
+			slot_put(i, "p", "");
+		}
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -1833,7 +2268,9 @@ static void filters_rebuild(int rate) {
 	static level_grid_t grid;
 	// Read first: a change that arrives from here on is for the next block.
 	const unsigned version = settings_version;
-	bool rate_changed = rate != built_rate;
+	// The first block on another output starts afresh, like one at another rate:
+	// nothing of the sound before it is left to glide from.
+	bool rate_changed = rate != built_rate || version == output_version;
 	int active = 0;
 
 	// A filter that is off keeps its place in the chain: turning it back on does

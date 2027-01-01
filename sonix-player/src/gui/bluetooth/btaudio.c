@@ -19,6 +19,7 @@
 #include "src/system/bluetooth/airpods.h"
 #include "src/system/audio/alsa-controls.h"
 #include "src/system/audio/audio.h"
+#include "src/system/audio/eq.h"
 #include "src/system/bluetooth/bluetooth.h"
 #include "src/system/core/config.h"
 #include "src/system/core/lang.h"
@@ -346,6 +347,12 @@ static void routing_watch_cb(lv_timer_t *timer) {
 		out = headphone_jack_state() == JACK_BALANCED ? VOLUME_OUTPUT_BALANCED : VOLUME_OUTPUT_PHONES;
 	}
 	volume_profile_set_output(out);
+
+	// The equaliser of that output. While something plays it changes as the new
+	// device is opened, so that the last of the old one is heard as it was.
+	if (audio_get_status() != AUDIO_STATUS_PLAYING) {
+		eq_output_use(now);
+	}
 
 	static char known[160];
 	static unsigned known_generation;

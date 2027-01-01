@@ -13,11 +13,13 @@
 // A full table is not an error anybody sees: config_set() drops every further
 // key with only a line in the log, and the symptom is a setting that will not
 // stick -- the switch moves, the value is never stored, and the getter keeps
-// returning its default. So the size is counted rather than guessed: 126 keys
-// written as literals in the source, plus band0..9 for the equaliser and v0..9
-// for MSEB, is about 146 fixed entries. The only thing that would grow on top
+// returning its default. So the size is counted rather than guessed: about 140
+// keys written as literals in the source and 40 more from tables, 80 for the
+// three equalisers, and at most 74 for the equalisers of the outputs ([eq_outputs]
+// in eq.c, with every Bluetooth device it remembers), is about 335 entries. It is
+// also what the builds before this one have. The only thing that would grow on top
 // of that is the EPUB reader, which stores one entry per book opened and has a
-// file of its own (see below), so 384 leaves room to spare.
+// file of its own (see below).
 #define CONFIG_MAX_ENTRIES 384
 
 // The reader's own file. Its entries are one per book ever opened, so it grows

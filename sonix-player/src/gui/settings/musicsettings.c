@@ -875,9 +875,25 @@ static void refresh_mseb_sliders_values(void) {
 	}
 }
 
+// On its way in, or under something that has changed what it shows: the control
+// centre's button, another output.
+static void mseb_shown_cb(lv_event_t *e) {
+	(void)e;
+	confirm_withdraw(mseb_reset_action);
+	eqpage_paint_outputs();
+	bool on = mseb_get_enabled();
+	lv_obj_set_state(mseb_enable_switch, LV_STATE_CHECKED, on);
+	mseb_apply_sliders_enabled(on);
+	reset_button_enabled(mseb_reset_btn, on);
+	refresh_mseb_sliders_values();
+}
+
 static void build_mseb_page(gui_config_t *cfg) {
 	mseb_screen = lv_obj_create(NULL);
 	lv_obj_t *container = settingsrow_page(mseb_screen, cfg, "mseb");
+	eqpage_add_output_line(container);
+	lv_obj_add_event_cb(mseb_screen, mseb_shown_cb, LV_EVENT_SCREEN_LOADED, NULL);
+	lv_obj_add_event_cb(mseb_screen, mseb_shown_cb, LV_EVENT_REFRESH, NULL);
 
 	settingsrow_toggle(container, "on", &mseb_enable_switch, mseb_enable_cb);
 	if (mseb_get_enabled()) {
