@@ -46,6 +46,8 @@ static const credit_t CREDITS[] = {
 	{"Deezer", "musicsettings_artist_photos", NULL, "www.deezer.com"},
 	{"TheAudioDB", "musicsettings_artist_photos", NULL, "www.theaudiodb.com"},
 	{"MusicBrainz", "credits_artist_names", NULL, "musicbrainz.org"},
+	{"Wikipedia", "credits_biographies", "CC BY-SA 4.0", "www.wikipedia.org"},
+	{"Wikidata", "credits_biographies", "CC0 1.0", "www.wikidata.org"},
 	{"LRCLIB", "trackmenu_lyrics", NULL, "lrclib.net"},
 	{"Radio Browser", "credits_radio_stations", NULL, "www.radio-browser.info"},
 	{"Apple Podcasts", "podcasts", NULL, NULL},

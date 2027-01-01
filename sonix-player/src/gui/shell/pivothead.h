@@ -24,6 +24,7 @@ typedef struct {
 	const char *home; // the label of the Home word that opens it, NULL for none
 	int right;		  // how far the heading may reach
 	int bar_height;
+	int lower; // how much further down than on other pages, set before it is built
 } pivothead_t;
 
 // Builds it on `screen`, which can be changed with pivothead_move(). The struct
@@ -34,6 +35,10 @@ void pivothead_set_hidden(pivothead_t *head, bool hidden);
 
 // The heading, a language tag, in the largest size that has room.
 void pivothead_set_heading(pivothead_t *head, const char *tag);
+
+// The same with a name, which is no tag and not for the very largest size. One
+// too long for the smallest as well ends in dots.
+void pivothead_set_name(pivothead_t *head, const char *name);
 
 // Adds a word at the end of the strip. Its text comes with pivothead_light().
 void pivothead_add_word(pivothead_t *head, lv_event_cb_t clicked, void *user);

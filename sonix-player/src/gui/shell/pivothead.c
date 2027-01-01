@@ -20,8 +20,8 @@
 // music, More, audiobooks, radio, podcasts, Stats and its top 50, two of the
 // settings, six of Wireless, details, artist photo; books, files, the
 // lyrics found, the podcast import and its files, the DAC, Gearboy and its
-// settings, the metronome, the stopwatch, search, downloads, and one to spare.
-#define HEADS 30
+// settings, the metronome, the stopwatch, search, downloads, the artist, and one to spare.
+#define HEADS 31
 
 static pivothead_t *heads[HEADS];
 
@@ -44,7 +44,7 @@ void pivothead_build(pivothead_t *head, lv_obj_t *screen, gui_config_t *cfg, con
 	lv_obj_t *strip = head->strip = lv_obj_create(screen);
 	lv_obj_remove_style_all(strip);
 	lv_obj_set_size(strip, cfg->screen_width, STRIP_HEIGHT);
-	lv_obj_set_pos(strip, 0, settingsrow_content_top(cfg) + PIVOTHEAD_HEIGHT - STRIP_HEIGHT);
+	lv_obj_set_pos(strip, 0, settingsrow_content_top(cfg) + PIVOTHEAD_HEIGHT - STRIP_HEIGHT + head->lower);
 	lv_obj_set_flex_flow(strip, LV_FLEX_FLOW_ROW);
 	lv_obj_set_style_pad_left(strip, PIVOT_LEFT, 0);
 	lv_obj_set_style_pad_column(strip, PIVOT_WORD_GAP, 0);
@@ -73,12 +73,11 @@ void pivothead_set_hidden(pivothead_t *head, bool hidden) {
 	back_btn_sync_visibility(); // the heading is the way back
 }
 
-void pivothead_set_heading(pivothead_t *head, const char *tag) {
-	char text[128];
-	metro_lower(tr(tag), text, sizeof text);
+// In the largest size that has room, from the one of number `i` on.
+static void write_heading(pivothead_t *head, const char *text, int i) {
 	const lv_font_t *const sizes[] = {fonts_metro_heading(), fonts_metro(true), fonts_metro_fit()};
-	const lv_font_t *font = sizes[0];
-	for (int i = 0; i < 4; i++) {
+	const lv_font_t *font = sizes[i];
+	for (; i < 4; i++) {
 		lv_point_t size;
 		font = i < 3 ? sizes[i] : fonts_metro_heading_least();
 		lv_text_get_size(&size, text, font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
@@ -87,7 +86,20 @@ void pivothead_set_heading(pivothead_t *head, const char *tag) {
 	lv_label_set_text(head->heading, text);
 	lv_obj_set_style_text_font(head->heading, font, 0);
 	lv_obj_set_height(head->heading, lv_font_get_line_height(font));
-	lv_obj_set_pos(head->heading, HEAD_LEFT, HEAD_BASELINE - (lv_font_get_line_height(font) - font->base_line));
+	lv_obj_set_pos(head->heading, HEAD_LEFT, HEAD_BASELINE + head->lower - (lv_font_get_line_height(font) - font->base_line));
+}
+
+void pivothead_set_heading(pivothead_t *head, const char *tag) {
+	char text[128];
+	metro_lower(tr(tag), text, sizeof text);
+	write_heading(head, text, 0);
+}
+
+void pivothead_set_name(pivothead_t *head, const char *name) {
+	char text[512];
+	metro_lower(name, text, sizeof text);
+	lv_label_set_long_mode(head->heading, LV_LABEL_LONG_DOT);
+	write_heading(head, text, 1);
 }
 
 void pivothead_add_word(pivothead_t *head, lv_event_cb_t clicked, void *user) {

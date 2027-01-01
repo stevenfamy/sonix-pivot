@@ -723,6 +723,7 @@ typedef enum {
 	SHADE_NONE,
 	SHADE_ALL,	// evenly, for text anywhere
 	SHADE_LOCK, // the lock screen's: a little behind the clock, a lot behind the words
+	SHADE_TOP,	// the artist page's: dark behind the name and the words, black at the bottom
 } shade_t;
 
 // What is left of the light in row `y` of `h`, in 256ths.
@@ -731,14 +732,16 @@ static int shade_at(shade_t shade, int y, int h) {
 		return 256 * PHOTO_BRIGHTNESS_PCT / 100;
 	}
 	// Between these rows, straight from one to the next.
-	const int rows[] = {0, 110, 260, h - 430, h - 240, h};
-	const int light[] = {160, 170, 256, 256, 70, 26};
+	const struct {
+		int rows[6], light[6];
+	} lock = {{0, 110, 260, h - 430, h - 240, h}, {160, 170, 256, 256, 70, 26}},
+	  top = {{0, 60, 110, 180, 270, h}, {110, 150, 150, 90, 60, 0}}, *s = shade == SHADE_TOP ? &top : &lock;
 	for (int i = 1; i < 6; i++) {
-		if (y < rows[i] && rows[i] > rows[i - 1]) {
-			return light[i - 1] + (light[i] - light[i - 1]) * (y - rows[i - 1]) / (rows[i] - rows[i - 1]);
+		if (y < s->rows[i] && s->rows[i] > s->rows[i - 1]) {
+			return s->light[i - 1] + (s->light[i] - s->light[i - 1]) * (y - s->rows[i - 1]) / (s->rows[i] - s->rows[i - 1]);
 		}
 	}
-	return light[5];
+	return s->light[5];
 }
 
 // Builds the visible picture: COVER_FIT_COVER crops to the box's aspect ratio,
@@ -1628,6 +1631,11 @@ bool cover_load_image_file(const char *path, int box_w, int box_h, cover_fit_t f
 
 bool cover_load_photo_backdrop(const char *path, int w, int h, cover_image_t *out) {
 	image_request_t req = {.w = w, .h = h, .fit = COVER_FIT_COVER, .shade = SHADE_ALL};
+	return load_file(path, &req, out);
+}
+
+bool cover_load_artist_top(const char *path, int w, int h, cover_image_t *out) {
+	image_request_t req = {.w = w, .h = h, .fit = COVER_FIT_COVER, .shade = SHADE_TOP};
 	return load_file(path, &req, out);
 }
 

@@ -122,6 +122,9 @@ static void check_stored_totals(void) {
 	assert(facts.albums == 2 && facts.tracks == 4 && facts.first_year == 1999 && facts.last_year == 2003);
 	assert(facts.plays == 5 && facts.last_played == 900);
 	assert(library_artist_facts("O'Hara", LIBRARY_FILTER_ALBUM_ARTIST, &facts) && facts.albums == 1 && facts.tracks == 2);
+	assert(library_artist_has_album("O'Hara", LIBRARY_FILTER_ARTIST) && library_artist_has_tracks("O'Hara", LIBRARY_FILTER_ARTIST));
+	assert(exec("UPDATE MEDIA_TABLE SET artist='Lone' WHERE path='f4'") && library_artist_has_tracks("Lone", LIBRARY_FILTER_ARTIST));
+	assert(!library_artist_has_album("Lone", LIBRARY_FILTER_ARTIST));
 	assert(library_artist_facts("Nobody", LIBRARY_FILTER_ARTIST, &facts) && !facts.tracks && !facts.albums && !facts.plays);
 	artist_links = true; // split tags: by the link alone
 	assert(exec("INSERT INTO ARTIST_LINK(path,artist) VALUES('f2','Guest')"));

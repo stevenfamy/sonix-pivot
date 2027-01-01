@@ -316,6 +316,7 @@ bool library_track_title(const char *path, char *out, size_t out_size);
 
 // Whether the indexed tracks include this artist or album artist.
 bool library_artist_has_tracks(const char *name, library_filter_t filter);
+bool library_artist_has_album(const char *name, library_filter_t filter); // or any of those an album
 
 // What the artist's page says about them from the card: the same albums and
 // tracks as their lists, the years of those, and how often and when they were

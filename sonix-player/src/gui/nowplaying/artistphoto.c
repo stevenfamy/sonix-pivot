@@ -75,8 +75,14 @@ static bool load(job_t *job, const char *path) {
 	if (access(path, R_OK) != 0) {
 		return false;
 	}
-	return job->user == ARTISTPHOTO_LOCK ? cover_load_lock_picture(path, false, job->w, job->h, &job->photo)
-										 : cover_load_photo_backdrop(path, job->w, job->h, &job->photo);
+	switch (job->user) {
+	case ARTISTPHOTO_LOCK:
+		return cover_load_lock_picture(path, false, job->w, job->h, &job->photo);
+	case ARTISTPHOTO_PAGE:
+		return cover_load_artist_top(path, job->w, job->h, &job->photo);
+	default:
+		return cover_load_photo_backdrop(path, job->w, job->h, &job->photo);
+	}
 }
 
 // The user's own picture for `track`: the first that `use` takes. Never from the
@@ -276,10 +282,13 @@ static void *worker_main(void *arg) {
 			continue;
 		}
 		pthread_mutex_lock(&lock);
-		while (!pending[ARTISTPHOTO_PLAYER] && !pending[ARTISTPHOTO_LOCK]) {
-			pthread_cond_wait(&wakeup, &lock);
+		int user = 0; // in their order
+		while (!pending[user]) {
+			if (++user == ARTISTPHOTO_USERS) {
+				pthread_cond_wait(&wakeup, &lock);
+				user = 0;
+			}
 		}
-		artistphoto_user_t user = pending[ARTISTPHOTO_PLAYER] ? ARTISTPHOTO_PLAYER : ARTISTPHOTO_LOCK;
 		pending[user] = false;
 		*job = next_job[user];
 		pthread_mutex_unlock(&lock);
@@ -300,7 +309,7 @@ static void *worker_main(void *arg) {
 void artistphoto_request(artistphoto_user_t user, const char *artist, const char *track, int w, int h,
 						 artistphoto_cb_t ready) {
 	artistphoto_cancel(user);
-	if ((!artist[0] && user == ARTISTPHOTO_PLAYER) || !storage_sd_ready()) {
+	if ((!artist[0] && user != ARTISTPHOTO_LOCK) || !storage_sd_ready()) {
 		return;
 	}
 	pthread_mutex_lock(&lock);

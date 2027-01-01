@@ -136,7 +136,7 @@ static bool read_line(FILE *f, char *out, size_t size) {
 		return false;
 	}
 	line[strcspn(line, "\n")] = '\0';
-	snprintf(out, size, "%s", line);
+	snprintf(out, size, "%.*s", (int)size - 1, line);
 	return true;
 }
 

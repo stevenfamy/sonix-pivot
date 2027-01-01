@@ -2083,13 +2083,13 @@ static const char *filter_where(library_filter_t filter) {
 	}
 }
 
-bool library_artist_has_tracks(const char *name, library_filter_t filter) {
+static bool artist_has(const char *name, library_filter_t filter, const char *what) {
 	if (!name || !name[0] || (filter != LIBRARY_FILTER_ARTIST && filter != LIBRARY_FILTER_ALBUM_ARTIST)) {
 		return false;
 	}
 	pthread_mutex_lock(&db_lock);
 	char sql[256];
-	snprintf(sql, sizeof(sql), "SELECT 1 FROM MEDIA_TABLE WHERE %s LIMIT 1", filter_where(filter));
+	snprintf(sql, sizeof(sql), "SELECT 1 FROM MEDIA_TABLE WHERE %s%s LIMIT 1", filter_where(filter), what);
 	sqlite3_stmt *stmt = NULL;
 	bool found = false;
 	if (db && sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) == SQLITE_OK) {
@@ -2099,6 +2099,12 @@ bool library_artist_has_tracks(const char *name, library_filter_t filter) {
 	sqlite3_finalize(stmt);
 	pthread_mutex_unlock(&db_lock);
 	return found;
+}
+
+bool library_artist_has_tracks(const char *name, library_filter_t filter) { return artist_has(name, filter, ""); }
+
+bool library_artist_has_album(const char *name, library_filter_t filter) {
+	return artist_has(name, filter, " AND album <> ''");
 }
 
 bool library_artist_facts(const char *name, library_filter_t filter, library_artist_facts_t *out) {

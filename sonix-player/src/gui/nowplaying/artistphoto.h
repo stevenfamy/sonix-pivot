@@ -4,7 +4,8 @@
 #include "src/gui/nowplaying/cover.h"
 #include "src/system/library/deezer.h"
 
-// The photo of an artist, for behind the now-playing page and the lock screen.
+// The photo of an artist, for behind the now-playing page, the top of the
+// artist's own page and the lock screen.
 //
 // One chosen on the artist photo page comes before all others, and so does having
 // none there. The user's own is next: artist.jpg (or .jpeg, .png) beside the track or in
@@ -14,13 +15,14 @@
 
 // Who asks. Each has one request of its own at a time.
 typedef enum {
+	ARTISTPHOTO_PAGE,	// cover_load_artist_top()
 	ARTISTPHOTO_PLAYER, // dimmed, for text all over it
 	ARTISTPHOTO_LOCK,	// cover_load_lock_picture(); the cover of the track where there is no photo
 	ARTISTPHOTO_USERS,
 } artistphoto_user_t;
 
 // Called on the interface thread with the picture, scaled; the receiver owns it.
-// The player's is not called when there is no photo; the lock screen's always is,
+// Not called when there is no photo, but for the lock screen's: that always is,
 // without pixels when there is no cover either.
 typedef void (*artistphoto_cb_t)(cover_image_t *picture, bool of_artist);
 
