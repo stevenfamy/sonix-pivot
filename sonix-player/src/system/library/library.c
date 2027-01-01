@@ -2101,6 +2101,39 @@ bool library_artist_has_tracks(const char *name, library_filter_t filter) {
 	return found;
 }
 
+bool library_artist_facts(const char *name, library_filter_t filter, library_artist_facts_t *out) {
+	memset(out, 0, sizeof(*out));
+	if (!name || !name[0] || (filter != LIBRARY_FILTER_ARTIST && filter != LIBRARY_FILTER_ALBUM_ARTIST)) {
+		return false;
+	}
+	pthread_mutex_lock(&db_lock);
+	char sql[1024];
+	const char *theirs = filter_where(filter);
+	snprintf(sql, sizeof(sql),
+			 "SELECT COUNT(*), MIN(CASE WHEN year > 0 THEN year END), MAX(year), SUM(plays), MAX(last_played),"
+			 " (SELECT COUNT(*) FROM ALBUM_GROUP_TABLE WHERE album <> ''"
+			 " AND (album, album_key) IN (SELECT album, album_key FROM MEDIA_TABLE WHERE %s))"
+			 " FROM MEDIA_TABLE LEFT JOIN PLAY_COUNTS USING(path) WHERE %s",
+			 theirs, theirs);
+	sqlite3_stmt *stmt = NULL;
+	bool found = false;
+	if (db && sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) == SQLITE_OK) {
+		sqlite3_bind_text(stmt, 1, name, -1, SQLITE_TRANSIENT);
+		if (sqlite3_step(stmt) == SQLITE_ROW) {
+			out->tracks = sqlite3_column_int(stmt, 0);
+			out->first_year = sqlite3_column_int(stmt, 1);
+			out->last_year = sqlite3_column_int(stmt, 2);
+			out->plays = sqlite3_column_int64(stmt, 3);
+			out->last_played = sqlite3_column_int64(stmt, 4);
+			out->albums = sqlite3_column_int(stmt, 5);
+			found = true;
+		}
+	}
+	sqlite3_finalize(stmt);
+	pthread_mutex_unlock(&db_lock);
+	return found;
+}
+
 bool library_track_title(const char *path, char *out, size_t out_size) {
 	if (!path || !path[0] || !out) {
 		return false;

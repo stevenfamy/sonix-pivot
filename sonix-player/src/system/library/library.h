@@ -317,6 +317,16 @@ bool library_track_title(const char *path, char *out, size_t out_size);
 // Whether the indexed tracks include this artist or album artist.
 bool library_artist_has_tracks(const char *name, library_filter_t filter);
 
+// What the artist's page says about them from the card: the same albums and
+// tracks as their lists, the years of those, and how often and when they were
+// last played. Zeros for what is not known; false when there is no library.
+typedef struct {
+	int albums, tracks;
+	int first_year, last_year;
+	long long plays, last_played;
+} library_artist_facts_t;
+bool library_artist_facts(const char *name, library_filter_t filter, library_artist_facts_t *out);
+
 // Where each of `count` paths sits on its record, as the scan stored it: the
 // album, the disc (1 when the file has no disc tag) and the track number (0
 // when it has none). `cb` is called once for every path the index holds, with
