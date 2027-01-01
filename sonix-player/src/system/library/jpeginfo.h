@@ -26,6 +26,9 @@ typedef struct {
 // cannot be opened, is not a JPEG, or ends before it says how big it is.
 bool jpeg_info_read(const char *path, jpeg_info_t *out);
 
+// The same of a JPEG in memory.
+bool jpeg_info_memory(const void *data, size_t size, jpeg_info_t *out);
+
 // Whether a name ends in .jpg or .jpeg, either case. The only two extensions
 // the screensaver folder is read for.
 bool jpeg_info_has_extension(const char *name);

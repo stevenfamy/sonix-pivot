@@ -141,6 +141,8 @@ bool player_lyric_now(char *out, size_t size);
 // owned -- the player frees these at the next track change, so nothing may
 // keep them across one.
 const lv_image_dsc_t *player_cover_image(void);
+// A cover was put in `folder`: shown when what is loaded is from there and has none.
+void player_cover_added(const char *folder);
 unsigned player_cover_revision(void);
 // Render the cassette sticker from the current cover, including its clipped corners.
 bool player_cassette_label(int w, int h, bool blur, cover_image_t *out);

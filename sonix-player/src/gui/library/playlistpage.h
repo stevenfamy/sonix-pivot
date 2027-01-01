@@ -24,6 +24,9 @@ void playlistpage_open_section(bool replace);
 // way back to the section is to the music page, which opens it again.
 bool playlistpage_is_section(lv_obj_t *screen);
 
+// A cover was put on the card: the sleeves that had none look again.
+void playlistpage_covers_added(void);
+
 // Pick: choose (or create) the playlist `track_path` is added to.
 void playlistpage_add_track(const char *track_path);
 

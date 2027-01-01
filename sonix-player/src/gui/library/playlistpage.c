@@ -597,6 +597,16 @@ static void scrolled_cb(lv_event_t *e) {
 	lv_timer_resume(sleeves_timer);
 }
 
+void playlistpage_covers_added(void) {
+	for (uint32_t i = 0; i < lv_obj_get_child_count(body); i++) {
+		lv_obj_t *sleeves = lv_obj_get_child(lv_obj_get_child(body, i), 0);
+		if (lv_obj_get_user_data(sleeves)) {
+			mosaic_again(sleeves);
+		}
+	}
+	lv_timer_resume(sleeves_timer);
+}
+
 static bool collect_row_cb(const char *name, void *user) {
 	int *count = user;
 

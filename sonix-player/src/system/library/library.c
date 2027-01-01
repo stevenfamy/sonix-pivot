@@ -2101,6 +2101,24 @@ bool library_artist_has_tracks(const char *name, library_filter_t filter) {
 	return found;
 }
 
+int library_folder_tracks(const char *folder) {
+	int count = 0;
+	pthread_mutex_lock(&db_lock);
+	sqlite3_stmt *stmt = NULL;
+	if (db && sqlite3_prepare_v2(db,
+								 "SELECT COUNT(*) FROM MEDIA_TABLE WHERE path >= ?1 || '/' AND path < ?1 || '0'"
+								 " AND instr(substr(path, length(?1) + 2), '/') = 0",
+								 -1, &stmt, NULL) == SQLITE_OK) {
+		sqlite3_bind_text(stmt, 1, folder, -1, SQLITE_TRANSIENT);
+		if (sqlite3_step(stmt) == SQLITE_ROW) {
+			count = sqlite3_column_int(stmt, 0);
+		}
+	}
+	sqlite3_finalize(stmt);
+	pthread_mutex_unlock(&db_lock);
+	return count;
+}
+
 bool library_track_title(const char *path, char *out, size_t out_size) {
 	if (!path || !path[0] || !out) {
 		return false;

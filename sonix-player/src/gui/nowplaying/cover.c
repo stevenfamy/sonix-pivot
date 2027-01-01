@@ -2184,6 +2184,20 @@ bool cover_cache_on_card(const char *root) {
 	return available;
 }
 
+// What the height of a "no artwork here" row has to be: THUMB_NONE_EPOCH, and for
+// a track, whose key says nothing of its folder, when the folder last changed as
+// well. So a picture put beside the track is found.
+static int thumb_none_mark(const char *path, bool is_dir) {
+	char folder[1024];
+	struct stat st;
+	char *slash = !is_dir && snprintf(folder, sizeof(folder), "%s", path) < (int)sizeof(folder) ? strrchr(folder, '/') : NULL;
+	if (!slash) {
+		return THUMB_NONE_EPOCH;
+	}
+	*slash = '\0';
+	return stat(folder, &st) == 0 ? (int)(((uint64_t)st.st_mtime * 8 + THUMB_NONE_EPOCH) & 0x7FFFFFFF) : THUMB_NONE_EPOCH;
+}
+
 // Builds the cache key. False means this size is not worth caching. Whether the
 // database is open at all is decided under the lock, in load and store.
 static bool thumb_key(char *out, size_t out_size, const char *path, int box, bool is_dir) {
@@ -2226,7 +2240,7 @@ static bool image_from_column(sqlite3_stmt *stmt, int col, int w, int h, cover_i
 
 // Reads a cached thumbnail. Returns false on a miss; on a hit, has_image tells
 // whether there was artwork at all.
-static bool thumb_db_load(const char *key, cover_image_t *out, bool *has_image) {
+static bool thumb_db_load_marked(const char *key, int none_mark, cover_image_t *out, bool *has_image) {
 	bool hit = false;
 
 	pthread_mutex_lock(&thumb_db_lock);
@@ -2245,7 +2259,7 @@ static bool thumb_db_load(const char *key, cover_image_t *out, bool *has_image) 
 			int h = sqlite3_column_int(stmt, 1);
 
 			if (w == 0) {
-				if (h == THUMB_NONE_EPOCH) {
+				if (h == none_mark) {
 					*has_image = false; // cached "no artwork here"
 					hit = true;
 				}
@@ -2263,9 +2277,13 @@ static bool thumb_db_load(const char *key, cover_image_t *out, bool *has_image) 
 	return hit;
 }
 
+static bool thumb_db_load(const char *key, cover_image_t *out, bool *has_image) {
+	return thumb_db_load_marked(key, THUMB_NONE_EPOCH, out, has_image);
+}
+
 // A single write, made atomic by SQLite: no more .tmp file and rename, since
 // the database journal does the same job.
-static bool thumb_db_store(const char *key, const cover_image_t *img, bool has_image) {
+static bool thumb_db_store_marked(const char *key, int none_mark, const cover_image_t *img, bool has_image) {
 	bool stored = false;
 	pthread_mutex_lock(&thumb_db_lock);
 	if (!thumb_db) {
@@ -2285,7 +2303,7 @@ static bool thumb_db_store(const char *key, const cover_image_t *img, bool has_i
 			sqlite3_bind_blob(stmt, 4, img->pixels, (int)((size_t)w * h * 2), SQLITE_STATIC);
 		} else {
 			sqlite3_bind_int(stmt, 2, 0);
-			sqlite3_bind_int(stmt, 3, THUMB_NONE_EPOCH);
+			sqlite3_bind_int(stmt, 3, none_mark);
 			sqlite3_bind_null(stmt, 4);
 		}
 		stored = sqlite3_step(stmt) == SQLITE_DONE;
@@ -2294,6 +2312,10 @@ static bool thumb_db_store(const char *key, const cover_image_t *img, bool has_i
 
 	pthread_mutex_unlock(&thumb_db_lock);
 	return stored;
+}
+
+static bool thumb_db_store(const char *key, const cover_image_t *img, bool has_image) {
+	return thumb_db_store_marked(key, THUMB_NONE_EPOCH, img, has_image);
 }
 
 // ---------------------------------------------------------------------------
@@ -2435,6 +2457,22 @@ cover_thumb_result_t cover_album_thumb(const char *path, cover_image_t *out) {
 	return built == COVER_BUILD_OK ? COVER_THUMB_GENERATED : COVER_THUMB_NO_ART;
 }
 
+bool cover_has_picture(const char *path) {
+	char audio[512], sidecar[1300], key[32];
+	if (!albumart_track_sources(path, audio, sizeof(audio), sidecar, sizeof(sidecar)) || sidecar[0] ||
+		!album_thumb_key(path, key, sizeof(key))) {
+		return true;
+	}
+	bool has = false;
+	if (thumb_db_load(key, NULL, &has)) {
+		return has;
+	}
+	albumart_t art;
+	has = albumart_load_candidate(path, 0, &art);
+	albumart_free(&art);
+	return has;
+}
+
 bool cover_album_thumb_cached(const char *path, cover_image_t *out) {
 	memset(out, 0, sizeof(*out));
 	char key[32];
@@ -2466,10 +2504,7 @@ bool cover_thumb_cached(const char *path, int size, cover_image_t *out) {
 	}
 
 	bool has_image = false;
-	if (thumb_db_load(key, out, &has_image)) {
-		return has_image;
-	}
-	return false;
+	return thumb_db_load_marked(key, thumb_none_mark(path, false), out, &has_image) && has_image;
 }
 
 bool cover_thumb_load(const char *path, bool is_dir, int size, cover_image_t *out) {
@@ -2487,9 +2522,10 @@ bool cover_thumb_load(const char *path, bool is_dir, int size, cover_image_t *ou
 
 	// Disk first: a hit costs one small read instead of a decode, which is what
 	// makes scrolling back over a folder cost nothing.
+	int none_mark = cacheable ? thumb_none_mark(path, is_dir) : 0; // from before the folder is read
 	if (cacheable) {
 		bool has_image = false;
-		if (thumb_db_load(key, out, &has_image)) {
+		if (thumb_db_load_marked(key, none_mark, out, &has_image)) {
 			return has_image;
 		}
 	}
@@ -2505,7 +2541,7 @@ bool cover_thumb_load(const char *path, bool is_dir, int size, cover_image_t *ou
 	// size and mtime, so nothing would ever invalidate the entry. Storing a
 	// failure would leave that track without a cover for good.
 	if (cacheable && built != COVER_BUILD_FAILED) {
-		thumb_db_store(key, out, built == COVER_BUILD_OK);
+		thumb_db_store_marked(key, none_mark, out, built == COVER_BUILD_OK);
 	}
 
 	return built == COVER_BUILD_OK;
