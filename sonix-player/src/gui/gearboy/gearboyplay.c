@@ -11,9 +11,11 @@
 
 #include "src/gb/gbcore.h"
 #include "src/gui/fonts/fonts.h"
+#include "src/gui/shell/confirm.h"
 #include "src/gui/shell/dialog.h"
 #include "src/gui/gearboy/gearboysettings.h"
 #include "src/gui/shell/icons.h"
+#include "src/gui/shell/powermenu.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/switcher.h"
 #include "src/gui/shell/theme.h"
@@ -622,6 +624,12 @@ static void poll_cb(lv_timer_t *timer) {
 	(void)timer;
 
 	report_state_result();
+
+	// What lies over the game and asks for an answer needs the glass, which a
+	// running game keeps from LVGL.
+	if (gearboy_running() && !gearboy_paused() && (powermenu_is_open() || confirm_is_open() || gui_modal_visible())) {
+		menu_open();
+	}
 
 	// While the game has the glass LVGL sees no touch, and the idle timer would
 	// put the screen out in the middle of it.

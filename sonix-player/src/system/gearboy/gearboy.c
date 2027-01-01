@@ -48,6 +48,7 @@ void gearboy_refresh_video_settings(void) {}
 #include "src/gb/gbcore.h"
 #include "src/system/audio/audio.h"
 #include "src/system/core/config.h"
+#include "src/system/core/utils.h"
 #include "src/system/device/power.h"
 #include "src/system/gearboy/gbdb.h"
 #include "src/system/streaming/radio.h"
@@ -269,23 +270,15 @@ static void find_save_paths(void) {
 	mkdir(dir, 0777);
 }
 
-// Written beside the real file and renamed over it: a power cut or a card pulled
-// out leaves the old save or the new one, never an empty file. The bytes are on
-// the card before they take the name, which the rename alone can get to first.
 static bool write_file(const char *path, const void *data, size_t size) {
 	char temp[sizeof(sav_path) + 8];
 	snprintf(temp, sizeof(temp), "%s.tmp", path);
 
-	FILE *f = path[0] ? fopen(temp, "wb") : NULL;
-	bool ok = f != NULL;
+	FILE *f = path[0] ? file_create_new(temp) : NULL;
 	if (f) {
-		ok = fwrite(data, 1, size, f) == size && fflush(f) == 0 && fsync(fileno(f)) == 0;
-		ok = fclose(f) == 0 && ok;
-		ok = ok && rename(temp, path) == 0;
-		if (!ok) {
-			unlink(temp);
-		}
+		fwrite(data, 1, size, f); // an error stays with the file
 	}
+	bool ok = f && file_put_in_place(f, temp, path);
 	if (!ok) {
 		fprintf(stderr, "gearboy: %s cannot be written\n", path);
 	}
