@@ -17,6 +17,7 @@ bool gearboy_start(const char *rom_path, const char *title) {
 	return false;
 }
 void gearboy_stop(void) {}
+void gearboy_finish(int timeout_ms) { (void)timeout_ms; }
 bool gearboy_running(void) { return false; }
 bool gearboy_failed(void) { return true; }
 const char *gearboy_title(void) { return ""; }
@@ -65,6 +66,15 @@ void gearboy_refresh_video_settings(void) {}
 
 // The extension of the only savestate slot the menu offers.
 #define STATE_EXT "state1"
+
+// How often the battery RAM is looked at while a game runs, in frames: once a
+// second. It is saved SAVE_QUIET looks after it last changed -- a game writes
+// its save in bursts -- and after SAVE_LATEST looks at the most, for a game
+// that never stops writing there. The second is also how long a card that
+// would not take a save is left alone.
+#define LOOK_FRAMES 60
+#define SAVE_QUIET 3
+#define SAVE_LATEST 60
 
 static pthread_t worker;
 static bool thread_live;
@@ -248,6 +258,132 @@ static void find_save_paths(void) {
 	mkdir(dir, 0777);
 }
 
+// Written beside the real file and renamed over it: a power cut or a card pulled
+// out leaves the old save or the new one, never an empty file. The bytes are on
+// the card before they take the name, which the rename alone can get to first.
+static bool write_file(const char *path, const void *data, size_t size) {
+	char temp[sizeof(sav_path) + 8];
+	snprintf(temp, sizeof(temp), "%s.tmp", path);
+
+	FILE *f = path[0] ? fopen(temp, "wb") : NULL;
+	bool ok = f != NULL;
+	if (f) {
+		ok = fwrite(data, 1, size, f) == size && fflush(f) == 0 && fsync(fileno(f)) == 0;
+		ok = fclose(f) == 0 && ok;
+		ok = ok && rename(temp, path) == 0;
+		if (!ok) {
+			unlink(temp);
+		}
+	}
+	if (!ok) {
+		fprintf(stderr, "gearboy: %s cannot be written\n", path);
+	}
+	return ok;
+}
+
+// The battery RAM on its way to the card.
+//
+// The emulator thread alone touches the RAM, and copies it out between two
+// frames. The card is the `saver` thread's: an fsync() on a microSD takes
+// longer than the sound in the PCM lasts, and a game that stuttered a few
+// seconds after every save in it would be worse than the wait is long. One save
+// at a time, each waiting for the one before.
+typedef struct {
+	uint8_t *data;
+	size_t size;
+} image_t;
+
+static image_t on_card; // the save as the card has it
+static image_t on_way;	// what `saver` is writing
+static pthread_t saver;
+static bool saver_live;
+static volatile bool saver_done;
+static bool saver_ok;
+
+static bool unsaved;	  // a frame has run, or a write failed, since the last save
+static bool ram_dirty;	  // the RAM itself has changed since then
+static uint32_t ram_seen; // its sum at the last look
+static int looks_quiet, looks_dirty; // since it changed, and since it first did
+
+static void *saver_main(void *unused) {
+	(void)unused;
+	saver_ok = write_file(sav_path, on_way.data, on_way.size);
+	__sync_synchronize();
+	saver_done = true;
+	return NULL;
+}
+
+// Waits for the save under way, if there is one.
+static void saver_settle(void) {
+	if (!on_way.data) {
+		return;
+	}
+	if (saver_live) {
+		pthread_join(saver, NULL);
+		saver_live = false;
+	}
+	if (saver_ok) {
+		free(on_card.data);
+		on_card = on_way;
+	} else {
+		free(on_way.data);
+		unsaved = ram_dirty = true;
+		looks_quiet = SAVE_QUIET - SAVE_LATEST;
+		looks_dirty = 0;
+	}
+	on_way = (image_t){0};
+}
+
+// Starts a save, when the file would not be the same as the one on the card.
+static void save_ram(gb_core_t *core) {
+	saver_settle();
+	image_t now = {0};
+	now.data = gb_core_ram_image(core, &now.size);
+	if (!now.data) {
+		return;
+	}
+	unsaved = ram_dirty = false;
+	if (on_card.data && on_card.size == now.size && memcmp(on_card.data, now.data, now.size) == 0) {
+		free(now.data);
+		return;
+	}
+	on_way = now;
+	saver_done = false;
+	saver_live = pthread_create(&saver, NULL, saver_main, NULL) == 0;
+	if (!saver_live) {
+		saver_main(NULL);
+	}
+}
+
+// Once a second while the game runs.
+static void look_at_ram(gb_core_t *core) {
+	if (saver_done) {
+		saver_settle();
+	}
+	uint32_t sum = gb_core_ram_sum(core);
+	if (sum != ram_seen) {
+		ram_seen = sum;
+		looks_quiet = 0;
+		if (!ram_dirty) {
+			ram_dirty = true;
+			looks_dirty = 0;
+		}
+	} else {
+		looks_quiet++;
+	}
+	if (ram_dirty && !on_way.data && (looks_quiet >= SAVE_QUIET || ++looks_dirty >= SAVE_LATEST)) {
+		save_ram(core);
+	}
+}
+
+static bool save_state(gb_core_t *core) {
+	size_t size = 0;
+	uint8_t *image = gb_core_state_image(core, &size);
+	bool ok = image && write_file(state_path, image, size);
+	free(image);
+	return ok;
+}
+
 // The file to read: the game's own, or while it has none the one ROMs of its
 // name used to share (gbdb_save_path). That one is only read, so each of them
 // starts from it and goes on in a file of its own. A file that is there and
@@ -412,6 +548,10 @@ static void *emu_worker(void *unused) {
 	// battery this does nothing, and that is not an error.
 	find_save_paths();
 	gb_core_load_ram(core, path_to_read(sav_path, "sav", shared, sizeof(shared)));
+	on_card.data = gb_core_ram_image(core, &on_card.size);
+	ram_seen = gb_core_ram_sum(core);
+	unsaved = ram_dirty = false;
+	looks_quiet = looks_dirty = 0;
 
 	printf("gearboy: %s (%s) -- %s\n", title, gb_core_rom_name(core), gb_core_is_color(core) ? "colour" : "DMG");
 
@@ -427,6 +567,9 @@ static void *emu_worker(void *unused) {
 		fprintf(stderr, "gearboy: no audio; playing silently\n");
 	}
 
+	bool was_paused = false;
+	int frames_to_look = LOOK_FRAMES;
+
 	while (!stop_flag) {
 		// Video settings changed by the page are applied here, between frames,
 		// the only moment the core is idle.
@@ -439,11 +582,18 @@ static void *emu_worker(void *unused) {
 		// silence: that is what paces the loop (see gearboy.h) and what keeps
 		// the DAC from underrunning and clicking on resume.
 		if (paused_flag) {
+			if (!was_paused) {
+				was_paused = true;
+				if (unsaved) {
+					save_ram(core);
+				}
+			}
+
 			// The menu's two requests are served here, the only point where the
 			// core is stopped with no frame in flight through it.
 			if (want_savestate) {
 				want_savestate = false;
-				state_result = gb_core_save_state(core, state_path) ? 1 : -1;
+				state_result = save_state(core) ? 1 : -1;
 			}
 			if (want_loadstate) {
 				want_loadstate = false;
@@ -457,6 +607,7 @@ static void *emu_worker(void *unused) {
 					int unused_samples = 0;
 					gb_core_run_frame(core, gb_frames[gb_write_index], audio_buf, &unused_samples);
 					publish_frame();
+					unsaved = true;
 				}
 			}
 
@@ -468,12 +619,18 @@ static void *emu_worker(void *unused) {
 			}
 			continue;
 		}
+		was_paused = false;
 
 		gb_core_set_keys(core, key_mask);
 
 		int samples = 0;
 		gb_core_run_frame(core, gb_frames[gb_write_index], audio_buf, &samples);
 		publish_frame();
+		unsaved = true;
+		if (--frames_to_look <= 0) {
+			frames_to_look = LOOK_FRAMES;
+			look_at_ram(core);
+		}
 
 		if (have_audio && samples > 0) {
 			// samples counts interleaved values, two per audio frame, while the
@@ -487,13 +644,18 @@ static void *emu_worker(void *unused) {
 		}
 	}
 
+	// Before the core goes, or the player's progress is lost. What failed to
+	// reach the card until now is tried once more.
+	saver_settle();
+	if (unsaved) {
+		save_ram(core);
+	}
 	if (have_audio) {
 		audio_external_end();
 	}
-
-	// Flush cartridge RAM before dropping the core, or the player's progress is
-	// lost.
-	gb_core_save_ram(core, sav_path);
+	saver_settle();
+	free(on_card.data);
+	on_card = (image_t){0};
 
 done:
 	if (core) {
@@ -563,6 +725,16 @@ bool gearboy_start(const char *rom_path_in, const char *title_in) {
 	}
 	thread_live = true;
 	return true;
+}
+
+void gearboy_finish(int timeout_ms) {
+	stop_flag = true;
+	for (int waited = 0; running_flag && waited < timeout_ms; waited += 10) {
+		usleep(10 * 1000);
+	}
+	if (running_flag) {
+		fprintf(stderr, "gearboy: the game did not end within %d ms\n", timeout_ms);
+	}
 }
 
 void gearboy_stop(void) {

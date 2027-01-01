@@ -7,12 +7,15 @@
 #include "gbcore.h"
 
 #include <new>
+#include <sstream>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "core/Cartridge.h"
 #include "core/GearboyCore.h"
 #include "core/Memory.h"
+#include "core/MemoryRule.h"
 #include "core/definitions.h"
 
 // Gearboy expects the host program to define this: its Log_func() checks it to
@@ -123,10 +126,45 @@ void gb_core_load_ram(gb_core_t *wrap, const char *path) {
 	}
 }
 
-void gb_core_save_ram(gb_core_t *wrap, const char *path) {
-	if (wrap) {
-		wrap->core->SaveRam(path, true);
+// The mapper of a cartridge that keeps its RAM, or NULL. The MBC6 keeps its
+// flash, battery or not: the same question GearboyCore::SaveRam() asks.
+static MemoryRule *battery_rule(gb_core_t *wrap) {
+	if (!wrap || !wrap->core->GetCartridge()->IsLoadedROM()) {
+		return NULL;
 	}
+	MemoryRule *rule = wrap->core->GetMemory()->GetCurrentRule();
+	bool kept = rule && (wrap->core->GetCartridge()->HasBattery() || rule->GetMapperType() == Cartridge::CartridgeMBC6);
+	return kept ? rule : NULL;
+}
+
+// Into memory rather than through GearboyCore::SaveRam(), which empties the
+// file on the card before it writes the new one and does not say whether it
+// could.
+uint8_t *gb_core_ram_image(gb_core_t *wrap, size_t *size) {
+	MemoryRule *rule = battery_rule(wrap);
+	if (!rule) {
+		return NULL;
+	}
+	std::ostringstream stream;
+	rule->SaveRam(stream);
+	const std::string bytes = stream.str();
+	uint8_t *image = bytes.empty() ? NULL : static_cast<uint8_t *>(malloc(bytes.size()));
+	if (image) {
+		memcpy(image, bytes.data(), bytes.size());
+		*size = bytes.size();
+	}
+	return image;
+}
+
+uint32_t gb_core_ram_sum(gb_core_t *wrap) {
+	MemoryRule *rule = battery_rule(wrap);
+	const u8 *ram = rule ? rule->GetRamBanks() : NULL;
+	size_t size = ram ? rule->GetRamSize() : 0;
+	uint32_t sum = 2166136261u; // FNV-1a
+	for (size_t i = 0; i < size; i++) {
+		sum = (sum ^ ram[i]) * 16777619u;
+	}
+	return sum;
 }
 
 // The state is serialised through a memory buffer instead of the std::ofstream
@@ -145,39 +183,17 @@ void gb_core_save_ram(gb_core_t *wrap, const char *path) {
 //
 // The last argument is the embedded thumbnail: false, since it is another 92 KB
 // per state and this menu does not show it.
-bool gb_core_save_state(gb_core_t *wrap, const char *path) {
-	if (!wrap || !wrap->core->GetCartridge()) {
-		return false;
+uint8_t *gb_core_state_image(gb_core_t *wrap, size_t *size) {
+	*size = 0;
+	if (!wrap || !wrap->core->GetCartridge() || !wrap->core->SaveState(NULL, *size, false) || *size == 0) {
+		return NULL;
 	}
-
-	size_t size = 0;
-	if (!wrap->core->SaveState(NULL, size, false) || size == 0) {
-		return false;
+	uint8_t *image = static_cast<uint8_t *>(malloc(*size));
+	if (image && !wrap->core->SaveState(image, *size, false)) {
+		free(image);
+		image = NULL;
 	}
-
-	u8 *buffer = new (std::nothrow) u8[size];
-	if (!buffer) {
-		return false;
-	}
-
-	bool ok = wrap->core->SaveState(buffer, size, false);
-	if (ok) {
-		FILE *f = fopen(path, "wb");
-		if (f) {
-			ok = fwrite(buffer, 1, size, f) == size;
-			// The close matters as much as the write: without checking it, a
-			// device powered off straight after is left with a half state
-			// file.
-			if (fclose(f) != 0) {
-				ok = false;
-			}
-		} else {
-			ok = false;
-		}
-	}
-
-	delete[] buffer;
-	return ok;
+	return image;
 }
 
 // The same in reverse: the file is read in one go and handed to the core,

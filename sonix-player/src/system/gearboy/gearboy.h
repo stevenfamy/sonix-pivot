@@ -39,6 +39,14 @@ bool gearboy_start(const char *rom_path, const char *title);
 // calling this.
 void gearboy_stop(void);
 
+// Ends the game for a device that is going down: waits for battery-backed RAM
+// to be on the card, for up to `timeout_ms`, and frees nothing, so the page may
+// still be drawn with the game's last picture. Nothing to do without a game.
+//
+// A game also saves by itself: when it is paused, and a few seconds after its
+// RAM last changed.
+void gearboy_finish(int timeout_ms);
+
 bool gearboy_running(void);
 
 // The game did not start: the ROM does not load, or memory ran out. False
@@ -52,7 +60,6 @@ const char *gearboy_title(void);
 
 // The framebuffer, 480x432 RGB565. NULL until a game is running.
 //
-// Only the UI thread writes it, inside gearboy_present(); the emulator thread
 // Only the UI thread writes it, inside gearboy_present(); the emulator thread
 // never touches it. That single-writer rule is what keeps a mid-screen seam
 // out of the picture.
@@ -80,7 +87,8 @@ void gearboy_set_keys(uint16_t mask);
 // Stops emulation without tearing anything down: the thread stays alive, the
 // core stays in memory, the ROM stays loaded. Used by the in-game menu, so
 // that a tap in the middle of the screen freezes the picture instead of
-// letting the game run on behind a menu.
+// letting the game run on behind a menu. Battery-backed RAM that has changed
+// goes to the card.
 //
 // Audio is not closed: the PCM stays open and is fed silence, one frame at a
 // time. Closing it would mean reopening on resume, and reopening a PCM here

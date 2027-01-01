@@ -2502,6 +2502,7 @@ int main(int argc, char **argv) {
 
 	display_set_landscape(false);
 	display_set_scanout_sync(false);
+	gearboy_finish(5000); // its save
     playcount_flush();
 	library_close();
 	printf("\n");

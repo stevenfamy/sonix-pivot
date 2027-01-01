@@ -34,6 +34,7 @@
 #include "src/system/audio/eq.h"
 #include "src/system/remote/dlna.h"
 #include "src/system/gearboy/gbdb.h"
+#include "src/system/gearboy/gearboy.h"
 #include "src/system/input/hookclicks.h"
 #include "src/system/input/keymap.h"
 #include "src/system/core/panel.h"
@@ -1075,7 +1076,14 @@ void storage_log_open_files(void) {
 	closedir(proc);
 }
 
+// How long a game gets to put its save on the card. It takes a fraction of a
+// second; a card that hangs must not keep the device on.
+#define GAME_FINISH_MS 5000
+
 void storage_release_for_shutdown(void) {
+	// Before the lock, which the card's supervisor takes as well.
+	gearboy_finish(GAME_FINISH_MS);
+
 	if (!g_storage_cfg || !g_storage_cfg->manage_mount) {
 		return;
 	}

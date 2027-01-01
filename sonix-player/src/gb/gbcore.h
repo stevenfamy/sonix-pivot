@@ -80,21 +80,26 @@ bool gb_core_is_color(gb_core_t *core);
 // `path` is the whole path of the file, ending in `.sav`; gbdb_save_path() says
 // which one is a ROM's own.
 //
-// On a cartridge without a battery they do nothing, which is fine: the core
+// On a cartridge without a battery this does nothing, which is fine: the core
 // knows and needs no asking.
+//
+// This and everything below reads or writes the core's state: only on the
+// emulator thread, while no frame is running.
 void gb_core_load_ram(gb_core_t *core, const char *path);
-void gb_core_save_ram(gb_core_t *core, const char *path);
 
-// Save states: the whole machine frozen, not just the cartridge battery.
-//
-// Must be called on the emulator thread: they read and write the core state
-// while no frame is running.
-//
-// They go through an in-memory buffer and a single fwrite/fread instead of the
-// std::ofstream Gearboy would use: serialization is made of hundreds of small
-// writes, and hundreds of round trips to a microSD are noticeable. See
-// gbcore.cpp.
-bool gb_core_save_state(gb_core_t *core, const char *path);
+// What the `.sav` has to hold now, the cartridge's clock included, in a buffer
+// for the caller to free(). NULL on a cartridge without a battery, or without
+// memory. Writing it to the card is the caller's: see gearboy.c.
+uint8_t *gb_core_ram_image(gb_core_t *core, size_t *size);
+
+// A number that changes when the battery-backed RAM does. The clock does not
+// count, as it never stands still. Cheap enough to ask for every second; always
+// the same on a cartridge without a battery.
+uint32_t gb_core_ram_sum(gb_core_t *core);
+
+// Save states: the whole machine frozen, not just the cartridge battery. Saving
+// gives a buffer as above, loading reads the file in one go.
+uint8_t *gb_core_state_image(gb_core_t *core, size_t *size);
 bool gb_core_load_state(gb_core_t *core, const char *path);
 
 // The state of all keys at once, as a mask of GB_KEY_*. The whole state rather

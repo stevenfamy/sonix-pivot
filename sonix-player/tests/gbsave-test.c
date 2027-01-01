@@ -3,6 +3,7 @@
 //
 // The cartridge keeps 0x42 in the first byte of its battery RAM while A is held
 // and 0x43 while B is, and touches nothing else.
+#include <dirent.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -25,9 +26,12 @@ static int failures;
 
 // --- what the emulator thread asks of the rest of the player ---
 
+static volatile int pcm_open;
+
 void audio_stop(void) {}
 bool audio_external_begin_latency(int rate, int channels, int bits, int buffer_ms) {
 	(void)rate, (void)channels, (void)bits, (void)buffer_ms;
+	pcm_open = 1;
 	return true;
 }
 int audio_external_write(const void *frames, int count) {
@@ -35,7 +39,7 @@ int audio_external_write(const void *frames, int count) {
 	usleep(1000); // sixteen times as fast as the sound card
 	return count;
 }
-void audio_external_end(void) {}
+void audio_external_end(void) { pcm_open = 0; }
 bool radio_is_playing(void) { return false; }
 void radio_stop(void) {}
 long config_get_int(const char *section, const char *key, long otherwise) {
@@ -85,6 +89,18 @@ static long file_size(const char *name) {
 static ino_t inode(const char *name) {
 	struct stat st;
 	return stat(at(name), &st) == 0 ? st.st_ino : 0;
+}
+
+static int files_in(const char *name) {
+	int n = 0;
+	DIR *d = opendir(at(name));
+	for (struct dirent *de; d && (de = readdir(d)) != NULL;) {
+		n += de->d_type != DT_DIR;
+	}
+	if (d) {
+		closedir(d);
+	}
+	return n;
 }
 
 #define RAM 0x2000
@@ -153,6 +169,15 @@ static void press(uint16_t key) {
 	play(2);
 }
 
+static const char *wanted_file;
+static int wanted_byte;
+static bool file_has_it(void) { return first_byte(wanted_file, RAM) == wanted_byte; }
+static bool saved(const char *file, int byte, int ms) {
+	wanted_file = file;
+	wanted_byte = byte;
+	return wait_for(file_has_it, ms);
+}
+
 static int state_answer;
 static bool state_answered(void) { return (state_answer = gearboy_take_state_result()) != 0; }
 static int state(void (*request)(void)) {
@@ -162,9 +187,96 @@ static int state(void (*request)(void)) {
 	return state_answer;
 }
 
+#define SAV_A "Games/Saves/GB/a.gb.sav"
 #define SAV_Z "Games/Saves/GB/Zelda.gb.sav"
 #define SAV_ZC "Games/Saves/GB/Zelda.gbc.sav"
+#define SAV_ZF "Games/Saves/GBC/Zelda.gb.sav"
 #define OLD_Z "Games/Saves/Zelda.sav"
+
+static void test_pause(void) {
+	put_rom("Games/GB/a.gb");
+	start("Games/GB/a.gb");
+	gearboy_set_paused(true);
+	usleep(200 * 1000);
+	CHECK(file_size(SAV_A) == -1); // the game wrote nothing: no file
+	gearboy_set_paused(false);
+	press(GB_KEY_A);
+	gearboy_set_paused(true);
+	CHECK(saved(SAV_A, 0x42, 1000));
+
+	// Nothing new: the same file stays, not one like it.
+	ino_t before = inode(SAV_A);
+	struct stat st, now;
+	CHECK(before != 0 && stat(at(SAV_A), &st) == 0);
+	gearboy_set_paused(false);
+	play(5);
+	gearboy_set_paused(true);
+	usleep(200 * 1000);
+	gearboy_stop();
+	CHECK(stat(at(SAV_A), &now) == 0 && now.st_ino == before && now.st_mtime == st.st_mtime);
+
+	// And it is what the next start finds.
+	start("Games/GB/a.gb");
+	press(GB_KEY_B);
+	gearboy_stop();
+	CHECK(first_byte(SAV_A, RAM) == 0x43);
+	CHECK(files_in("Games/Saves/GB") == 1); // no temporary file left
+}
+
+static void test_while_playing(void) {
+	start("Games/GB/a.gb");
+	press(GB_KEY_A);
+	CHECK(first_byte(SAV_A, RAM) == 0x43); // not at once
+	CHECK(saved(SAV_A, 0x42, 5000));
+	CHECK(pcm_open && !gearboy_paused()); // and the game goes on
+	gearboy_stop();
+}
+
+// A folder in the way of the temporary file is a card that cannot be written.
+static void test_failed_write(void) {
+	mkdir(at(SAV_A ".tmp"), 0777);
+	start("Games/GB/a.gb");
+	press(GB_KEY_B);
+	gearboy_set_paused(true);
+	usleep(200 * 1000);
+	CHECK(first_byte(SAV_A, RAM) == 0x42);
+	rmdir(at(SAV_A ".tmp"));
+	gearboy_stop(); // the card takes it now
+	CHECK(first_byte(SAV_A, RAM) == 0x43);
+}
+
+static void test_shutdown(void) {
+	start("Games/GB/a.gb");
+	press(GB_KEY_A);
+	gearboy_finish(5000);
+	CHECK(!gearboy_running());
+	CHECK(first_byte(SAV_A, RAM) == 0x42);
+	CHECK(gearboy_screen() != NULL); // the page may still be drawing it
+	gearboy_stop();
+}
+
+static void test_state(void) {
+	static const char *const STATE = "Games/Saves/GB/a.gb.state1";
+	start("Games/GB/a.gb");
+	press(GB_KEY_A);
+	gearboy_set_paused(true);
+	CHECK(state(gearboy_request_loadstate) == -2); // none yet
+	CHECK(state(gearboy_request_savestate) == 1);
+	long size = file_size(STATE);
+	CHECK(size > RAM);
+
+	gearboy_set_paused(false);
+	press(GB_KEY_B);
+	gearboy_set_paused(true);
+	mkdir(at("Games/Saves/GB/a.gb.state1.tmp"), 0777);
+	CHECK(state(gearboy_request_savestate) == -1);
+	CHECK(file_size(STATE) == size);
+	rmdir(at("Games/Saves/GB/a.gb.state1.tmp"));
+
+	CHECK(state(gearboy_request_loadstate) == 2); // the first one, whole
+	gearboy_stop();
+	CHECK(first_byte(SAV_A, RAM) == 0x42);
+}
 
 static void test_one_name(void) {
 	put_rom("Games/GB/Zelda.gb");
@@ -204,6 +316,7 @@ static void test_old_taken_over(void) {
 	gearboy_set_paused(true);
 	CHECK(state(gearboy_request_savestate) == 1);
 	gearboy_stop();
+	CHECK(file_size(SAV_ZF) == -1); // nothing changed, nothing written
 	FILE *f = fopen(at("Games/Saves/GBC/Zelda.gb.state1"), "rb");
 	bool found = false;
 	int c, before = 0;
@@ -238,6 +351,11 @@ int main(int argc, char **argv) {
 	mkdir(at("Games/GBC"), 0777);
 	mkdir(at("Games/Saves"), 0777);
 
+	test_pause();
+	test_while_playing();
+	test_failed_write();
+	test_shutdown();
+	test_state();
 	test_one_name();
 	test_old_taken_over();
 
