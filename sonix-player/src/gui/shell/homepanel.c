@@ -394,6 +394,23 @@ static void show_content(content_t *next) {
 	lv_obj_set_hidden(recent_grid, shown->count == shown->pins);
 }
 
+void homepanel_covers_added(void) {
+	for (int i = 0; shown && i < shown->count; i++) {
+		const library_pin_t *pin = &shown->items[i];
+		tile_t *tile = &tiles[i];
+		if (!tile->image || tile->waiting || tile->art.pixels) {
+			continue;
+		}
+		if (has_mosaic(pin)) {
+			mosaic_again(tile->image);
+			tile->waiting = true;
+		} else if (pin->path[0] && !pin->missing) {
+			coverloader_request(COVERLOADER_HOME_BASE + i, pin->path, TILE);
+			tile->waiting = true;
+		}
+	}
+}
+
 // The pictures that have come.
 static void take_pictures(void) {
 	for (int i = 0; shown && i < shown->count; i++) {

@@ -205,6 +205,9 @@ typedef enum {
 // With out == NULL, warm the disk cache without copying pixels on a hit.
 // With out set, the caller owns any pixels returned, even if caching failed.
 cover_thumb_result_t cover_album_thumb(const char *path, cover_image_t *out);
+// Whether there is a picture for this track, in it or beside it, that the player
+// would find. Asks the cache first; also true for a track that is not there.
+bool cover_has_picture(const char *path);
 // Reads only the prepared album-thumbnail row for this exact track.
 bool cover_album_thumb_cached(const char *path, cover_image_t *out);
 bool cover_cache_on_card(const char *root);

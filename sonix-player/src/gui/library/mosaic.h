@@ -19,6 +19,9 @@ bool mosaic_poll(lv_obj_t *mosaic);
 // After a change to the playlist, or to its name.
 void mosaic_refresh(lv_obj_t *mosaic, const char *playlist);
 
+// After a cover was put on the card: the next poll asks again for those that had none.
+void mosaic_again(lv_obj_t *mosaic);
+
 // The sleeves to show, read by the caller, for a mosaic made for the playlist "":
 // a track off each record, one text behind the other and an empty one at the end,
 // or NULL for none. The caller keeps them until it gives others. Such a mosaic

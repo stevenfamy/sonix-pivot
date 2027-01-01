@@ -17,11 +17,15 @@ static int slept;
 
 // In place of the headers that want LVGL or ALSA.
 #define ARTISTPHOTO_H
+#define ALBUMCOVER_H
 #define GUI_H
 #define AUDIO_H
 #include "src/system/library/deezer.h"
 bool artistphoto_missing(const char *artist, const char *track);
 deezer_result_t artistphoto_download(const char *artist, deezer_wait_t wait, void *user);
+bool albumcover_missing(const char *album, const char *artist);
+typedef enum { ALBUMCOVER_SAVED, ALBUMCOVER_IN_SONGS, ALBUMCOVER_NOT_FOUND, ALBUMCOVER_NETWORK, ALBUMCOVER_MISSED } albumcover_result_t;
+albumcover_result_t albumcover_download(const char *album, const char *artist, deezer_wait_t wait, void *user);
 bool gui_post(void (*cb)(void *), void *user);
 double audio_file_duration(const char *path);
 static unsigned paused;
@@ -64,6 +68,7 @@ static struct { const char *file, *title, *artist, *album_artist; } SONGS[] = {
 	{"four", "Four", "Cy", "Cy"}, {"five", "Five", "Cy", "Cy"},		{"a.cue?track=3", "Six", "Cy", "Cy"},
 };
 enum { SONG_COUNT = 6 };
+static const char *const ALBUMS[] = {"Has one\x1f" "1", "Gets one\x1f" "2", "In a song\x1f" "3", "Unknown there\x1f" "4", "Cut off\x1f" "5"};
 static const char *const ARTISTS[] = {"Ada", "Bo", "Cy", "Various Artists", "Di"};
 
 void metadata_read(const char *path, song_metadata_t *out) {
@@ -95,13 +100,31 @@ int library_index_window(const library_index_t *ix, int offset, int count, libra
 	for (int i = offset; i < library_index_count(ix) && n < count; i++, n++) {
 		char path[512];
 		snprintf(path, sizeof path, "%s/%s%s", root, i < SONG_COUNT ? SONGS[i].file : "", strchr(SONGS[i].file, '?') ? "" : ".flac");
-		if (!(ix->kind == LIBRARY_LIST_TRACKS ? cb(SONGS[i].title, path, SONGS[i].artist, user) : cb(ARTISTS[i], NULL, NULL, user))) break;
+		if (ix->kind == LIBRARY_LIST_ALBUMS) {
+			if (!cb(ALBUMS[i], path, "Ada", user)) break;
+		} else if (!(ix->kind == LIBRARY_LIST_TRACKS ? cb(SONGS[i].title, path, SONGS[i].artist, user) : cb(ARTISTS[i], NULL, NULL, user))) break;
 	}
 	return n;
 }
 int library_for_each(library_list_t kind, library_filter_t filter, const char *value, library_row_cb cb, void *user) {
 	assert(kind == LIBRARY_LIST_TRACKS && filter == LIBRARY_FILTER_ALBUM_ARTIST);
 	return cb("x", strcmp(value, "Di") == 0 ? "/own/x.flac" : "/x.flac", "", user), 0;
+}
+
+void library_album_title(const char *value, char *out, size_t size) { snprintf(out, size, "%.*s", (int)strcspn(value, "\x1f"), value); }
+
+static bool got_cover;
+static int cover_silences, covers_asked;
+bool albumcover_missing(const char *album, const char *artist) {
+	assert(strcmp(artist, "Ada") == 0 && strchr(album, LIBRARY_ALBUM_KEY_SEP));
+	return strncmp(album, "Has", 3) != 0 && !(got_cover && strncmp(album, "Gets", 4) == 0);
+}
+albumcover_result_t albumcover_download(const char *album, const char *artist, deezer_wait_t wait, void *user) {
+	assert(strcmp(artist, "Ada") == 0 && wait(user) && holds == 0);
+	covers_asked++;
+	if (cover_silences) return cover_silences--, ALBUMCOVER_NETWORK;
+	return album[0] == 'G' ? (got_cover = true, ALBUMCOVER_SAVED) : album[0] == 'I' ? ALBUMCOVER_IN_SONGS
+		 : album[0] == 'U' ? ALBUMCOVER_NOT_FOUND : ALBUMCOVER_MISSED;
 }
 
 // Ada has a photo, Di one of the user's own; Cy is not known to Deezer.
@@ -259,6 +282,28 @@ int main(int argc, char **argv) {
 	assert(s.end == FETCHALL_DONE && s.done == 2 && s.saved == 1 && got_bo && told == 1);
 	fetchall_status(FETCHALL_LYRICS, &s);
 	assert(s.end == FETCHALL_STOPPED && s.recent_count == 0);
+
+	// Covers: what has none there, or has one in a song, is left alone for a
+	// month; what did not come this time is asked for again.
+	assert(count(FETCHALL_COVERS) == 4);
+	cover_silences = 1, s = go(FETCHALL_COVERS);
+	assert(s.end == FETCHALL_DONE && s.todo == 4 && s.done == 4 && s.saved == 1 && s.missing == 1 && covers_asked == 5 && told == 1);
+	assert(!strcmp(s.recent[3].name, "Gets one") && s.recent[3].result == FETCHALL_SAVED); // without the key
+	assert(s.recent[2].result == FETCHALL_IN_FILE && s.recent[1].result == FETCHALL_NOT_FOUND && s.recent[0].result == FETCHALL_MISSED);
+	assert(count(FETCHALL_COVERS) == 1 && count(FETCHALL_LYRICS) == 1); // each has notes of its own
+	put(".local/covers.none", "1000 0000000000000000\n");
+	assert(count(FETCHALL_COVERS) == 3);
+	wifi_off = true, s = go(FETCHALL_COVERS), assert(s.end == FETCHALL_NO_WIFI), wifi_off = false;
+
+	// All three at once: one after another, in their order.
+	told = 0, covers_asked = 0, questions = 0, hang = true;
+	fetchall_start(FETCHALL_LYRICS);
+	while (!questions) usleep(1000);
+	fetchall_start(FETCHALL_COVERS), fetchall_start(FETCHALL_PHOTOS);
+	fetchall_status(FETCHALL_COVERS, &s), assert(s.state == FETCHALL_QUEUED && covers_asked == 0);
+	fetchall_stop(FETCHALL_LYRICS), hang = false;
+	s = finish(FETCHALL_COVERS);
+	assert(s.end == FETCHALL_DONE && covers_asked == 3 && told == 2);
 	puts("fetchall: all passed");
 	return 0;
 }

@@ -140,6 +140,16 @@ static void check_playlist_head(void) {
 	assert(exec("DROP TABLE \"M3U_Mix\"") && exec("DELETE FROM MEDIA_TABLE WHERE path<>''"));
 }
 
+// Only what lies in the folder itself, whatever signs are in its name.
+static void check_folder_tracks(void) {
+	assert(exec("INSERT INTO MEDIA_TABLE(path) VALUES('/sd/50% ''A_b''/1.mp3'),('/sd/50% ''A_b''/b.cue?track=1'),"
+				"('/sd/50% ''A_b''/CD2/1.mp3'),('/sd/50% ''A_b'' 2/1.mp3'),('/sd/50% ''A_b''.mp3'),('/sd/500 ''Axb''/1.mp3'),"
+				"('/sd/音楽 タイ ไทย/1.mp3'),('/sd/音楽 タイ ไทย/後/2.mp3')"));
+	assert(library_folder_tracks("/sd/50% 'A_b'") == 2 && library_folder_tracks("/sd/50% 'A_b'/CD2") == 1);
+	assert(library_folder_tracks("/sd/音楽 タイ ไทย") == 1 && library_folder_tracks("/sd/none") == 0);
+	assert(exec("DELETE FROM MEDIA_TABLE WHERE path LIKE '/sd/%'"));
+}
+
 int main(void) {
 	assert(sqlite3_open(":memory:", &db) == SQLITE_OK);
 	assert(sqlite3_create_collation(db, "listorder", SQLITE_UTF8, NULL, library_collate_listorder) == SQLITE_OK);
@@ -153,6 +163,7 @@ int main(void) {
 		assert(exec(sql));
 	}
 	check_playlist_head();
+	check_folder_tracks();
 	// Verify both upgraded indexes and databases still using the collation.
 	for (int keyed = 0; keyed < 2; keyed++) {
 		sortkeys_ready = keyed;

@@ -367,6 +367,10 @@ bool library_track_album_value(const char *path, char *out, size_t out_size);
 typedef void (*library_basename_cb)(int slot, const char *path, void *user);
 int library_match_basenames(const char *const *names, int count, library_basename_cb cb, void *user);
 
+// How many indexed tracks lie in `folder` itself, those of a CUE sheet each
+// counted and the folders in it left out.
+int library_folder_tracks(const char *folder);
+
 // Title and artist of an indexed track, in one lookup. For lists built from a
 // list of paths -- a playlist -- where the rows have to be named without a
 // query to name them.

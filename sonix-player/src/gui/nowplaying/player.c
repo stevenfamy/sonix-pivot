@@ -2511,6 +2511,18 @@ const lv_image_dsc_t *player_cover_image(void) { return current_cover.pixels ? &
 
 unsigned player_cover_revision(void) { return cover_revision; }
 
+void player_cover_added(const char *folder) {
+	size_t len = strlen(folder);
+	const char *slash = strrchr(cover_shown_path, '/');
+	if (!cover_panel || current_cover.pixels || !slash || (size_t)(slash - cover_shown_path) != len ||
+		strncmp(cover_shown_path, folder, len) != 0) {
+		return;
+	}
+	char path[sizeof(cover_shown_path)];
+	snprintf(path, sizeof(path), "%s", cover_shown_path);
+	refresh_cover(path);
+}
+
 bool player_cassette_label(int w, int h, bool blur, cover_image_t *out) {
 	return cover_cassette_label(&current_cover, w, h, blur, out);
 }

@@ -83,6 +83,17 @@ bool jpeg_info_read(const char *path, jpeg_info_t *out) {
 	return ok;
 }
 
+bool jpeg_info_memory(const void *data, size_t size, jpeg_info_t *out) {
+	memset(out, 0, sizeof(*out));
+	FILE *f = size ? fmemopen((void *)data, size, "rb") : NULL;
+	if (!f) {
+		return false;
+	}
+	bool ok = read_frame(f, out);
+	fclose(f);
+	return ok;
+}
+
 bool jpeg_info_has_extension(const char *name) {
 	if (!name) {
 		return false;

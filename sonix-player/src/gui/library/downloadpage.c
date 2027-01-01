@@ -24,9 +24,9 @@ lv_obj_t *downloadpage_screen;
 #define ROW_GAP 14
 #define BUTTON_MARGIN 20
 
-static const char *const WORD_TAGS[FETCHALL_KINDS] = {"downloads_lyrics", "downloads_photos"};
-static const char *const UNIT_TAGS[FETCHALL_KINDS] = {"downloads_songs", "downloads_artists"};
-static const char *const NOTE_TAGS[FETCHALL_KINDS] = {"downloads_lyrics_note", "downloads_photos_note"};
+static const char *const WORD_TAGS[FETCHALL_KINDS] = {"downloads_lyrics", "downloads_photos", "downloads_covers"};
+static const char *const UNIT_TAGS[FETCHALL_KINDS] = {"downloads_songs", "downloads_artists", "downloads_albums"};
+static const char *const NOTE_TAGS[FETCHALL_KINDS] = {"downloads_lyrics_note", "downloads_photos_note", "downloads_covers_note"};
 
 static fetchall_kind_t lit = FETCHALL_LYRICS;
 static pivothead_t head;
@@ -45,7 +45,7 @@ static const char *result_tag(fetchall_kind_t kind, fetchall_result_t result) {
 	case FETCHALL_LOOKING:
 		return "downloads_looking";
 	case FETCHALL_SAVED:
-		return kind == FETCHALL_LYRICS ? "lyrics_synced" : "downloads_photo_saved";
+		return kind == FETCHALL_LYRICS ? "lyrics_synced" : kind == FETCHALL_PHOTOS ? "downloads_photo_saved" : "downloads_cover_saved";
 	case FETCHALL_SAVED_PLAIN:
 		return "lyrics_plain";
 	case FETCHALL_IN_FILE:
@@ -83,10 +83,25 @@ static void end_text(const fetchall_status_t *s, char *out, size_t size) {
 	}
 }
 
+// What the lit one waits for, which is the one under way.
+static const char *queued_tag(void) {
+	static const char *const tags[FETCHALL_KINDS] = {"downloads_queued", "downloads_queued_photos", "downloads_queued_covers"};
+	int first = -1;
+	for (int i = 0; i < FETCHALL_KINDS; i++) {
+		fetchall_status_t other;
+		fetchall_status((fetchall_kind_t)i, &other);
+		if (i != (int)lit && (other.state == FETCHALL_RUNNING || other.state == FETCHALL_WAITING)) {
+			return tags[i];
+		}
+		first = first < 0 && i != (int)lit && other.state == FETCHALL_QUEUED ? i : first;
+	}
+	return first < 0 ? NULL : tags[first];
+}
+
 static void state_text(const fetchall_status_t *s, char *out, size_t size) {
 	switch (s->state) {
 	case FETCHALL_QUEUED:
-		snprintf(out, size, "%s", tr(lit == FETCHALL_LYRICS ? "downloads_queued_photos" : "downloads_queued"));
+		snprintf(out, size, "%s", queued_tag() ? tr(queued_tag()) : ""); // "" between two of them
 		return;
 	case FETCHALL_WAITING:
 		snprintf(out, size, "%s", tr("downloads_waiting"));

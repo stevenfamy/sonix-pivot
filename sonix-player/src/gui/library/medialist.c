@@ -570,6 +570,7 @@ static void row_drop_thumb(panel_t *p, row_t *row);
 static void album_places_load(panel_t *p);
 static bool panel_is_album(const panel_t *p);
 static bool head_poll(panel_t *p);
+static void head_cover_ask(panel_t *p);
 static void head_facts_load(panel_t *p);
 static bool head_durations_poll(panel_t *p);
 static bool head_from_player(panel_t *p, const char *first_path);
@@ -2331,6 +2332,31 @@ void medialist_refresh_visible(void) {
 			return;
 		}
 	}
+}
+
+void medialist_covers_added(void) {
+	panel_t *const panels[] = {&panel_names, &panel_tracks, &panel_artist_albums};
+	for (size_t i = 0; i < sizeof(panels) / sizeof(panels[0]); i++) {
+		panel_t *p = panels[i];
+		for (int r = 0; r < ROW_POOL; r++) {
+			row_t *row = &p->rows[r];
+			if (row->thumb_settled && !row->has_thumb) {
+				row->thumb_settled = row->thumb_requested = false;
+			}
+		}
+		if (p->head && p->head_mosaic) {
+			mosaic_again(p->head_mosaic);
+		} else if (p->head && p->head_cover_settled && !p->head_has_cover && p->head_cover_path[0]) {
+			head_cover_ask(p);
+		}
+	}
+	for (int i = 0; i < COVERLOADER_ALBUM_GRID_COUNT; i++) {
+		album_tile_t *tile = &album_tiles[i];
+		if (tile->index >= 0 && !tile->pending && !tile->cover.pixels) {
+			album_tile_clear(tile); // made again, and asked for, with the window
+		}
+	}
+	medialist_refresh_visible();
 }
 
 // Every row of every panel bound again, for a setting that changes what a row
@@ -4568,6 +4594,18 @@ static void head_facts_load(panel_t *p) {
 	head_durations_start(p);
 }
 
+static void head_cover_ask(panel_t *p) {
+	int player_w = 0, player_h = 0;
+	player_cover_box(&player_w, &player_h);
+	if (player_w > 0 && player_h > 0) {
+		coverloader_request_shared(COVERLOADER_ALBUM_HEAD, p->head_cover_path, HEAD_COVER_SIZE, player_w, player_h);
+	} else {
+		coverloader_request(COVERLOADER_ALBUM_HEAD, p->head_cover_path, HEAD_COVER_SIZE);
+	}
+	p->head_cover_requested = true;
+	p->head_cover_settled = false;
+}
+
 // The glyph on a plain square until the picture arrives, and for good when the
 // record has none.
 static void head_cover_build(panel_t *p, int y, const cover_image_t *preview) {
@@ -4615,14 +4653,7 @@ static void head_cover_build(panel_t *p, int y, const cover_image_t *preview) {
 		p->head_cover_requested = true;
 		p->head_cover_settled = true;
 	} else if (path[0]) {
-		int player_w = 0, player_h = 0;
-		player_cover_box(&player_w, &player_h);
-		if (player_w > 0 && player_h > 0) {
-			coverloader_request_shared(COVERLOADER_ALBUM_HEAD, path, HEAD_COVER_SIZE, player_w, player_h);
-		} else {
-			coverloader_request(COVERLOADER_ALBUM_HEAD, path, HEAD_COVER_SIZE);
-		}
-		p->head_cover_requested = true;
+		head_cover_ask(p);
 	} else {
 		p->head_cover_settled = true;
 	}

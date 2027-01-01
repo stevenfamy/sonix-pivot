@@ -19,6 +19,9 @@ void homepanel_build(lv_obj_t *screen, lv_obj_t *view, gui_config_t *cfg);
 // Home has come on screen.
 void homepanel_shown(void);
 
+// A cover was put on the card: the squares without one look again.
+void homepanel_covers_added(void);
+
 bool homepanel_is_open(void);
 
 // Until the tap a drag ends with is over, as player_sheet_drag_active(). It is

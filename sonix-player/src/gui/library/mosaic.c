@@ -84,15 +84,17 @@ static void ask(lv_obj_t *box, mosaic_t *m) {
 		}
 	}
 	m->asked = true;
-	if (sum == m->shown) {
-		return;
+	if (sum != m->shown) {
+		drop(m);
+		if (!m->playlist[0]) {
+			lv_obj_set_style_bg_opa(box, LV_OPA_TRANSP, 0); // what is under it, until a sleeve comes
+		}
+		m->shown = sum;
 	}
-	drop(m);
-	if (!m->playlist[0]) {
-		lv_obj_set_style_bg_opa(box, LV_OPA_TRANSP, 0); // what is under it, until a sleeve comes
-	}
-	m->shown = sum;
 	for (int i = 0; i < count; i++) {
+		if (m->covers[i].pixels || (m->awaited & (1u << i))) {
+			continue;
+		}
 		if (!m->cells[i]) {
 			m->cells[i] = lv_image_create(box);
 		}
@@ -128,6 +130,11 @@ bool mosaic_poll(lv_obj_t *mosaic) {
 void mosaic_refresh(lv_obj_t *mosaic, const char *playlist) {
 	mosaic_t *m = lv_obj_get_user_data(mosaic);
 	snprintf(m->playlist, sizeof(m->playlist), "%s", playlist);
+	m->asked = false;
+}
+
+void mosaic_again(lv_obj_t *mosaic) {
+	mosaic_t *m = lv_obj_get_user_data(mosaic);
 	m->asked = false;
 }
 
