@@ -735,7 +735,7 @@ static int shade_at(shade_t shade, int y, int h) {
 	const struct {
 		int rows[6], light[6];
 	} lock = {{0, 110, 260, h - 430, h - 240, h}, {160, 170, 256, 256, 70, 26}},
-	  top = {{0, 60, 110, 180, 270, h}, {110, 150, 150, 90, 60, 0}}, *s = shade == SHADE_TOP ? &top : &lock;
+	  top = {{0, 60, 110, 190, 280, h}, {100, 130, 120, 84, 54, 0}}, *s = shade == SHADE_TOP ? &top : &lock;
 	for (int i = 1; i < 6; i++) {
 		if (y < s->rows[i] && s->rows[i] > s->rows[i - 1]) {
 			return s->light[i - 1] + (s->light[i] - s->light[i - 1]) * (y - s->rows[i - 1]) / (s->rows[i] - s->rows[i - 1]);

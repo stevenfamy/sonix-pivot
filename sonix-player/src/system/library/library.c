@@ -2119,7 +2119,9 @@ bool library_artist_facts(const char *name, library_filter_t filter, library_art
 			 "SELECT COUNT(*), MIN(CASE WHEN year > 0 THEN year END), MAX(year), SUM(plays), MAX(last_played),"
 			 " (SELECT COUNT(*) FROM ALBUM_GROUP_TABLE WHERE album <> ''"
 			 " AND (album, album_key) IN (SELECT album, album_key FROM MEDIA_TABLE WHERE %s))"
-			 " FROM MEDIA_TABLE LEFT JOIN PLAY_COUNTS USING(path) WHERE %s",
+			 // `played` first: that way round its index is the one that is looked in.
+			 " FROM MEDIA_TABLE LEFT JOIN (SELECT path AS played, plays, last_played FROM PLAY_COUNTS) ON played = path"
+			 " WHERE %s",
 			 theirs, theirs);
 	sqlite3_stmt *stmt = NULL;
 	bool found = false;

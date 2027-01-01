@@ -14,7 +14,7 @@
 
 // Down to where the list starts, from settingsrow_content_top().
 #define ARTISTPAGE_HEAD_HEIGHT (PIVOTHEAD_HEIGHT + ARTISTPAGE_LOWER)
-#define ARTISTPAGE_LOWER 32 // the name is below the buttons, not beside them
+#define ARTISTPAGE_LOWER 40 // the name is below the buttons, not beside them
 
 // Puts the top on `screen`, over `list`, which holds the artist's albums or else
 // their tracks. `opened` when the list has just been opened, and not come back to.
